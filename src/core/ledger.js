@@ -6,11 +6,16 @@ import { Readable } from 'node:stream';
 import { createZstdDecompress } from 'node:zlib';
 import { readLogLines } from './log-lines.js';
 import { parserState, parseUsageEvent, estimateCost } from './usage-parser.js';
+import { antigravityRetentionCutoff } from './antigravity.js';
+import { dayKey, midnight } from '../shared/time.js';
 
 const READ_CHUNK_BYTES = 256 * 1024;
+const TOKEN_FIELDS = [
+  'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens',
+];
 const USAGE_FIELDS = [
   'key', 'home', 'account', 'thread', 'parent', 'turn', 'time', 'model', 'tier', 'project', 'source', 'kind',
-  'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens',
+  ...TOKEN_FIELDS,
 ];
 
 // 数据库只存用量元数据；对话正文不写入表或诊断文件。
@@ -177,7 +182,7 @@ export class Ledger {
       stream.destroy();
     }
   }
-  // A sidecar snapshot replaces the previous date/model totals in one transaction.
+  // A complete sidecar snapshot replaces the previous totals in one transaction.
   replaceAggregateRows(rows) {
     const next = new Map(rows.map((row) => [row.key, row]));
     const previous = this.db.prepare(
@@ -200,7 +205,7 @@ export class Ledger {
     }
   }
   // 以请求明细覆盖同轮累计快照；两种格式同时存在时不重复入账。
-  rows(filter = {}) {
+  rows(filter = {}, { timezone } = {}) {
     const clauses = [
         `NOT (e.kind='delta' AND EXISTS(SELECT 1 FROM events r WHERE r.thread=e.thread AND r.account=e.account AND (
       (r.kind='canonical' AND r.turn=e.turn AND (e.turn<>'' OR e.time>=(SELECT MIN(c.time)-1000 FROM events c WHERE c.thread=e.thread AND c.account=e.account AND c.kind='canonical')))
@@ -210,7 +215,7 @@ export class Ledger {
       args = [];
     for (const key of ['home', 'account', 'model', 'project', 'thread', 'source', 'tier'])
       if (filter[key]) {
-        clauses.push(`e.${key}=?`);
+        clauses.push(key === 'thread' ? "(e.thread=? OR e.kind='aggregate')" : `e.${key}=?`);
         args.push(filter[key]);
       }
     if (Number.isFinite(filter.from)) {
@@ -221,13 +226,36 @@ export class Ledger {
       clauses.push('e.time<?');
       args.push(filter.to);
     }
-    return this.db
+    const rows = this.db
       .prepare(`SELECT e.* FROM events e WHERE ${clauses.join(' AND ')} ORDER BY e.time`)
       .all(...args);
+    if (!rows.some((row) => row.kind === 'aggregate')) return rows;
+
+    // Sidecar minutes are kept in UTC so date filters and exports use the selected time zone.
+    const daily = new Map();
+    const dates = new Map();
+    const requests = [];
+    for (const row of rows) {
+      if (row.kind !== 'aggregate') {
+        requests.push(row);
+        continue;
+      }
+      const day = dayKey(row.time, timezone);
+      if (filter.thread && filter.thread !== day) continue;
+      const key = `antigravity:${JSON.stringify([row.home, day, row.model])}`;
+      const current = daily.get(key);
+      if (current) {
+        for (const field of TOKEN_FIELDS) current[field] += row[field];
+      } else {
+        if (!dates.has(day)) dates.set(day, midnight(day, timezone));
+        daily.set(key, { ...row, key, thread: day, time: dates.get(day) });
+      }
+    }
+    return [...requests, ...daily.values()].sort((left, right) => left.time - right.time);
   }
   // 聚合与导出复用同一过滤结果，避免图表和明细口径不一致。
   report(filter = {}, settings = {}) {
-    const rows = this.rows(filter),
+    const rows = this.rows(filter, settings),
       daily = {},
       // 模型名来自日志，不能把 constructor、__proto__ 等名称当成对象原型成员。
       models = Object.create(null),
@@ -249,7 +277,7 @@ export class Ledger {
       day: '2-digit',
     });
     for (const r of rows) {
-      const day = date.format(new Date(r.time)),
+      const day = r.kind === 'aggregate' ? r.thread : date.format(new Date(r.time)),
         amount = estimateCost(r, settings.prices);
       if (r.kind === 'aggregate') aggregateRows++;
       total += r.total_tokens;
@@ -306,12 +334,15 @@ export class Ledger {
     };
   }
   // 用户设置的保留期限只裁剪龙娘索引，原始 Codex 文件保持不变。
-  prune(days) {
+  prune(days, timezone) {
     if (days > 0) {
-      this.usageChanges += this.db.prepare("DELETE FROM events WHERE kind <> 'aggregate' AND time<?")
-        .run(Date.now() - days * 86400000).changes;
+      const now = Date.now();
+      const cutoff = now - days * 86400000;
+      this.usageChanges += this.db.prepare(`DELETE FROM events
+        WHERE (kind <> 'aggregate' AND time<?) OR (kind = 'aggregate' AND time<?)`)
+        .run(cutoff, antigravityRetentionCutoff(days, timezone, now)).changes;
       this.db.exec('DELETE FROM origins WHERE key NOT IN (SELECT key FROM events)');
-      this.db.prepare('DELETE FROM tasks WHERE time<?').run(Date.now() - days * 86400000);
+      this.db.prepare('DELETE FROM tasks WHERE time<?').run(cutoff);
     }
   }
   // 索引重建保留旧数据库备份，由调用端在停止扫描后执行。

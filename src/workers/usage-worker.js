@@ -90,7 +90,7 @@ async function scan() {
       }
       parentPort.postMessage({ type: 'log-quota', home: instance.id, quota: latest, account });
     }
-    ledger.prune(settings.retentionDays);
+    ledger.prune(settings.retentionDays, settings.timezone);
     lastScan = Date.now();
     ledgerScanErrors = errors.length;
     updateRevision();
@@ -119,7 +119,8 @@ async function handle(m) {
     await scan();
   } else if (m.type === 'snapshot-usage') {
     const enabled = m.home === antigravityHome;
-    if (enabled && ledger.replaceAggregateRows(antigravityUsageRows(m.home, m.usage, settings))) {
+    const rows = enabled ? antigravityUsageRows(m.home, m.usage, settings) : null;
+    if (rows && ledger.replaceAggregateRows(rows)) {
       updateRevision();
       parentPort.postMessage({ type: 'indexed', at: Math.max(lastScan, m.at), revision });
     }
@@ -137,7 +138,7 @@ async function handle(m) {
     }
     parentPort.postMessage({ id: m.id, result: reports.get(key) });
   }
-  else if (m.type === 'rows') parentPort.postMessage({ id: m.id, result: ledger.rows(m.filter) });
+  else if (m.type === 'rows') parentPort.postMessage({ id: m.id, result: ledger.rows(m.filter, settings) });
   else if (m.type === 'rebuild') {
     ledger.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     await fs.copyFile(workerData.file, workerData.file + '.backup-' + Date.now());

@@ -80,21 +80,21 @@ async function readAccountState() {
 
 const localDay = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
-function addUsage(target, day, model, input, cache, output) {
-  const key = day + '\u0000' + model;
+function addUsage(target, time, model, input, cache, output) {
+  const key = time + '\u0000' + model;
   const row = target.get(key);
   if (row) {
     row.input += input;
     row.cache += cache;
     row.output += output;
   } else {
-    target.set(key, { day, model, input, cache, output });
+    target.set(key, { time, model, input, cache, output });
   }
 }
 
-function readTrajectory(trajectory) {
+function readTrajectory(steps) {
   const usage = new Map();
-  for (const step of trajectory.steps ?? []) {
+  for (const step of steps) {
     const model = step.metadata?.modelUsage;
     const timestamp = Date.parse(step.metadata?.createdAt);
     if (!model || !Number.isFinite(timestamp)) continue;
@@ -104,10 +104,26 @@ function readTrajectory(trajectory) {
     const output = Number(model.outputTokens ?? 0);
     if (![input, cache, output].every(value => Number.isSafeInteger(value) && value >= 0) ||
         input + cache + output === 0) continue;
-    addUsage(usage, localDay.format(timestamp),
+    // Keep minute totals so the ledger can apply its own time zone.
+    addUsage(usage, Math.floor(timestamp / 60000) * 60000,
       model.model ?? step.metadata?.generatorModel ?? '未知模型', input, cache, output);
   }
   return usage;
+}
+
+function usageByDay(timedRows) {
+  const daily = new Map();
+  for (const { time, model, input, cache, output } of timedRows) {
+    const day = localDay.format(time);
+    const key = day + '\u0000' + model;
+    if (!daily.has(key)) daily.set(key, { day, model, input: 0, cache: 0, output: 0, buckets: [] });
+    const row = daily.get(key);
+    row.input += input;
+    row.cache += cache;
+    row.output += output;
+    row.buckets.push({ time, input, cache, output });
+  }
+  return [...daily.values()];
 }
 
 function recentSessions(summaries) {
@@ -143,20 +159,22 @@ async function refresh() {
     if (!recentIds.has(id)) usageCache.delete(id);
   }
 
-  const stale = recent.filter(session => {
+  const usageIsCurrent = session => {
     const entry = usageCache.get(session.id);
-    return entry?.stepCount !== session.stepCount || entry?.updatedAt !== session.updatedAt;
-  });
+    return entry?.stepCount === session.stepCount && entry?.updatedAt === session.updatedAt;
+  };
+  const stale = recent.filter(session => !usageIsCurrent(session));
   await Promise.all(stale.slice(0, 6).map(async session => {
     try {
       const response = await rpc('GetCascadeTrajectory', { cascadeId: session.id });
-      if (response.trajectory) {
-        usageCache.set(session.id, {
-          stepCount: session.stepCount,
-          updatedAt: session.updatedAt,
-          usage: readTrajectory(response.trajectory),
-        });
-      }
+      const { trajectory } = response;
+      const steps = trajectory?.steps ?? (trajectory && session.stepCount === 0 ? [] : null);
+      if (!Array.isArray(steps) || (!steps.length && session.stepCount > 0)) return;
+      usageCache.set(session.id, {
+        stepCount: session.stepCount,
+        updatedAt: session.updatedAt,
+        usage: readTrajectory(steps),
+      });
     } catch {
       // Keep the last verified steps if this conversation can't be read yet.
     }
@@ -166,7 +184,7 @@ async function refresh() {
   for (const entry of usageCache.values()) {
     for (const row of entry.usage.values()) {
       const label = account.labels.get(row.model) ?? row.model.replace(/^MODEL_/, '').replaceAll('_', ' ');
-      addUsage(usage, row.day, label, row.input, row.cache, row.output);
+      addUsage(usage, row.time, label, row.input, row.cache, row.output);
     }
   }
   const payload = {
@@ -176,7 +194,8 @@ async function refresh() {
       waitingForUser: active.waitingForUser, terminationReason: active.terminationReason,
     },
     quota: account.quota.filter(bucket => bucket.resetAt == null || bucket.resetAt > now),
-    usage: [...usage.values()],
+    usage: usageByDay(usage.values()),
+    usageComplete: recent.every(usageIsCurrent),
     usageSessions: usageCache.size,
     recentSessions: recent.length,
   };

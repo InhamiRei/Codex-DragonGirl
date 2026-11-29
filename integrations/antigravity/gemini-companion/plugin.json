@@ -1,6 +1,6 @@
 {
   "name": "gemini-companion",
   "displayName": "Gemini 桌宠",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "为 Windows Gemini 桌宠读取当前 Antigravity 会话、模型额度和近期 Token 用量。"
 }

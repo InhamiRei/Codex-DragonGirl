@@ -290,6 +290,7 @@ export class Monitor extends EventEmitter {
     })().finally(() => { this.antigravityRead = null; });
     const snapshot = await this.antigravityRead;
     if (!snapshot || !current()) return false;
+    if (snapshot.usage === null) return true;
     // A long Codex scan can delay indexing, but should not delay quota or task notifications.
     if (this.antigravityWrite && !waitForUsage) return true;
     if (this.antigravityWrite) await this.antigravityWrite;
