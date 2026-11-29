@@ -785,14 +785,14 @@ try {
   await config.click();
   assert.equal(await dashboard.locator('#title').textContent(), '陪伴配置');
   const chooser = dashboard.getByRole('group', { name: '切换桌面角色' });
-  assert.deepEqual(await chooser.getByRole('button').allTextContents(), ['龙娘', '麻吕', '可可萝', '康娜']);
+  assert.deepEqual(await chooser.getByRole('button').allTextContents(), CHARACTERS.map(({ name }) => name));
   // 逐一解码安装包中的小头像，用包含留白的外框尺寸核对按钮布局。
   assert.deepEqual(await chooser.locator('button > img').evaluateAll((images) =>
     Promise.all(images.map(async (image) => {
       await image.decode();
       const { width, height } = image.getBoundingClientRect();
       return [image.src, image.alt, image.naturalWidth, width, height];
-    }))), CHARACTERS.map(({ avatar }) => ['dragon://app/' + avatar, '', 112, 28, 28]));
+    }))), CHARACTERS.map(({ id, avatar }) => ['dragon://app/' + avatar, '', id === 'gemini' ? 256 : 112, 28, 28]));
   assert.equal(await chooser.getByRole('button', { name: '龙娘', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await dashboard.locator('#dragon-equipment-left .dragon-slot').allTextContents(), ['龙角', '瞳孔']);
   assert.deepEqual(await dashboard.locator('#dragon-equipment-right .dragon-slot').allTextContents(), ['发型', '服饰']);

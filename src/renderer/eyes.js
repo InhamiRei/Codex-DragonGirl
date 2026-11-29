@@ -232,7 +232,7 @@ export class EyeTracker {
       if (!this.enabled || !this.blinkingEnabled) return;
       this.blinkStarted = performance.now();
       this.wake();
-    }, nextBlinkDelay());
+    }, nextBlinkDelay() + (this.artwork.blinkDelayOffset ?? 0));
   }
 
   // 隐藏、拖动、换图或关闭开关时恢复睁眼，取消尚未开始或正在进行的轻眨。

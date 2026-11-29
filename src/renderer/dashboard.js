@@ -148,6 +148,7 @@ function switchTab(tab) {
   $('#index-state').hidden = configuringCompanion || !$('#index-state').textContent;
   if (tab === 'usage') void loadReport();
   if (configuringCompanion) companionConfig.open(state.settings);
+  else companionConfig?.closeSignaturePreview();
   if (tab === 'settings') {
     if (!draft) fillSettings(state.settings);
     switchSettingsTab(activeSettingsTab);

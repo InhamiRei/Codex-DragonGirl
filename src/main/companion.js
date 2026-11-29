@@ -58,11 +58,13 @@ export function companionAppearance(settings, assetDirectory, status = 'idle') {
 
 // 动作菜单根据角色已有的表情与动作素材提供预览。
 const TASK_ACTIONS = [['完成', 'happy'], ['失败', 'sad']];
+const TASK_PREVIEW_SOUNDS = { happy: 'complete', sad: 'error' };
 const CHARACTER_ACTIONS = {
   dragon: [['发光', 'happy'], ['哭泣', 'sad'], ['祈祷', 'prayer'], ...DRAGON_FACE_EXPRESSIONS],
   maro: [...TASK_ACTIONS, ['捋头发', 'hair']],
   kokkoro: TASK_ACTIONS,
   kanna: TASK_ACTIONS,
+  gemini: [...TASK_ACTIONS, ['扫描', 'scan']],
 };
 
 // 桌面层只负责窗口、手势与持久化，角色绘制和气泡内容各自独立。
@@ -432,9 +434,9 @@ export class Companion {
     } else {
       this.toggleBubble();
       // 只有手势状态机判定为轻戳才通知双耳，独立于点击后的气泡和表情。
-      if (characterByAsset(this.appearance.asset)?.id === 'dragon')
-        this.windows.get('character').webContents.send('dg:poke');
-      this.showExpression('happy');
+      const characterId = characterByAsset(this.appearance.asset)?.id;
+      if (characterId === 'dragon') this.windows.get('character').webContents.send('dg:poke');
+      if (characterId !== 'gemini') this.showExpression('happy');
     }
     this.windows.get('character').webContents.send('dg:dragging', false);
     this.pollCursor(true);
@@ -945,6 +947,7 @@ export class Companion {
           click: () => {
             this.show();
             this.showExpression(name, { preview: true });
+            if (characterId === 'gemini' && TASK_PREVIEW_SOUNDS[name]) this.notify(TASK_PREVIEW_SOUNDS[name]);
           },
         })),
       },
@@ -1237,6 +1240,7 @@ export class Companion {
     // 专属动作由对应原画处理，右键和托盘仍使用同一预览通道。
     const supported = ['happy', 'sad'].includes(name)
       || (name === 'hair' && characterId === 'maro')
+      || (name === 'scan' && characterId === 'gemini')
       || companionSignatures(character, this.appearance.settings).some((signature) => name === signature.id)
       || (characterId === 'dragon' && (name === 'prayer' || isDragonFace(name)));
     if (!supported || this.stopping || this.gesture.active || this.appearance.settings?.expressionsEnabled === false

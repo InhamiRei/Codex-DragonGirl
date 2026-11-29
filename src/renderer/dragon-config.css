@@ -1,7 +1,7 @@
 .companion-chooser {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
-  width: min(100%, 422px);
+  width: min(100%, 588px);
   gap: 7px;
   margin: 0 auto;
 }
@@ -72,6 +72,10 @@
   --gear-highlight-fill: #f8edf8;
   --gear-highlight-text: #68406d;
   --gear-highlight-shadow: #98699d25;
+}
+#dragon-config[data-character='gemini'] {
+  --gear-highlight-border: #8d91bb;
+  --gear-highlight-shadow: #646fa125;
 }
 .dragon-wardrobe {
   display: grid;
@@ -178,6 +182,38 @@
   height: 100%;
   object-fit: contain;
   filter: drop-shadow(0 0 7px #9b8fdb70);
+}
+#dragon-config[data-character='gemini'] .dragon-preview {
+  position: relative;
+  transform-origin: center bottom;
+}
+.dragon-preview .portrait-face {
+  position: absolute;
+  pointer-events: none;
+  filter: none;
+}
+.dragon-preview:has(> .portrait-face[data-full-portrait]:not([hidden])) > #dragon-config-portrait {
+  opacity: 0;
+}
+.signature-previews {
+  display: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.signature-previews:has(> button:not([hidden])) {
+  display: flex;
+}
+#dragon-config:has(> .signature-stage) {
+  position: relative;
+}
+.signature-stage:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
 }
 .dragon-gear-picker {
   --gear-option-width: 112px;

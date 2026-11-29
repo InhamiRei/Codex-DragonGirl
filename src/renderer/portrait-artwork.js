@@ -1,4 +1,4 @@
-import { KANNA_ASSET, KOKKORO_ASSET } from '../shared/characters.js';
+import { GEMINI_ASSET, KANNA_ASSET, KOKKORO_ASSET, characterById } from '../shared/characters.js';
 
 // 可可萝偏着头，两侧眼睑斜度不同，眼前的刘海需要独立遮挡。
 export const KOKKORO_PORTRAIT = {
@@ -55,5 +55,71 @@ export const KANNA_PORTRAIT = {
   ],
 };
 
+// 底边对齐后实测星瞳、内眼眶和镜片位置。镜框沿用额前同一块原画。
+export const GEMINI_PORTRAIT = {
+  id: 'gemini', asset: GEMINI_ASSET, width: 1254, height: 1254,
+  horizontalMotionScale: 0.95,
+  blinkDelayOffset: -200,
+  pet: 'pet.png',
+  scan: 'goggles-down.png',
+  scanBase: 'gear/scan-base.webp',
+  signature: {
+    ...characterById('gemini').signature,
+    frames: { ready: 'bump-ready.webp', impact: 'bump-impact.webp' },
+    partner: 'bump-dragon.webp',
+    prop: 'portal-star.webp',
+  },
+  center: { x: 617, y: 762 }, travel: { x: 17, y: 11 },
+  face: { x: 128, y: 184, width: 822, height: 772 },
+  visor: {
+    goggles: { x: 266, y: 655, width: 666, height: 261 },
+    shiftX: 42, shiftY: 434,
+    // 针对每副镜型记录实际镜片轮廓、戴镜位置和额前停放位置。
+    variants: {
+      'pixel': {
+        goggles: { x: 301, y: 680, width: 627, height: 212 }, shiftX: 52, shiftY: 421,
+        clip: 'M 594 791 L 587 720 L 309 746 L 311 775 L 332 776 L 335 805 L 356 807 L 359 832 L 379 833 L 382 858 L 402 859 L 405 884 L 549 870 L 548 851 L 565 848 L 564 824 L 581 821 L 580 794 Z M 918 690 L 911 688 L 641 714 L 646 786 L 661 787 L 664 813 L 673 811 L 682 814 L 685 836 L 701 835 L 705 855 L 849 841 L 848 815 L 867 811 L 867 784 L 884 782 L 883 755 L 902 751 L 901 720 L 920 716 Z',
+      },
+      'aviator': {
+        goggles: { x: 306, y: 672, width: 625, height: 227 }, shiftX: 30, shiftY: 417,
+        clip: 'M 653 757 L 658 771 L 676 796 L 713 828 L 753 848 L 794 853 L 828 842 L 851 822 L 850 812 L 863 804 L 870 786 L 874 744 L 866 719 L 843 697 L 813 687 L 767 686 L 723 694 L 723 701 L 662 757 Z M 559 730 L 540 721 L 510 716 L 501 719 L 491 715 L 433 719 L 433 728 L 371 783 L 361 789 L 353 784 L 357 818 L 368 843 L 391 869 L 420 884 L 459 885 L 491 872 L 516 854 L 538 832 L 566 788 L 572 770 L 573 752 L 570 742 Z',
+      },
+      'laser-glass': {
+        goggles: { x: 296, y: 664, width: 632, height: 227 }, shiftX: 51, shiftY: 430,
+        clip: 'M 919 694 L 902 672 L 785 704 L 608 730 L 438 738 L 315 729 L 304 756 L 333 833 L 388 877 L 515 882 L 560 875 L 594 825 L 637 818 L 655 825 L 690 861 L 737 860 L 859 832 L 906 778 Z',
+      },
+      'red-points': {
+        goggles: { x: 59, y: 495, width: 1098, height: 427 }, shiftX: 3, shiftY: 310,
+        clip: 'M 1137 512 L 630 796 L 78 604 L 388 913 L 563 868 L 600 827 L 663 822 L 703 855 L 886 869 Z',
+      },
+      'round': {
+        goggles: { x: 334, y: 655, width: 570, height: 256 }, shiftX: 48, shiftY: 412,
+        clip: 'M 769 664 L 729 675 L 699 696 L 680 720 L 671 740 L 667 764 L 663 768 L 676 813 L 703 846 L 720 858 L 744 868 L 783 871 L 810 865 L 827 857 L 856 834 L 877 801 L 884 761 L 890 756 L 883 754 L 871 718 L 847 689 L 808 668 Z M 454 694 L 432 698 L 408 708 L 375 736 L 359 764 L 352 805 L 347 809 L 354 814 L 358 833 L 369 854 L 389 876 L 406 888 L 430 898 L 468 901 L 509 889 L 530 875 L 547 857 L 565 822 L 570 776 L 550 738 L 527 715 L 494 698 Z',
+      },
+    },
+    clip: 'M 332 800 Q 351 764 366 757 C 462 709 598 687 705 689 C 763 688 813 698 832 707 Q 854 720 867 745 C 859 780 852 810 844 830 C 806 825 744 814 688 814 L 645 775 Q 641 771 631 773 L 574 776 Q 562 778 557 787 L 528 827 C 478 837 408 855 363 865 Q 359 865 355 860 Q 341 831 332 800 Z',
+  },
+  eyes: [
+    {
+      x: 342, y: 720, width: 205, height: 164,
+      outline: [[354, 761], [385, 747], [438, 735], [479, 730], [512, 733], [526, 749],
+        [537, 779], [534, 814], [520, 842], [500, 858], [474, 869], [447, 871],
+        [419, 866], [393, 851], [375, 829], [359, 800]],
+      eyelid: 'M 354 764 C 394 746 451 732 497 731 Q 510 732 518 741 C 533 757 541 794 529 824 C 514 857 484 872 449 872 C 410 870 379 852 366 823 C 354 800 353 784 354 764 Z',
+      iris: 'M 398 756 C 426 743 478 731 507 735 C 524 750 535 775 532 797 C 531 833 503 863 462 866 C 425 868 396 845 392 813 Q 387 781 398 756 Z',
+    },
+    {
+      x: 679, y: 688, width: 209, height: 162,
+      outline: [[686, 721], [717, 710], [752, 707], [783, 708], [827, 714], [864, 720],
+        [873, 724], [875, 749], [872, 780], [859, 811], [839, 829], [804, 843],
+        [769, 845], [735, 834], [707, 812], [693, 784], [686, 752]],
+      eyelid: 'M 687 722 C 721 705 791 701 831 714 Q 853 717 873 724 C 883 765 865 810 838 831 C 807 851 761 849 734 832 C 704 815 688 784 687 756 Q 687 738 687 722 Z',
+      iris: 'M 707 720 C 744 704 798 710 830 718 C 850 742 855 772 841 804 C 824 835 792 843 767 837 C 732 833 709 809 703 777 Q 697 747 707 720 Z',
+    },
+  ],
+};
+
 // 只为拥有原生眼区和局部表情帧的立绘启用此渲染方式。
-export const PORTRAIT_ARTWORK = new Map([KOKKORO_PORTRAIT, KANNA_PORTRAIT].map((artwork) => [artwork.asset, artwork]));
+export const PORTRAIT_ARTWORK = new Map(
+  [KOKKORO_PORTRAIT, KANNA_PORTRAIT, GEMINI_PORTRAIT].map((artwork) => [artwork.asset, artwork]),
+);

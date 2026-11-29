@@ -17,6 +17,11 @@ export class PressSpring {
     this.target = [1, 1, 0];
   }
 
+  // 动作从当前静止目标注入一次竖直速度，后续回弹由同一套阻尼计算。
+  bounce() {
+    this.velocity[1] = -2.2;
+  }
+
   // 细分时间步长，避免拖动窗口或后台节流产生的大帧间隔让弹簧发散。
   step(seconds) {
     const duration = Math.min(0.064, Math.max(0, seconds));

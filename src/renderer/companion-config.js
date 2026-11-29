@@ -4,9 +4,12 @@ import { KANNA_OUTFITS, kannaOutfit } from '../shared/kanna-outfits.js';
 import { loadDragonPortrait, paintDragonPortrait } from './dragon-portrait.js';
 import { EYE_ARTWORK } from '../shared/gaze.js';
 import { MARO_OUTFITS, maroOutfit } from '../shared/maro-outfits.js';
-import { COMPANION_GEAR, gearChoice } from '../shared/companion-gear.js';
+import { COMPANION_GEAR, companionGearChanged, companionSignatures, gearChoice } from '../shared/companion-gear.js';
 import { loadMaroOutfitLayer, paintMaroOutfitLayer } from './maro-outfit.js';
 import { PORTRAIT_ARTWORK } from './portrait-artwork.js';
+import { PortraitFace } from './portrait-face.js';
+import { REST_POSE } from './portrait-motion.js';
+import { loadSignatureEffect, paintSignatureEffect, prepareEffectCanvas } from './signature-effects.js';
 
 const ASSET_ORIGIN = 'dragon://app/';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -106,6 +109,12 @@ export class CompanionConfigView {
     this.options.addEventListener('keydown', (event) => this.focusOutfit(event));
     new ResizeObserver(() => this.updateOutfitPages()).observe(this.picker);
     this.portrait = root.querySelector('#dragon-config-portrait');
+    this.signatureButtons = [...root.querySelectorAll('.signature-previews button')];
+    for (const button of this.signatureButtons)
+      button.addEventListener('click', () => void this.previewSignature(button.dataset.action));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.closeSignaturePreview();
+    });
     this.slots = new Map();
     this.characterButtons = new Map();
     for (const { id, name, avatar } of CHARACTERS) {
@@ -137,6 +146,7 @@ export class CompanionConfigView {
 
   // 角色改变时重建部件卡，立绘和连线都以该角色的原生画幅定位。
   renderCharacter(character) {
+    this.closeSignaturePreview();
     this.character = character;
     // 以当前预览角色为准，为头像小卡、部件卡和连线提供同一套配色。
     this.root.dataset.character = character.id;
@@ -337,14 +347,98 @@ export class CompanionConfigView {
 
   // 角色设置的推送同步选中状态，额度推送不重建部件控件。
   update(settings) {
+    const motionChanged = this.settings?.motion !== settings.motion;
+    const gearChanged = companionGearChanged(settings.characterId, this.settings, settings);
     this.settings = settings;
     const character = characterById(settings.characterId);
     if (this.character !== character) this.renderCharacter(character);
+    const signatures = settings.characterAsset ? [] : companionSignatures(character, settings);
+    for (const [index, button] of this.signatureButtons.entries()) {
+      const signature = signatures[index];
+      const label = signature?.label ?? '';
+      const id = signature?.id ?? '';
+      button.toggleAttribute('hidden', !signature);
+      button.toggleAttribute('disabled', settings.expressionsEnabled === false);
+      if (button.textContent !== label) button.textContent = label;
+      if ((button.dataset.action ?? '') !== id) button.dataset.action = id;
+    }
+    if (!signatures.length || settings.expressionsEnabled === false || motionChanged || gearChanged) this.closeSignaturePreview();
     for (const [id, button] of this.characterButtons) {
       const pressed = String(id === character.id && !settings.characterAsset);
       if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     }
     this.updateGear();
+  }
+
+  // 配置页和桌宠共用动作控制器，换角色时丢弃还在解码的预览。
+  async previewSignature(id) {
+    const button = this.signatureButtons.find((entry) => entry.dataset.action === id);
+    if (!button || button.hidden || button.disabled || this.root.hidden || document.hidden) return;
+    const signature = companionSignatures(this.character, this.settings).find((action) => action.id === id);
+    if (!signature) return;
+    if (this.signaturePreview && this.previewAction === id) {
+      this.signaturePreview.play(signature.id, this.signatureStage ? Date.now() : undefined);
+      return;
+    }
+    this.closeSignaturePreview();
+    this.previewAction = id;
+    const artwork = PORTRAIT_ARTWORK.get(ASSET_ORIGIN + this.character.image);
+    const { asset, width, height } = artwork;
+    const request = this.signatureRequest = (this.signatureRequest ?? 0) + 1;
+    const preview = this.preview;
+    const image = new Image();
+    image.src = asset;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motion = this.settings.motion !== false;
+    let effect;
+    try {
+      [, effect] = await Promise.all([image.decode(), !reduce && motion ? loadSignatureEffect(signature.id, this.settings) : null]);
+    } catch {
+      if (request === this.signatureRequest && preview === this.preview) this.toast(signature.label + '暂时无法加载');
+      return;
+    }
+    if (request !== this.signatureRequest || preview !== this.preview || this.root.hidden || document.hidden
+      || button.hidden || button.disabled || this.portrait.dataset.asset !== asset
+      || this.portrait.dataset.outfit !== preview?.outfit?.id) return;
+    const figure = this.portrait.parentElement;
+    if (effect) {
+      this.signatureStage = document.createElement('canvas');
+      this.signatureStage.className = 'signature-stage';
+      this.signatureStage.setAttribute('aria-hidden', 'true');
+      this.signatureStage.hidden = true;
+      this.root.append(this.signatureStage);
+    }
+    this.signaturePreview ??= new PortraitFace(figure, (elapsed) => {
+      const action = this.signaturePreview;
+      const pose = action.pose;
+      figure.style.transform = action.action
+        ? `rotate(${pose.angle}deg) scaleY(${pose.scaleY})` : '';
+      if (!effect) return;
+      const canvas = this.signatureStage;
+      canvas.hidden = !action.action;
+      if (!action.action || !Number.isFinite(elapsed)) return;
+      const viewport = this.root.getBoundingClientRect();
+      const pet = figure.getBoundingClientRect();
+      const [x, y] = signature.anchor;
+      const origin = { x: pet.left - viewport.left + pet.width * x, y: pet.top - viewport.top + pet.height * y };
+      const ctx = canvas.getContext('2d');
+      prepareEffectCanvas(canvas, ctx, viewport.width, viewport.height);
+      paintSignatureEffect(ctx, viewport.width, viewport.height, origin, elapsed, effect);
+    }, artwork, { gear: preview.outfit, portrait: this.portrait });
+    this.signaturePreview.configure(image, {
+      asset, rect: { x: 0, y: 0, width, height }, preview: true,
+      appearance: { settings: { motion: this.settings.motion, eyeTracking: false, blinkEnabled: false } },
+    }, { ...REST_POSE, scaleX: 1 }, reduce, false);
+    this.signaturePreview.play(signature.id, effect ? Date.now() : undefined);
+  }
+
+  closeSignaturePreview() {
+    this.signatureRequest = (this.signatureRequest ?? 0) + 1;
+    this.signaturePreview?.destroy();
+    this.signaturePreview = null;
+    this.previewAction = null;
+    this.signatureStage?.remove();
+    this.signatureStage = null;
   }
 
   // 同步当前款式的缩略图与立绘，固定部件角色直接绘制原画。

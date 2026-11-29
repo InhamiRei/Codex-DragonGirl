@@ -14,6 +14,7 @@ import { EYE_ARTWORK } from '../shared/gaze.js';
 import { isDragonFace } from '../shared/expression.js';
 import { DRAGON_PRAYER_EYES, dragonEyeTone, dragonHairstyle, dragonOutfit } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
+import { COMPANION_GEAR, portraitGear } from '../shared/companion-gear.js';
 import { loadDragonPortrait, tintedDragonPortrait, tintDragonEyes } from './dragon-portrait.js';
 
 // 将短过渡计入原来的祈祷时长，中间停留在定稿姿势。
@@ -260,9 +261,17 @@ function configureEyes() {
   if (!layout || !decodedPortrait) return;
   // 先清理旧角色的图层和计时器，正在解码的旧表情也不能接管新的立绘。
   const artwork = PORTRAIT_ARTWORK.get(layout.asset);
-  if (portraitFace?.artwork !== artwork) {
+  const slot = COMPANION_GEAR.get(artwork?.id)?.find((part) => part.portrait);
+  const gear = paintedAsset === layout.asset
+    ? slot?.choices.find((item) => item.id === portraitArtwork.dataset.outfit)
+    : undefined;
+  if (portraitFace?.artwork !== artwork || portraitFace?.gear !== gear) {
     portraitFace?.destroy();
-    portraitFace = artwork ? new PortraitFace(character, paintCharacter, artwork) : null;
+    portraitFace = artwork
+      ? new PortraitFace(character, paintCharacter, artwork, {
+        onAction: artwork.pet ? bouncePortrait : undefined, gear, portrait: gear ? portraitArtwork : undefined,
+      })
+      : null;
     if (lastCursor) portraitFace?.follow(lastCursor);
   }
   if (prayerProgress !== null) {
@@ -288,28 +297,28 @@ function configureEyes() {
 function portraitRequest(model) {
   const settings = model.appearance?.settings;
   const outfit = isDragonAsset(model.asset) ? dragonOutfit(settings?.dragonOutfitId) : null;
-  const kanna = model.asset === KANNA_ASSET ? kannaOutfit(settings?.kannaOutfitId) : null;
+  const gear = model.asset === KANNA_ASSET ? kannaOutfit(settings?.kannaOutfitId)
+    : portraitGear(PORTRAIT_ARTWORK.get(model.asset)?.id, settings);
   const tone = outfit ? dragonEyeTone(settings) : null;
-  return { outfit, kanna, tone, key: `${model.asset}|${(outfit ?? kanna)?.id ?? ''}|${tone ?? ''}` };
+  return { outfit, gear, tone, key: `${model.asset}|${(outfit ?? gear)?.id ?? ''}|${tone ?? ''}` };
 }
 
-// 龙娘沿用发型服饰合成，康娜穿不同衣服时继续使用原画取样眼脸。
-async function preparePortrait(asset, { outfit, kanna }) {
+// 龙娘沿用发型服饰合成，其余有换装立绘的角色继续使用原画取样眼脸。
+async function preparePortrait(asset, { outfit, gear }) {
   if (outfit) {
     // 首次选择龙娘时才解码专属动作，之后的发型与服饰组合复用同一份眼睑和手部素材。
     dragonActionsReady ??= Promise.all([eyes.prepareSad(), preparePrayer()]);
     const [image] = await Promise.all([loadDragonPortrait(asset, outfit), dragonActionsReady]);
     return { raw: image };
   }
-  const cachedRaw = kanna && paintedAsset === asset ? decodedPortrait : null;
+  const cachedRaw = gear && paintedAsset === asset ? decodedPortrait : null;
   const raw = cachedRaw ?? new Image();
   if (!cachedRaw) raw.src = asset;
-  // 康娜服饰图与她的原版立绘尺寸一致，可以继续使用原图的表情坐标。
-  const garment = kanna?.image ? new Image() : null;
-  if (garment) garment.src = new URL('../../' + kanna.image, import.meta.url).href;
+  const garment = gear?.image ? new Image() : null;
+  if (garment) garment.src = new URL('../../' + gear.image, import.meta.url).href;
   const clothes = garment?.decode().then(() => garment);
   const [, dressed] = await Promise.all([cachedRaw ? null : raw.decode(), clothes?.catch((error) => {
-    console.warn('角色服饰暂不可用：', error.message);
+    console.warn('角色服饰暂不可用：', gear.image, error.message);
     return null;
   })]);
   const aligned = dressed && (dressed.naturalWidth ?? dressed.width) === raw.naturalWidth
@@ -318,11 +327,11 @@ async function preparePortrait(asset, { outfit, kanna }) {
 }
 
 // 新衣的透明轮廓用于鼠标命中，视线与表情继续从对应角色的原画取样。
-function displayPortrait({ raw, dressed }, model, { key, outfit, kanna, tone }) {
+function displayPortrait({ raw, dressed }, model, { key, outfit, gear, tone }) {
   const { asset } = model;
-  const outfitId = kanna ? (dressed ? kanna.id : 'original') : outfit?.id;
+  const outfitId = gear ? (dressed ? gear.id : 'original') : outfit?.id;
   const geometryChanged = !baseMask || raw !== decodedPortrait
-    || (kanna && outfitId !== portraitArtwork?.dataset.outfit);
+    || (gear && outfitId !== portraitArtwork?.dataset.outfit);
   const nextMask = geometryChanged ? buildAlphaMask(dressed ?? raw) : baseMask;
   const image = dressed ?? tintedDragonPortrait(raw, tone);
   image.id = 'portrait';
@@ -420,10 +429,11 @@ function paintCharacter() {
   dragonFaces.updateMotion(portraitArtwork, dragonMotion, layout.rect);
   // 身体轻摆、脸部图层与透明点击区域共用同一变换。
   const sway = portraitFace?.pose ?? REST_POSE;
+  const actionDirection = portraitFace?.action === 'bump' && flip.value < 0 ? -1 : 1;
   renderedPose = gesturePose(sway.scaleY);
   renderedPose.translateX = bodyPose.translateX + sway.translateX;
   renderedPose.translateY = renderedPose.translateY + bodyPose.translateY + sway.translateY - layout.rect.height * dragonMotion.breath;
-  renderedPose.angle = pose.angle + bodyPose.angle + sway.angle;
+  renderedPose.angle = pose.angle + bodyPose.angle + sway.angle * actionDirection;
   const flipping = String(!flip.settled);
   if (character.dataset.flipping !== flipping) character.dataset.flipping = flipping;
   character.style.transform = `translate(${renderedPose.translateX}px, ${renderedPose.translateY}px) rotate(${renderedPose.angle}deg) scale(${renderedPose.scaleX}, ${renderedPose.scaleY})`;
@@ -471,9 +481,22 @@ function wakeSpring() {
   animation = requestAnimationFrame(animate);
 }
 
+// 任务贴图真正显示时，与点击手势共用同一个弹簧姿态。
+function bouncePortrait() {
+  if (reducedMotion.matches || layout.appearance?.settings?.motion === false) return;
+  spring.bounce();
+  wakeSpring();
+}
+
 // 使用屏幕坐标发送位移，原生窗口移动不会改变手势的起点。
 function screenPoint(event) {
   return { x: event.screenX, y: event.screenY };
+}
+
+// 按压位置随揉动更新倾斜，宽高仍由原来的弹簧驱动。
+function pressSpringAt(x) {
+  spring.press(((x - layout.rect.x) / layout.rect.width) * 2 - 1);
+  wakeSpring();
 }
 
 // 仅左键按到实际可见像素才开始手势，透明处的点击留给底下的应用。
@@ -492,8 +515,8 @@ function beginPointer(event) {
     ? screenPoint(event) : null;
   stage.setPointerCapture(event.pointerId);
   stage.dataset.gesture = 'pressed';
-  spring.press(((event.clientX - layout.rect.x) / layout.rect.width) * 2 - 1);
-  wakeSpring();
+  if (portraitFace?.artwork.pet) configureEyes();
+  pressSpringAt(event.clientX);
   void sound.play('press');
   bridge.beginGesture(screenPoint(event));
   routeCursor({ x: event.clientX, y: event.clientY });
@@ -503,7 +526,9 @@ function beginPointer(event) {
 function movePointer(event) {
   if (menuPress && Math.hypot(event.screenX - menuPress.x, event.screenY - menuPress.y) > 5) menuPress = null;
   routeCursor({ x: event.clientX, y: event.clientY });
-  if (activePointer === event.pointerId) bridge.moveGesture(screenPoint(event));
+  if (activePointer !== event.pointerId) return;
+  if (portraitFace?.artwork.pet) pressSpringAt(event.clientX);
+  bridge.moveGesture(screenPoint(event));
 }
 
 // 释放捕获前先清除活动标记，避免 lostpointercapture 把正常松手误判为取消。
@@ -519,6 +544,7 @@ function finishPointer(event, cancelled, notify = true) {
   else void sound.play('release');
   stage.dataset.gesture = 'idle';
   spring.release();
+  if (portraitFace?.artwork.pet) configureEyes();
   wakeSpring();
   if (notify) {
     if (openCharacterMenu) {
@@ -544,7 +570,8 @@ async function showExpression(message) {
   const name = typeof message === 'string' ? message : message?.name;
   // 半身立绘由同一个控制器播放和排队，表情素材取自当前角色。
   if (portraitFace) {
-    portraitFace.play(name);
+    if (message?.cancelled) portraitFace.cancel(name);
+    else portraitFace.play(name, message?.startedAt);
     return;
   }
   if (name === 'prayer') {
@@ -592,12 +619,12 @@ async function start() {
     lastInteractive = enabled;
   });
   bridge.onDragging((dragging) => {
-    if (dragging) {
-      sound.cancelInteraction();
-      stage.dataset.gesture = 'dragging';
-      spring.release();
-      wakeSpring();
-    }
+    // 指针已经释放时忽略迟到的拖动回执，以免覆盖刚恢复的待机状态。
+    if (!dragging || activePointer === null) return;
+    sound.cancelInteraction();
+    stage.dataset.gesture = 'dragging';
+    if (!portraitFace?.artwork.pet) spring.release();
+    wakeSpring();
   });
   bridge.onCancelled(() => finishPointer(null, true, false));
   stage.addEventListener('pointerdown', beginPointer);

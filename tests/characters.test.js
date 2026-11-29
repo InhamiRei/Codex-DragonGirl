@@ -120,7 +120,7 @@ test('内置角色选择兼容旧配置并拒绝任意路径', () => {
   assert.equal(characterByAsset('dragon://app/assets/characters/kokkoro/idle.png').name, '可可萝');
   assert.equal(characterByAsset('dragon://app/assets/characters/kanna/idle.png').name, '康娜');
   assert.equal(characterByAsset('dragon://app/user-assets/123.png'), null);
-  assert.deepEqual(CHARACTERS.map(({ id }) => id), ['dragon', 'maro', 'kokkoro', 'kanna']);
+  assert.deepEqual(CHARACTERS.map(({ id }) => id), ['dragon', 'maro', 'kokkoro', 'kanna', 'gemini']);
 });
 
 // 切换角色通过局部保存保留位置和音量，重启后仍读取到所选角色。
@@ -129,7 +129,7 @@ test('角色选择持久化而不覆盖其他用户偏好', async () => {
   try {
     const store = new SettingsStore(directory);
     await store.save({ volume: 0.17, followOffsets: { '/tmp/codex': { x: 0.2, y: 0.7 } } });
-    for (const characterId of ['maro', 'kokkoro', 'kanna', 'dragon']) {
+    for (const { id: characterId } of [...CHARACTERS.slice(1), CHARACTERS[0]]) {
       await store.save((current) => ({ ...current, characterId, characterAsset: '' }));
       const saved = await new SettingsStore(directory).load();
       assert.equal(saved.characterId, characterId);

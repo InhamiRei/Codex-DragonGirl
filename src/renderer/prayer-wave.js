@@ -1,4 +1,5 @@
 import { PRAYER_WAVE_MS, prayerWaveReach } from '../shared/prayer-wave.js';
+import { loadSignatureEffect, paintSignatureEffect, prepareEffectCanvas } from './signature-effects.js';
 
 const canvas = document.querySelector('canvas');
 const ink = canvas.getContext('2d');
@@ -20,19 +21,8 @@ const WAVE_COLORS = [
 let origin;
 let frame = 0;
 let startedAt;
-
-// 限制高分屏画布的像素数，尺寸变化时保持逻辑坐标和动画时钟连续。
-function prepareCanvas(width, height) {
-  const scale = Math.min(devicePixelRatio, 2, Math.sqrt(5_000_000 / (width * height)));
-  const w = Math.max(1, Math.round(width * scale));
-  const h = Math.max(1, Math.round(height * scale));
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-  }
-  ink.setTransform(w / width, 0, 0, h / height, 0, 0);
-  ink.clearRect(0, 0, width, height);
-}
+let signature;
+let preparing;
 
 // 手心先闪一下，随后只留下逐渐淡去的余光。
 function drawBurst(x, y, elapsed, progress) {
@@ -105,14 +95,18 @@ function finish() {
 // 以实际窗口最远角计算波纹半径，播放结束时由主进程回收特效窗口。
 function draw(now) {
   startedAt ??= now;
-  const elapsed = now - startedAt;
-  const progress = elapsed / PRAYER_WAVE_MS;
+  const elapsed = signature ? Math.max(0, Date.now() - origin.startedAt) : now - startedAt;
+  const duration = signature?.signature.duration ?? PRAYER_WAVE_MS;
+  const progress = elapsed / duration;
   if (progress >= 1 || reducedMotion.matches) { finish(); return; }
   const width = Math.max(1, innerWidth), height = Math.max(1, innerHeight);
-  const reach = prayerWaveReach(width, height, origin);
-  prepareCanvas(width, height);
-  drawWave(origin.x, origin.y, reach, progress, elapsed);
-  drawBurst(origin.x, origin.y, elapsed, progress);
+  prepareEffectCanvas(canvas, ink, width, height);
+  if (signature) paintSignatureEffect(ink, width, height, origin, elapsed, signature);
+  else {
+    const reach = prayerWaveReach(width, height, origin);
+    drawWave(origin.x, origin.y, reach, progress, elapsed);
+    drawBurst(origin.x, origin.y, elapsed, progress);
+  }
   frame = requestAnimationFrame(draw);
 }
 
@@ -123,6 +117,17 @@ window.dragonGirl.onPrayerWave((point) => {
     return;
   }
   origin = point;
+  if (point.scene && !signature) {
+    preparing ??= loadSignatureEffect(point.scene, point.gear).then((effect) => {
+      signature = effect;
+      window.dragonGirl.prayerWaveReady();
+    }).catch((error) => {
+      console.warn('招牌动作特效暂不可用：', error.message);
+      finish();
+    });
+    return;
+  }
+  if (signature && !Number.isFinite(point.startedAt)) return;
   if (!frame) frame = requestAnimationFrame(draw);
 });
 window.addEventListener('pagehide', () => cancelAnimationFrame(frame));
