@@ -11,8 +11,8 @@ const RECT_KEYS = ['x', 'y', 'width', 'height'];
 // 一次祈祷只持有一个透明特效窗口，绘制期间绑定最初的 Codex 窗口编号。
 export class PrayerWave {
   // 所有坐标和窗口编号都来自主进程已有的宿主快照。
-  constructor(hostId, { getTarget, getOrigin, ownedWindowIds, stackWithCompanion, onStart, onFinish }) {
-    Object.assign(this, { hostId, getTarget, getOrigin, ownedWindowIds, stackWithCompanion, onStart, onFinish });
+  constructor(hostId, { getTarget, getOrigin, ownedWindowIds, stackWithCompanion, onStart, onFinish, signature, gear }) {
+    Object.assign(this, { hostId, getTarget, getOrigin, ownedWindowIds, stackWithCompanion, onStart, onFinish, signature, gear });
     this.started = false;
     this.closed = false;
   }
@@ -20,7 +20,8 @@ export class PrayerWave {
   // 宿主消失、切到其他窗口或被系统隐藏时，结束这次播放。
   matches(target) {
     const frame = target?.frame;
-    return Number.isSafeInteger(this.hostId) && this.hostId > 0 && frame?.id === this.hostId
+    const desktop = this.signature && this.hostId === 0;
+    return (desktop || (Number.isSafeInteger(this.hostId) && this.hostId > 0)) && frame?.id === this.hostId
       && RECT_KEYS.every((key) => Number.isFinite(frame[key])) && frame.width >= 1 && frame.height >= 1
       && (!target.order || target.order.some((id) => String(id) === String(this.hostId)));
   }
@@ -29,10 +30,19 @@ export class PrayerWave {
   sendOrigin() {
     const bounds = this.window.getContentBounds();
     const origin = this.getOrigin();
-    this.window.webContents.send('dg:prayer-wave', {
+    const point = {
       x: clamp(origin.x - bounds.x, 0, bounds.width),
       y: clamp(origin.y - bounds.y, 0, bounds.height),
-    });
+    };
+    if (this.signature) {
+      point.scene = this.signature.id;
+      point.startedAt = this.startedAt;
+      point.gear = this.gear;
+      point.flipped = origin.flipped === true;
+    }
+    if (this.lastOrigin && Object.keys(point).every((key) => point[key] === this.lastOrigin[key])) return;
+    this.lastOrigin = point;
+    this.window.webContents.send('dg:prayer-wave', point);
   }
 
   // 窗口只展示本地画布，永远穿透鼠标，加载完才显示并释放合掌动作。
@@ -44,7 +54,7 @@ export class PrayerWave {
         show: false, transparent: true, frame: false, hasShadow: false,
         resizable: false, movable: false, focusable: false, skipTaskbar: true,
         fullscreenable: false, minimizable: false, maximizable: false,
-        backgroundColor: '#00000000', title: '祈祷震荡波',
+        backgroundColor: '#00000000', title: this.signature?.label ?? '祈祷震荡波',
         ...Object.fromEntries(RECT_KEYS.map((key) => [key, Math.round(target.frame[key])])),
         webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false },
       });
@@ -60,24 +70,34 @@ export class PrayerWave {
         // 完成消息只接受这次特效页面的主框架。
         if (event.senderFrame === window.webContents.mainFrame && event.senderFrame?.url === WAVE_URL) this.close();
       });
+      if (this.signature) window.webContents.ipc.on('dg:prayer-wave-ready', (event) => {
+        if (event.senderFrame === window.webContents.mainFrame && event.senderFrame?.url === WAVE_URL) this.start();
+      });
       this.timer = setTimeout(() => this.close(), 2500);
       await window.loadURL(WAVE_URL);
       if (this.closed) return;
-      const latest = this.getTarget();
-      if (!this.matches(latest)) { this.close(); return; }
-      window.showInactive();
-      this.update(latest, true);
-      if (this.closed) return;
-      this.started = true;
-      this.sendOrigin();
-      this.onStart();
-      clearTimeout(this.timer);
-      // 正常以画布最后一帧为准，渲染停摆时仍会收起特效窗口。
-      this.timer = setTimeout(() => this.close(), PRAYER_WAVE_MS + 700);
+      if (this.signature) this.sendOrigin();
+      else this.start();
     } catch (error) {
-      if (!this.closed) console.warn('祈祷震荡波未能显示：', error.message);
+      if (!this.closed) console.warn('桌宠特效未能显示：', error.message);
       this.close();
     }
+  }
+
+  // 招牌演出等素材解码完成，角色与特效窗口从同一个绝对时间点起跑。
+  start() {
+    if (this.closed || this.started) return;
+    const target = this.getTarget();
+    if (!this.matches(target)) { this.close(); return; }
+    this.window.showInactive();
+    this.update(target, true);
+    if (this.closed) return;
+    this.started = true;
+    if (this.signature) this.startedAt = Date.now() + 70;
+    this.sendOrigin();
+    this.onStart(this.startedAt);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.close(), (this.signature?.duration ?? PRAYER_WAVE_MS) + 700);
   }
 
   // 继续跟随宿主位置；有其他应用挡住 Codex 时，把光效留在挡住它的窗口后面。
@@ -93,7 +113,11 @@ export class PrayerWave {
       if (boundsChanged) {
         this.lastBounds = bounds;
         window.setBounds(bounds, false);
-        if (this.started) this.sendOrigin();
+      }
+      if (this.started && (boundsChanged || this.signature)) this.sendOrigin();
+      if (this.hostId === 0) {
+        if (!window.isAlwaysOnTop()) window.setAlwaysOnTop(true, 'floating');
+        return;
       }
       const id = window.getMediaSourceId().split(':')[1];
       if (this.stackWithCompanion(this.hostId, id, force)) return;

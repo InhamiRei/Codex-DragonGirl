@@ -147,7 +147,6 @@ function switchTab(tab) {
   $('.page-footer').hidden = configuringCompanion;
   $('#index-state').hidden = configuringCompanion || !$('#index-state').textContent;
   if (tab === 'usage') void loadReport();
-  if (tab === 'account-tests') void accountTests.open().catch(() => {});
   if (configuringCompanion) companionConfig.open(state.settings);
   if (tab === 'settings') {
     if (!draft) fillSettings(state.settings);
@@ -1007,7 +1006,7 @@ async function start() {
       const command = { kanna: 'kanna-outfit', maro: 'maro-outfit' }[characterId];
       state.settings = command
         ? await call(command, selection.itemId)
-        : await call('dragon-equipment', selection);
+        : await call('dragon-equipment', { characterId, ...selection });
       return state.settings;
     },
     toast,

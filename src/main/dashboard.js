@@ -18,6 +18,7 @@ import { CHARACTERS } from '../shared/characters.js';
 import { DRAGON_GEAR, parseDragonEyeColor } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { findMaroOutfit } from '../shared/maro-outfits.js';
+import { COMPANION_GEAR, normalizeCompanionGear } from '../shared/companion-gear.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DASHBOARD_URL = 'dragon://app/src/renderer/dashboard.html';
 // 用量气泡沿用自己的紧凑数字精度，同一进程中的多个角色共用格式器。
@@ -369,10 +370,12 @@ export class Dashboard {
   }
 
   // 只允许装备清单中的选项；固定部件无需写入设置。
-  async selectDragonGear({ slotId, itemId, color } = {}) {
-    const slot = DRAGON_GEAR.find(({ id }) => id === slotId);
+  async selectDragonGear({ characterId = 'dragon', slotId, itemId, color } = {}) {
+    const dragon = characterId === 'dragon';
+    const slots = dragon ? DRAGON_GEAR : COMPANION_GEAR.get(characterId);
+    const slot = slots?.find(({ id }) => id === slotId);
     const item = slot?.choices.find(({ id }) => id === itemId);
-    if (!slot?.setting || !item) throw new Error('找不到可切换的龙娘装备');
+    if (!slot?.setting || !item) throw new Error(dragon ? '找不到可切换的龙娘装备' : '找不到可切换的角色装备');
     const change = { [slot.setting]: item.id };
     if (slotId === 'eyes' && itemId === 'custom') {
       const picked = parseDragonEyeColor(color);
@@ -596,6 +599,7 @@ export class Dashboard {
             followOffsets: current.followOffsets,
             kannaOutfitId: current.kannaOutfitId,
             maroOutfitId: current.maroOutfitId,
+            ...normalizeCompanionGear(current),
             dragonHairstyleId: current.dragonHairstyleId,
             dragonOutfitId: current.dragonOutfitId,
             dragonEyeId: current.dragonEyeId,

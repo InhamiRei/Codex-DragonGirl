@@ -5,6 +5,7 @@ import { characterById } from '../shared/characters.js';
 import { DEFAULT_DRAGON_EYE_COLOR, dragonHairstyle, dragonOutfit, parseDragonEyeColor } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { maroOutfit } from '../shared/maro-outfits.js';
+import { normalizeCompanionGear } from '../shared/companion-gear.js';
 
 // 旧预设迁移为相近的自选色，让现有偏好在精简选项后仍可恢复。
 const LEGACY_DRAGON_EYE_COLORS = new Map([
@@ -56,6 +57,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   characterId: 'dragon',
   kannaOutfitId: kannaOutfit().id,
   maroOutfitId: maroOutfit().id,
+  ...normalizeCompanionGear(),
   dragonHairstyleId: dragonHairstyle().id,
   dragonOutfitId: dragonOutfit().id,
   dragonEyeId: 'purple',
@@ -151,6 +153,7 @@ export function normalizeSettings(value = {}) {
   d.kannaOutfitId = kannaOutfit(v.kannaOutfitId).id;
   // 保留旧配置中对应的麻吕重绘款，缺少款式或编号失效时使用原版服饰。
   d.maroOutfitId = maroOutfit(v.maroOutfitId).id;
+  Object.assign(d, normalizeCompanionGear(v));
   // 两个部件独立校验，旧版用户保留已选发型并穿原版白衣。
   d.dragonHairstyleId = dragonHairstyle(v.dragonHairstyleId).id;
   d.dragonOutfitId = dragonOutfit(v.dragonOutfitId).id;

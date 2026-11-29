@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld(
     prayerTyped: (typingId) => ipcRenderer.send('dg:prayer-typed', typingId),
     // 特效页只接收本地波心和回报动画结束。
     onPrayerWave: (listener) => subscribe('dg:prayer-wave', listener),
+    prayerWaveReady: () => ipcRenderer.send('dg:prayer-wave-ready'),
     prayerWaveFinished: () => ipcRenderer.send('dg:prayer-wave-finished'),
     measureBubble: (measurement) => ipcRenderer.send('dg:bubble-measured', measurement),
     assetError: () => ipcRenderer.send('dg:asset-error'),

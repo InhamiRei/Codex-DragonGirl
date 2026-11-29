@@ -11,6 +11,7 @@ import {
 } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { companionGearChanged, companionSignatures, normalizeCompanionGear } from '../shared/companion-gear.js';
 import {
   characterSize,
   clamp,
@@ -273,6 +274,7 @@ export class Companion {
     ipcMain.on('dg:gesture-start', (event, point) => {
       const c = locate(event, 'character');
       if (c?.validPoint(point) && !c.contextMenu && c.canInteract('character')) {
+        if (c.prayerWave?.signature) c.cancelPrayerWave();
         c.gesture.begin(point, c.character);
         c.setInteractive('character', true);
       }
@@ -360,7 +362,7 @@ export class Companion {
       },
       asset: this.appearance.asset || `${ORIGIN}/assets/characters/codex-dragon-girl.png`,
       visible: !!window && !window.isDestroyed() && window.isVisible(),
-      praying: this.bubbleModel.typingId !== null || Boolean(this.prayerWave && !this.prayerWave.started),
+      praying: this.bubbleModel.typingId !== null || Boolean(this.prayerWave && !this.prayerWave.signature && !this.prayerWave.started),
       snapEnabled: this.state.snapEnabled,
       // 手动镜像作为基础方向，关闭自动朝向后仍完整保留原来的手动翻转行为。
       flipped: !!this.appearance.settings?.flip !== (this.appearance.settings?.autoFlip !== false && this.facingLeft),
@@ -600,9 +602,63 @@ export class Companion {
     void wave.play();
   }
 
+  // 复用祈祷的透明窗口。在桌面模式使用角色所在显示器，跟随时仍受宿主边界约束。
+  playSignature(signature) {
+    if (!companionSignatures(characterByAsset(this.appearance.asset), this.appearance.settings).includes(signature)
+      || this.stopping || this.appearance.settings?.expressionsEnabled === false) return;
+    this.show();
+    if (!this.canInteract('character') || this.gesture.active || this.prayerWave) return;
+    const getTarget = () => {
+      if (!this.canInteract('character')) return null;
+      return this.followMode ? this.delegate?.prayerWaveTarget?.(this)
+        : { frame: { ...screen.getDisplayMatching(this.character).workArea, id: 0 } };
+    };
+    const target = getTarget();
+    if (this.appearance.settings?.motion === false || !target) {
+      this.showExpression(signature.id, { preview: true });
+      return;
+    }
+    this.hideBubble();
+    const wave = this.prayerWave = new PrayerWave(target.frame.id, {
+      signature,
+      gear: normalizeCompanionGear(this.appearance.settings),
+      getTarget,
+      getOrigin: () => {
+        const [x, y] = signature.anchor;
+        const flipped = !!this.appearance.settings?.flip
+          !== (this.appearance.settings?.autoFlip !== false && this.facingLeft);
+        return {
+          x: this.character.x + this.character.width * (flipped ? 1 - x : x),
+          y: this.character.y + this.character.height * y,
+          flipped,
+        };
+      },
+      ownedWindowIds: () => Companion.ownedWindowIds(),
+      stackWithCompanion: (host, _id, force) => {
+        if (this.followTarget?.id !== host || this.contextMenu) return false;
+        if (force) this.syncWindowStacking(true);
+        return true;
+      },
+      onStart: (startedAt) => this.showExpression(signature.id, { preview: true, startedAt }),
+      onFinish: () => {
+        if (this.prayerWave !== wave) return;
+        this.prayerWave = null;
+        this.stopSignature(wave);
+      },
+    });
+    void wave.play();
+  }
+
+  stopSignature(wave) {
+    if (!wave.signature || !wave.started) return;
+    const window = this.windows.get('character');
+    if (window && !window.isDestroyed())
+      window.webContents.send('dg:expression', { name: wave.signature.id, cancelled: true });
+  }
+
   // 跟随快照更新时只维护正在播放的特效，宿主不再有效就收起。
   syncPrayerWave() {
-    this.prayerWave?.update(this.delegate?.prayerWaveTarget?.(this));
+    this.prayerWave?.update(this.prayerWave.getTarget());
   }
 
   // 先清空引用再销毁窗口，防止旧一轮的完成回调关闭新气泡。
@@ -611,6 +667,7 @@ export class Companion {
     if (!wave) return;
     this.prayerWave = null;
     wave.close();
+    this.stopSignature(wave);
     if (!wave.started) this.sendCharacterLayout();
   }
 
@@ -848,8 +905,11 @@ export class Companion {
 
   // 原生菜单让透明挂件不必常驻额外按钮，角色本体和设置入口保持分离。
   buildMenu() {
-    const characterId = characterByAsset(this.appearance.asset)?.id;
+    const character = characterByAsset(this.appearance.asset);
+    const characterId = character?.id;
     const actions = CHARACTER_ACTIONS[characterId] ?? [];
+    const expressions = this.appearance.settings?.expressionsEnabled !== false;
+    const signatures = companionSignatures(character, this.appearance.settings);
     return Menu.buildFromTemplate([
       { label: this.instanceName || '龙娘', enabled: false },
       ...(this.delegate
@@ -860,12 +920,16 @@ export class Companion {
         : []),
       { type: 'separator' },
       ...(this.delegate?.selectCharacter ? [{ label: '切换角色', submenu: this.characterMenuItems() }] : []),
-      // 只有默认龙娘有合掌素材；托盘与右键共用此入口。
-      {
+      // 右键和托盘只列当前立绘的招牌动作。
+      ...(characterId === 'dragon' ? [{
         label: '祈祷式编程',
-        enabled: characterId === 'dragon',
         click: () => this.prayForCode(),
-      },
+      }] : []),
+      ...signatures.map((signature) => ({
+        label: signature.label,
+        enabled: expressions,
+        click: () => this.playSignature(signature),
+      })),
       { label: this.visible ? '暂时收起' : '叫出龙娘', click: () => this.toggleVisibility() },
       {
         label: '说句话',
@@ -874,7 +938,7 @@ export class Companion {
       // 角色有可用动作且动态表情开启时，才启用手动预览。
       {
         label: '动作',
-        enabled: actions.length > 0 && this.appearance.settings?.expressionsEnabled !== false,
+        enabled: actions.length > 0 && expressions,
         submenu: actions.map(([label, name]) => ({
           label,
           enabled: name !== 'hair' || this.appearance.settings?.motion !== false,
@@ -938,9 +1002,11 @@ export class Companion {
   // 仅菜单内容变化时重建托盘菜单，频繁窗口快照不会打断正在展开的菜单。
   updateMenu() {
     if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
+    const { asset, settings } = this.appearance;
+    const signatures = companionSignatures(characterByAsset(asset), settings).map(({ id }) => id);
     const key = JSON.stringify([this.instanceName, !!this.delegate, this.visible, this.state.scale,
       this.state.snapEnabled, this.state.speechEnabled, this.shortcutRegistered,
-      this.appearance.asset, this.appearance.settings?.expressionsEnabled]);
+      asset, settings?.expressionsEnabled, signatures]);
     if (key === this.menuKey) return;
     this.tray.setContextMenu(this.buildMenu());
     this.menuKey = key;
@@ -994,8 +1060,12 @@ export class Companion {
   // 状态变化只更新局部布局，换图时同步更新几何比例。
   setAppearance(appearance) {
     const assetChanged = appearance.asset !== this.appearance.asset;
+    const gearChanged = this.prayerWave?.signature && companionGearChanged(characterByAsset(appearance.asset)?.id,
+      this.appearance.settings, appearance.settings);
     const previousDialogueCharacter = this.dialogueCharacterId;
     this.appearance = appearance;
+    if (this.prayerWave?.signature && (assetChanged || gearChanged
+      || appearance.settings?.motion === false || appearance.settings?.expressionsEnabled === false)) this.cancelPrayerWave();
     // 换角色时收起上一位的气泡；换成自定义图片时也要结束龙娘的祷文。
     if ((this.bubbleVisible && previousDialogueCharacter !== this.dialogueCharacterId)
       || (assetChanged && this.bubbleKind === 'prayer' && characterByAsset(appearance.asset)?.id !== 'dragon'))
@@ -1160,20 +1230,23 @@ export class Companion {
   }
 
   // 表情与声音独立；只接受已知表情，隐藏或拖动期间不积压表情消息。
-  showExpression(name, { preview = false } = {}) {
+  showExpression(name, { preview = false, startedAt } = {}) {
     const window = this.windows.get('character');
-    const characterId = characterByAsset(this.appearance.asset)?.id;
-    // 新的五官贴图只适用于龙娘原画，仍由右键和托盘使用同一预览通道。
+    const character = characterByAsset(this.appearance.asset);
+    const characterId = character?.id;
+    // 专属动作由对应原画处理，右键和托盘仍使用同一预览通道。
     const supported = ['happy', 'sad'].includes(name)
       || (name === 'hair' && characterId === 'maro')
+      || companionSignatures(character, this.appearance.settings).some((signature) => name === signature.id)
       || (characterId === 'dragon' && (name === 'prayer' || isDragonFace(name)));
     if (!supported || this.stopping || this.gesture.active || this.appearance.settings?.expressionsEnabled === false
       || !this.ready.has('character') || !window || window.isDestroyed() || !window.isVisible()) return;
+    if (this.prayerWave?.signature && this.prayerWave.signature.id !== name) this.cancelPrayerWave();
     // 先同步当前可见性，再发出表情；正常桌面点击不能因渲染层残留的隐藏状态而被丢弃。
     this.sendCharacterLayout();
     // 动作菜单的请求统一带预览来源，供渲染器选择手动播放姿态。
     window.webContents.send('dg:expression', preview || name === 'hair'
-      ? { name, source: preview ? 'preview' : 'idle' } : name);
+      ? { name, source: preview ? 'preview' : 'idle', startedAt } : name);
   }
 
   // 显示文本或本轮用量时，沿用通知的音效与点击聚焦行为。

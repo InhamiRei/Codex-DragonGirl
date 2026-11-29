@@ -4,7 +4,9 @@ import { KANNA_OUTFITS, kannaOutfit } from '../shared/kanna-outfits.js';
 import { loadDragonPortrait, paintDragonPortrait } from './dragon-portrait.js';
 import { EYE_ARTWORK } from '../shared/gaze.js';
 import { MARO_OUTFITS, maroOutfit } from '../shared/maro-outfits.js';
+import { COMPANION_GEAR, gearChoice } from '../shared/companion-gear.js';
 import { loadMaroOutfitLayer, paintMaroOutfitLayer } from './maro-outfit.js';
+import { PORTRAIT_ARTWORK } from './portrait-artwork.js';
 
 const ASSET_ORIGIN = 'dragon://app/';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -142,7 +144,8 @@ export class CompanionConfigView {
     this.slots.clear();
     for (const column of this.columns) column.replaceChildren();
     const original = ORIGINAL_GEAR[character.id];
-    const [width, height] = original?.size ?? [EYE_ARTWORK.width, EYE_ARTWORK.height];
+    const artwork = PORTRAIT_ARTWORK.get(ASSET_ORIGIN + character.image) ?? EYE_ARTWORK;
+    const [width, height] = original?.size ?? [artwork.width, artwork.height];
     this.portrait.width = width;
     this.portrait.height = height;
     this.portrait.parentElement.style.aspectRatio = width + ' / ' + height;
@@ -155,10 +158,10 @@ export class CompanionConfigView {
     this.preview = null;
 
     // 固定部件沿用原版图，可切换的服饰从内置清单读取。
-    const gear = original ? original.parts.map((part) => ({
+    const gear = character.id === 'dragon' ? DRAGON_GEAR : COMPANION_GEAR.get(character.id) ?? (original?.parts ?? []).map((part) => ({
       ...part,
       choices: part.choices ?? [{ name: '原版' + part.label, icon: `assets/characters/${character.id}/gear/${part.id}.webp` }],
-    })) : DRAGON_GEAR;
+    }));
     for (const [index, slot] of gear.entries()) {
       const { tile, visual, image } = gearView('dragon-slot', 'button', slot.choices[0], slot.label);
       tile.dataset.slot = slot.id;
@@ -351,6 +354,17 @@ export class CompanionConfigView {
       this.updateDragonGear();
       return;
     }
+    const slots = COMPANION_GEAR.get(id);
+    if (slots) {
+      let outfit;
+      for (const slot of slots) {
+        const choice = gearChoice(slot, this.settings);
+        this.updateChoice(slot.id, choice);
+        if (slot.portrait) outfit = choice;
+      }
+      this.queuePreview({ image, outfit });
+      return;
+    }
     let outfit;
     if (id === 'kanna') outfit = kannaOutfit(this.settings.kannaOutfitId);
     if (id === 'maro') outfit = maroOutfit(this.settings.maroOutfitId);
@@ -439,6 +453,7 @@ export class CompanionConfigView {
         context.drawImage(portrait, 0, 0);
         paintMaroOutfitLayer(context, layer);
         if (outfit) this.portrait.dataset.outfit = outfit.id;
+        else delete this.portrait.dataset.outfit;
       }
       this.portrait.dataset.asset = asset;
     } catch {
