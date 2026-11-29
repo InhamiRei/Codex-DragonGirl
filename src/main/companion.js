@@ -65,6 +65,7 @@ const CHARACTER_ACTIONS = {
   kokkoro: TASK_ACTIONS,
   kanna: TASK_ACTIONS,
   gemini: [...TASK_ACTIONS, ['扫描', 'scan']],
+  claude: TASK_ACTIONS,
 };
 
 // 桌面层只负责窗口、手势与持久化，角色绘制和气泡内容各自独立。
@@ -436,7 +437,7 @@ export class Companion {
       // 只有手势状态机判定为轻戳才通知双耳，独立于点击后的气泡和表情。
       const characterId = characterByAsset(this.appearance.asset)?.id;
       if (characterId === 'dragon') this.windows.get('character').webContents.send('dg:poke');
-      if (characterId !== 'gemini') this.showExpression('happy');
+      if (characterId !== 'gemini' && characterId !== 'claude') this.showExpression('happy');
     }
     this.windows.get('character').webContents.send('dg:dragging', false);
     this.pollCursor(true);
@@ -947,7 +948,7 @@ export class Companion {
           click: () => {
             this.show();
             this.showExpression(name, { preview: true });
-            if (characterId === 'gemini' && TASK_PREVIEW_SOUNDS[name]) this.notify(TASK_PREVIEW_SOUNDS[name]);
+            if ((characterId === 'gemini' || characterId === 'claude') && TASK_PREVIEW_SOUNDS[name]) this.notify(TASK_PREVIEW_SOUNDS[name]);
           },
         })),
       },

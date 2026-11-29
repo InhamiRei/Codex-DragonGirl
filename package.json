@@ -44,6 +44,7 @@
     "verify:package": "node scripts/verify-package.mjs",
     "test:sad": "node scripts/sad-smoke.mjs",
     "test:characters": "node scripts/character-smoke.mjs",
+    "test:companion-signatures": "node scripts/companion-signatures-smoke.mjs",
     "test:dragon-config": "node scripts/dragon-config-smoke.mjs",
     "test:character-frames": "node scripts/maro-frame-audit.mjs",
     "test:maro-interaction": "node scripts/maro-interaction-smoke.mjs",

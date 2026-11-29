@@ -23,12 +23,17 @@ export const CHARACTERS = Object.freeze([
     id: 'gemini', name: 'Gemini', image: 'assets/characters/gemini/idle.png', avatar: 'assets/characters/avatars/gemini.webp',
     signature: Object.freeze({ id: 'bump', label: '和龙娘碰拳', duration: 3850, impact: 1150, anchor: [1234 / 1254, 970 / 1254] }),
   }),
+  Object.freeze({
+    id: 'claude', name: 'Claude', image: 'assets/characters/claude/idle.png', avatar: 'assets/characters/avatars/claude.webp',
+    signature: Object.freeze({ id: 'paper', label: '折纸出逃', duration: 5500, impact: 4060, anchor: [0.49, 0.89] }),
+  }),
 ]);
 export const DEFAULT_CHARACTER_ASSET = ORIGIN + CHARACTERS[0].image;
 export const MARO_ASSET = ORIGIN + CHARACTERS[1].image;
 export const KOKKORO_ASSET = ORIGIN + CHARACTERS[2].image;
 export const KANNA_ASSET = ORIGIN + characterById('kanna').image;
 export const GEMINI_ASSET = ORIGIN + characterById('gemini').image;
+export const CLAUDE_ASSET = ORIGIN + characterById('claude').image;
 // 内置发型沿用原画坐标，共用眼区、表情和发饰点击区域。
 const DRAGON_ASSETS = new Set(DRAGON_HAIRSTYLES.map(({ image }) => ORIGIN + image));
 // 全屏鼠标轮询与右键菜单都按立绘地址识别角色，地址表只构建一次。

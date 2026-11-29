@@ -77,6 +77,11 @@
   --gear-highlight-border: #8d91bb;
   --gear-highlight-shadow: #646fa125;
 }
+#dragon-config[data-character='claude'] {
+  --gear-highlight-border: #c99680;
+  --gear-highlight-fill: #faf0e8;
+  --gear-highlight-text: #754538;
+}
 .dragon-wardrobe {
   display: grid;
   grid-template-columns: minmax(76px, 108px) minmax(0, 368px) minmax(76px, 108px);
@@ -183,7 +188,7 @@
   object-fit: contain;
   filter: drop-shadow(0 0 7px #9b8fdb70);
 }
-#dragon-config[data-character='gemini'] .dragon-preview {
+#dragon-config:is([data-character='gemini'], [data-character='claude']) .dragon-preview {
   position: relative;
   transform-origin: center bottom;
 }

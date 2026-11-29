@@ -120,7 +120,7 @@ test('内置角色选择兼容旧配置并拒绝任意路径', () => {
   assert.equal(characterByAsset('dragon://app/assets/characters/kokkoro/idle.png').name, '可可萝');
   assert.equal(characterByAsset('dragon://app/assets/characters/kanna/idle.png').name, '康娜');
   assert.equal(characterByAsset('dragon://app/user-assets/123.png'), null);
-  assert.deepEqual(CHARACTERS.map(({ id }) => id), ['dragon', 'maro', 'kokkoro', 'kanna', 'gemini']);
+  assert.deepEqual(CHARACTERS.map(({ id }) => id), ['dragon', 'maro', 'kokkoro', 'kanna', 'gemini', 'claude']);
 });
 
 // 切换角色通过局部保存保留位置和音量，重启后仍读取到所选角色。

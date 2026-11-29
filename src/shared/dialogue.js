@@ -2,6 +2,7 @@ import { MARO_DIALOGUE } from './maro-dialogue.js';
 import { KOKKORO_DIALOGUE } from './kokkoro-dialogue.js';
 import { KANNA_DIALOGUE } from './kanna-dialogue.js';
 import { GEMINI_DIALOGUE } from './gemini-dialogue.js';
+import { CLAUDE_DIALOGUE } from './claude-dialogue.js';
 
 // 龙娘用固定短句回应互动和任务事件，不调用模型，也不消耗账户额度。
 const DRAGON_DIALOGUE = {
@@ -83,7 +84,7 @@ export const PRAYER_TEXT = `伟大的万机之神，执掌万千 token 的 GPT�
 // 内置角色各自使用专属台词，旧配置与自定义图片沿用龙娘文案。
 const CHARACTER_DIALOGUE = {
   dragon: DRAGON_DIALOGUE, maro: MARO_DIALOGUE, kokkoro: KOKKORO_DIALOGUE,
-  kanna: KANNA_DIALOGUE, gemini: GEMINI_DIALOGUE,
+  kanna: KANNA_DIALOGUE, gemini: GEMINI_DIALOGUE, claude: CLAUDE_DIALOGUE,
 };
 
 // 在当前角色的同类短句里轮换，日常气泡和任务提示使用各自的顺序。

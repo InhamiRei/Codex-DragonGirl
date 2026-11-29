@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AUDIO_FILES } from '../src/shared/audio-library.js';
 import { CHARACTERS } from '../src/shared/characters.js';
+import { COMPANION_GEAR } from '../src/shared/companion-gear.js';
 import { DRAGON_CROWN_MASK, DRAGON_FOREGROUND, DRAGON_GEAR, DRAGON_HAIRSTYLES, DRAGON_OUTFITS, DRAGON_PRAYER_EYES } from '../src/shared/dragon-gear.js';
 import { KANNA_OUTFITS, KANNA_OUTFIT_REGION } from '../src/shared/kanna-outfits.js';
 import { MARO_OUTFITS, MARO_OUTFIT_OFFSETS, maroOutfitLayer } from '../src/shared/maro-outfits.js';
@@ -67,6 +68,8 @@ async function releaseFiles(root, nativeExtension) {
   // 安装包必须包含完整立绘、角色头像、分层发型素材以及配置页使用的部件缩略图。
   const gearArtwork = new Set([
     ...CHARACTERS.flatMap(({ image, avatar }) => [image, avatar]),
+    ...[...COMPANION_GEAR.values()].flatMap((slots) => slots.flatMap(({ choices }) =>
+      choices.flatMap(({ icon, image }) => image ? [icon, image] : [icon]))),
     DRAGON_FOREGROUND,
     DRAGON_PRAYER_EYES,
     DRAGON_CROWN_MASK,
@@ -84,6 +87,7 @@ async function releaseFiles(root, nativeExtension) {
   await Promise.all([...gearArtwork].map((file) => fs.access(path.join(root, file))));
   return [
     ...folders.flat(),
+    path.join('assets/characters/claude', 'CREDITS.txt'),
     ...audioFiles.map((name) => path.join('assets/audio', name)),
     ...['dragongirl-native', 'dragongirl-startup'].map((name) => path.join('native/bin', name + nativeExtension)),
   ];

@@ -791,8 +791,8 @@ try {
     Promise.all(images.map(async (image) => {
       await image.decode();
       const { width, height } = image.getBoundingClientRect();
-      return [image.src, image.alt, image.naturalWidth, width, height];
-    }))), CHARACTERS.map(({ id, avatar }) => ['dragon://app/' + avatar, '', id === 'gemini' ? 256 : 112, 28, 28]));
+      return [image.src, image.alt, image.naturalWidth, Math.round(width * 100) / 100, Math.round(height * 100) / 100];
+    }))), CHARACTERS.map(({ avatar, signature }) => ['dragon://app/' + avatar, '', signature ? 256 : 112, 28, 28]));
   assert.equal(await chooser.getByRole('button', { name: '龙娘', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await dashboard.locator('#dragon-equipment-left .dragon-slot').allTextContents(), ['龙角', '瞳孔']);
   assert.deepEqual(await dashboard.locator('#dragon-equipment-right .dragon-slot').allTextContents(), ['发型', '服饰']);

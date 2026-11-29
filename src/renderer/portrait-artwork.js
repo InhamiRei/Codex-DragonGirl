@@ -1,4 +1,4 @@
-import { GEMINI_ASSET, KANNA_ASSET, KOKKORO_ASSET, characterById } from '../shared/characters.js';
+import { CLAUDE_ASSET, GEMINI_ASSET, KANNA_ASSET, KOKKORO_ASSET, characterById } from '../shared/characters.js';
 
 // 可可萝偏着头，两侧眼睑斜度不同，眼前的刘海需要独立遮挡。
 export const KOKKORO_PORTRAIT = {
@@ -119,7 +119,40 @@ export const GEMINI_PORTRAIT = {
   ],
 };
 
+// Claude 朝画面左侧略转，近眼更高、更宽。虹膜按各自的眼眶裁切。
+const CLAUDE_PORTRAIT = {
+  id: 'claude', asset: CLAUDE_ASSET, width: 1254, height: 1254,
+  blinkDelayOffset: -200,
+  pet: 'pet.png',
+  signature: {
+    ...characterById('claude').signature,
+    frames: { ready: 'paper-unfold.webp', impact: 'paper-receive.webp' },
+    prop: 'paper-crane.webp',
+  },
+  center: { x: 552, y: 715 }, travel: { x: 12, y: 8 },
+  face: { x: 254, y: 501, width: 606, height: 379 },
+  eyes: [
+    {
+      x: 275, y: 612, width: 210, height: 208,
+      outline: [[284, 684], [312, 660], [349, 647], [393, 634], [438, 634], [452, 647],
+        [449, 674], [464, 716], [464, 752], [450, 777], [432, 794], [402, 801],
+        [370, 787], [349, 764], [338, 738], [331, 710], [308, 706], [284, 704]],
+      eyelid: 'M 336 697 C 364 676 409 664 437 663 C 452 683 463 724 457 754 C 451 779 432 797 404 797 C 364 798 339 759 336 719 Z',
+      iris: 'M 342 699 C 369 678 408 669 435 668 C 451 691 459 724 453 751 C 444 780 428 789 404 790 C 368 791 344 758 342 722 Z',
+    },
+    {
+      x: 585, y: 576, width: 242, height: 214,
+      outline: [[595, 615], [617, 598], [657, 596], [699, 597], [743, 604], [773, 614],
+        [811, 629], [825, 648], [823, 663], [803, 671], [779, 659], [770, 700],
+        [755, 735], [732, 759], [702, 773], [663, 772], [639, 759], [619, 734],
+        [605, 701], [599, 669], [607, 638], [595, 627]],
+      eyelid: 'M 621 634 C 662 626 719 632 758 649 C 772 684 759 724 731 748 C 702 774 658 769 632 743 C 610 717 603 669 621 634 Z',
+      iris: 'M 625 635 C 656 628 717 638 753 650 C 766 680 754 722 730 745 C 705 766 663 765 636 741 C 612 718 611 669 625 635 Z',
+    },
+  ],
+};
+
 // 只为拥有原生眼区和局部表情帧的立绘启用此渲染方式。
 export const PORTRAIT_ARTWORK = new Map(
-  [KOKKORO_PORTRAIT, KANNA_PORTRAIT, GEMINI_PORTRAIT].map((artwork) => [artwork.asset, artwork]),
+  [KOKKORO_PORTRAIT, KANNA_PORTRAIT, GEMINI_PORTRAIT, CLAUDE_PORTRAIT].map((artwork) => [artwork.asset, artwork]),
 );
