@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../core/settings.js';
+import { ANTIGRAVITY, ANTIGRAVITY_SOURCE } from '../core/antigravity.js';
 import { completionBubble, planLabel, instanceLabel, quotaAvailableWindows, quotaDisplayWindows } from '../shared/presentation.js';
 import { Companion, companionAppearance } from './companion.js';
 import { followWindowFrame, followProcess } from '../shared/follow-window.js';
@@ -64,7 +65,7 @@ export class Dashboard {
     this.bundledAudioDirectory = path.join(ROOT, 'assets/audio');
     this.soundDirectory = path.join(monitor.directory, 'sound-library');
     this.tests = new AccountTests(monitor.directory, {
-      getInstances: () => monitor.snapshot().instances,
+      getInstances: () => monitor.snapshot().instances.filter((i) => i.provider !== ANTIGRAVITY),
       getSettings: () => monitor.settings,
       getRuntime: (id) => {
         const instance = monitor.instances.find((item) => item.id === id);
@@ -238,13 +239,14 @@ export class Dashboard {
   bubbleFor(companion) {
     const i = this.latest?.instances.find((i) => i.id === companion.instanceId) || this.selected();
     if (!i) return '还没有发现应用实例\n右键打开设置，添加数据目录';
+    const antigravity = i.provider === ANTIGRAVITY;
     const planType = i.account?.type === 'apiKey'
       ? 'apiKey' : i.account?.planType || i.quota?.buckets[0]?.plan;
     // 先在各额度桶内计算可用量，再汇总展示，避免一个桶的周限制误伤其他桶。
     const quotas = i.stale ? [] : (i.quota?.buckets || []).flatMap((bucket) =>
-      quotaAvailableWindows(bucket.windows).map((window) => ({
+      (antigravity ? bucket.windows : quotaAvailableWindows(bucket.windows)).map((window) => ({
         ...window,
-        label: i.quota.buckets.length > 1 ? `${bucket.name} · ${window.label}` : window.label,
+        label: antigravity || i.quota.buckets.length > 1 ? `${bucket.name} · ${window.label}` : window.label,
         low: window.remaining <= this.monitor.settings.lowQuota,
       })),
     );
@@ -253,17 +255,10 @@ export class Dashboard {
     ).join(' · ') || '暂无额度数据';
     const vars = {
       name: instanceLabel(i, this.monitor.settings),
-      plan: planLabel(planType),
+      plan: antigravity ? ANTIGRAVITY_SOURCE : planLabel(planType),
       quota,
       tokens: bubbleTokens.format(this.latest?.today?.homes[i.id] || 0),
-      status:
-        i.taskState === 'working'
-          ? '工作中'
-          : i.taskState === 'complete'
-            ? '任务完成'
-            : i.taskState === 'error'
-              ? '任务异常'
-              : '状态待更新',
+      status: ({ working: '工作中', waiting: '等待确认', complete: '任务完成', error: '任务异常' })[i.taskState] || '状态待更新',
     };
     Object.assign(vars, {
       实例: vars.name,

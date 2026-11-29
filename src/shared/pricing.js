@@ -72,3 +72,50 @@ export const BUILTIN_PRICES = Object.freeze({
     effective: '2026-10-28T00:00:00+08:00',
   },
 });
+
+// Google Cloud 全球标准价（USD / 百万 Tokens），2026-11-29 核对。
+// https://cloud.google.com/model-garden/pricing
+// https://cloud.google.com/model-garden/partner-models/pricing
+const GEMINI_4_INTRO = {
+  input: 2, cached: 0.10, output: 10,
+  next: { on: '2026-12-01', input: 4, cached: 0.20, output: 20 },
+};
+const GEMINI_3_FLASH_INTRO = {
+  input: 0.75, cached: 0.075, output: 3.75,
+  next: { on: '2027-01-01', input: 1.50, cached: 0.15, output: 7.50 },
+};
+const ANTIGRAVITY_PRICES = new Map(Object.entries({
+  'gemini-4-neon': { input: 3, cached: 0.15, output: 15, from: '2026-11-18' },
+  'gemini-4-carbon': { ...GEMINI_4_INTRO, from: '2026-11-10' },
+  'gemini-4-argon': { ...GEMINI_4_INTRO, from: '2026-10-13' },
+  'gemini-4-hydrogen': { input: 1.50, cached: 0.075, output: 7.50, from: '2026-11-12' },
+  'gemini-3.8-flash': { ...GEMINI_3_FLASH_INTRO, from: '2026-09-02' },
+  'gemini-3.7-flash': { ...GEMINI_3_FLASH_INTRO, from: '2026-08-13' },
+  'gemini-3.6-flash': { ...GEMINI_3_FLASH_INTRO, from: '2026-07-21' },
+  // 按日汇总无法区分单个长上下文请求，使用标准档费率。
+  'gemini-3.1-pro-preview': { input: 2, cached: 0.20, output: 12 },
+  'claude-opus-5-5': { input: 4, cached: 0.20, output: 20, from: '2026-10-08' },
+  'claude-sonnet-5-5': { input: 2, cached: 0.10, output: 10, from: '2026-10-08' },
+  'claude-opus-4-6': { input: 5, cached: 0.50, output: 25 },
+  'claude-sonnet-4-6': { input: 3, cached: 0.30, output: 15 },
+  'gpt-oss-120b': { input: 0.09, cached: 0.09, output: 0.36 },
+}));
+const ANTIGRAVITY_MODEL_ALIASES = new Map([
+  // https://github.com/router-for-me/CLIProxyAPI/issues/7652
+  ['placeholder-m530', 'gemini-4-hydrogen'],
+  ['placeholder-m531', 'gemini-4-hydrogen'],
+  ['gemini-3.1-pro', 'gemini-3.1-pro-preview'],
+  ['gpt-oss-120b-maas', 'gpt-oss-120b'],
+]);
+
+export function antigravityPrice(model, day) {
+  const id = model.toLowerCase()
+    .replace(/\s*\(([^()]*)\)$/, '-$1')
+    .replace(/[\s_]+/g, '-')
+    .replace(/^model-/, '')
+    .replace(/-(?:tiered-)?(?:low|medium|high|xhigh|max|extra(?:-high)?|thinking)$/, '')
+    .replace(/^(claude-(?:opus|sonnet)-\d+)\.(\d+)$/, '$1-$2');
+  const price = ANTIGRAVITY_PRICES.get(ANTIGRAVITY_MODEL_ALIASES.get(id) ?? id);
+  if (!price || (price.from && day < price.from)) return null;
+  return price.next && day >= price.next.on ? price.next : price;
+}

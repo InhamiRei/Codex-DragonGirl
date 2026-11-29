@@ -200,7 +200,7 @@
             <article class="panel records-panel">
               <div class="panel-heading">
                 <div>
-                  <h2>会话明细</h2>
+                  <h2 id="usage-detail-title">会话明细</h2>
                   <p class="hint">自身用量与子任务合计分别展示，费用仅供参考。</p>
                 </div>
                 <div class="records-actions"><input
@@ -887,6 +887,17 @@
                 </article>
               </section>
               <section class="settings-pane" data-settings-pane="instances" hidden>
+                <article id="antigravity-settings" class="panel settings-panel" hidden>
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <label for="antigravity-enabled">接入 Antigravity</label>
+                      <p>读取 Gemini Companion 的额度和用量快照，并跟随 Antigravity 窗口。</p>
+                    </div>
+                    <div class="setting-control">
+                      <input id="antigravity-enabled" name="antigravityEnabled" type="checkbox" class="switch" role="switch" />
+                    </div>
+                  </div>
+                </article>
                 <article class="panel">
                   <div class="panel-heading">
                     <div>

@@ -18,7 +18,7 @@ async function checkDirectory(relative) {
   }
 }
 
-// 三个目录覆盖应用、验证脚本和单元测试，任意语法错误都使检查失败。
-for (const directory of ['src', 'scripts', 'tests']) await checkDirectory(directory);
+// 检查应用、验证脚本、测试与随源码提供的 sidecar。
+for (const directory of ['src', 'scripts', 'tests', 'integrations']) await checkDirectory(directory);
 const version = await readReleaseVersion(root);
 console.log('全部 JavaScript 模块语法检查通过，应用与锁文件版本一致：v' + version);

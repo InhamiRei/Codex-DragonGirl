@@ -8,6 +8,10 @@ import { readLogLines } from './log-lines.js';
 import { parserState, parseUsageEvent, estimateCost } from './usage-parser.js';
 
 const READ_CHUNK_BYTES = 256 * 1024;
+const USAGE_FIELDS = [
+  'key', 'home', 'account', 'thread', 'parent', 'turn', 'time', 'model', 'tier', 'project', 'source', 'kind',
+  'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens',
+];
 
 // 数据库只存用量元数据；对话正文不写入表或诊断文件。
 export class Ledger {
@@ -23,6 +27,7 @@ export class Ledger {
       CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,home TEXT NOT NULL,inode TEXT,offset INTEGER NOT NULL,state TEXT NOT NULL,mtime REAL,size INTEGER);
       CREATE TABLE IF NOT EXISTS events(key TEXT PRIMARY KEY,home TEXT,account TEXT,thread TEXT,parent TEXT,turn TEXT,time INTEGER,model TEXT,tier TEXT,project TEXT,source TEXT,kind TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_write_input_tokens INTEGER,output_tokens INTEGER,reasoning_output_tokens INTEGER,total_tokens INTEGER);
       CREATE INDEX IF NOT EXISTS events_time ON events(time); CREATE INDEX IF NOT EXISTS events_turn ON events(thread,turn,kind); CREATE INDEX IF NOT EXISTS events_home ON events(home); CREATE INDEX IF NOT EXISTS events_canonical ON events(thread,account,kind,turn,time);
+      CREATE INDEX IF NOT EXISTS events_aggregate ON events(key) WHERE kind = 'aggregate';
       CREATE TABLE IF NOT EXISTS origins(file TEXT,key TEXT,PRIMARY KEY(file,key));
       CREATE INDEX IF NOT EXISTS origins_key ON origins(key);
       CREATE TABLE IF NOT EXISTS tasks(home TEXT,thread TEXT,turn TEXT,status TEXT,time INTEGER,model TEXT,project TEXT,parent TEXT,source TEXT,PRIMARY KEY(home,thread,turn));
@@ -39,7 +44,7 @@ export class Ledger {
     }
     this.origin = this.db.prepare('INSERT OR IGNORE INTO origins VALUES (?,?)');
     this.insert = this.db.prepare(
-      `INSERT OR IGNORE INTO events VALUES (${Array(18).fill('?').join(',')})`,
+      `INSERT OR IGNORE INTO events VALUES (${USAGE_FIELDS.map(() => '?').join(',')})`,
     );
     // 增量扫描反复使用同一组语句，避免每份日志、每个任务都重新编译 SQL。
     this.findFile = this.db.prepare('SELECT * FROM files WHERE path=?');
@@ -71,7 +76,9 @@ export class Ledger {
   // 文件截断或替换时只清理该文件拥有的事件，其他副本仍可保留。
   resetFile(file) {
     this.db.prepare('DELETE FROM origins WHERE file=?').run(file);
-    this.usageChanges += this.db.prepare('DELETE FROM events WHERE key NOT IN (SELECT key FROM origins)').run().changes;
+    this.usageChanges += this.db.prepare(
+      "DELETE FROM events WHERE kind <> 'aggregate' AND key NOT IN (SELECT key FROM origins)",
+    ).run().changes;
     this.db.prepare('DELETE FROM files WHERE path=?').run(file);
   }
   // 增量读取完整行；最后半行不提交偏移，下次追加后再解析。
@@ -136,28 +143,7 @@ export class Ledger {
         const parsed = parseUsageEvent(event, state, homeId);
         if (parsed.usage) {
           const r = parsed.usage;
-          const result = this.insert.run(
-            ...[
-              'key',
-              'home',
-              'account',
-              'thread',
-              'parent',
-              'turn',
-              'time',
-              'model',
-              'tier',
-              'project',
-              'source',
-              'kind',
-              'input_tokens',
-              'cached_input_tokens',
-              'cache_write_input_tokens',
-              'output_tokens',
-              'reasoning_output_tokens',
-              'total_tokens',
-            ].map((k) => r[k]),
-          );
+          const result = this.insert.run(...USAGE_FIELDS.map((k) => r[k]));
           this.usageChanges += result.changes;
           this.origin.run(file, r.key);
         }
@@ -189,6 +175,28 @@ export class Ledger {
       // 解析失败也关闭两个流，避免损坏的归档留下文件句柄或继续读取。
       input.destroy();
       stream.destroy();
+    }
+  }
+  // A sidecar snapshot replaces the previous date/model totals in one transaction.
+  replaceAggregateRows(rows) {
+    const next = new Map(rows.map((row) => [row.key, row]));
+    const previous = this.db.prepare(
+      "SELECT key,time,input_tokens,cached_input_tokens,output_tokens FROM events WHERE kind = 'aggregate'",
+    ).all();
+    if (previous.length === next.size && previous.every(({ key, ...fields }) => {
+      const row = next.get(key);
+      return row && Object.entries(fields).every(([field, value]) => row[field] === value);
+    })) return false;
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec("DELETE FROM events WHERE kind = 'aggregate'");
+      for (const row of next.values()) this.insert.run(...USAGE_FIELDS.map((key) => row[key]));
+      this.db.exec('COMMIT');
+      this.usageChanges++;
+      return true;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
   // 以请求明细覆盖同轮累计快照；两种格式同时存在时不重复入账。
@@ -232,7 +240,8 @@ export class Ledger {
       reasoning = 0,
       cacheWrite = 0,
       cost = 0,
-      priced = 0;
+      priced = 0,
+      aggregateRows = 0;
     const date = new Intl.DateTimeFormat('en-CA', {
       timeZone: settings.timezone || 'Asia/Shanghai',
       year: 'numeric',
@@ -242,6 +251,7 @@ export class Ledger {
     for (const r of rows) {
       const day = date.format(new Date(r.time)),
         amount = estimateCost(r, settings.prices);
+      if (r.kind === 'aggregate') aggregateRows++;
       total += r.total_tokens;
       input += r.input_tokens;
       cached += r.cached_input_tokens;
@@ -286,7 +296,8 @@ export class Ledger {
       cost: priced ? cost : null,
       pricedTokens: priced,
       coverage: total ? priced / total : 0,
-      requests: rows.length,
+      requests: rows.length - aggregateRows,
+      ...(aggregateRows && { aggregateRows }),
       daily,
       models,
       homes,
@@ -297,14 +308,16 @@ export class Ledger {
   // 用户设置的保留期限只裁剪龙娘索引，原始 Codex 文件保持不变。
   prune(days) {
     if (days > 0) {
-      this.usageChanges += this.db.prepare('DELETE FROM events WHERE time<?').run(Date.now() - days * 86400000).changes;
+      this.usageChanges += this.db.prepare("DELETE FROM events WHERE kind <> 'aggregate' AND time<?")
+        .run(Date.now() - days * 86400000).changes;
       this.db.exec('DELETE FROM origins WHERE key NOT IN (SELECT key FROM events)');
       this.db.prepare('DELETE FROM tasks WHERE time<?').run(Date.now() - days * 86400000);
     }
   }
   // 索引重建保留旧数据库备份，由调用端在停止扫描后执行。
-  clear() {
-    this.db.exec('DELETE FROM events; DELETE FROM origins; DELETE FROM files; DELETE FROM tasks;');
+  clear({ keepAggregates = false } = {}) {
+    this.db.exec(keepAggregates ? "DELETE FROM events WHERE kind <> 'aggregate'" : 'DELETE FROM events');
+    this.db.exec('DELETE FROM origins; DELETE FROM files; DELETE FROM tasks;');
     this.usageChanges++;
   }
   // WAL 在退出时检查点落盘，复制数据库前也调用该操作。

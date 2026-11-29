@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import { spawn } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SettingsStore, isQuiet } from '../core/settings.js';
@@ -10,6 +11,7 @@ import { discoverHomes, publicInstance } from '../core/instances.js';
 import { readRecentQuota } from '../core/log-snapshot.js';
 import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR, readAccount, rpcError } from '../core/rpc.js';
 import { normalizeQuota, AlertTracker } from '../core/quota.js';
+import { ANTIGRAVITY, ANTIGRAVITY_FRESH_MS, ANTIGRAVITY_POLL_MS, readAntigravitySnapshot } from '../core/antigravity.js';
 import { dayKey, midnight, nextDay } from '../shared/time.js';
 import { digest } from '../core/usage-parser.js';
 import { nativeBridgePath } from '../core/platform.js';
@@ -28,6 +30,9 @@ export class Monitor extends EventEmitter {
     super();
     this.directory = directory;
     this.testMode = testMode;
+    this.antigravityHome = process.platform === 'win32'
+      ? path.join(testMode ? process.env.DRAGONGIRL_FIXTURE_HOME || directory : os.homedir(), '.gemini', 'antigravity')
+      : null;
     this.accountReader = accountReader;
     this.settingsStore = new SettingsStore(directory);
     this.instances = [];
@@ -89,6 +94,7 @@ export class Monitor extends EventEmitter {
     if (!this.testMode) this.startNative();
     await this.discover();
     if (this.stopped) return;
+    this.startAntigravityPolling();
     this.discoveryTimer = setInterval(() => this.discover().catch(() => {}), 5000);
     this.scanTimer = setInterval(() => {
       if (!this.scanning) this.worker.postMessage({ type: 'scan' });
@@ -104,7 +110,9 @@ export class Monitor extends EventEmitter {
   startNative() {
     if (this.stopped || this.native) return;
     clearTimeout(this.nativeRetry);
-    this.native = spawn(nativeBridgePath(ROOT), process.platform === 'win32' ? ['--owner', String(process.pid)] : [], {
+    const args = process.platform === 'win32' ? ['--owner', String(process.pid)] : [];
+    if (this.antigravityHome && this.settings?.antigravityEnabled) args.unshift('--antigravity');
+    this.native = spawn(nativeBridgePath(ROOT), args, {
       windowsHide: true,
       stdio: [process.platform === 'win32' ? 'pipe' : 'ignore', 'pipe', 'ignore'],
     });
@@ -182,8 +190,9 @@ export class Monitor extends EventEmitter {
         return pid !== previous.pid || home !== previous.home || frontmost !== previous.frontmost || appPath !== previous.appPath;
       });
     // 宿主重新可用时跳过下一次 CLI 等待，服务端限流和其他账户错误仍按原计划重试。
-    if (changed) for (const { home, appPath } of processes) {
-      if (!appPath || this.processes.some((previous) => previous.home === home && previous.appPath === appPath)) continue;
+    if (changed) for (const { home, appPath, provider } of processes) {
+      if (provider === ANTIGRAVITY || !appPath
+        || this.processes.some((previous) => previous.home === home && previous.appPath === appPath)) continue;
       const instance = this.instances.find((candidate) => candidate.home === home);
       const reading = this.readings.get(instance?.id);
       if (reading?.error === CLI_UNAVAILABLE_MESSAGE) this.readings.set(instance.id, { ...reading, attemptedAt: 0 });
@@ -213,25 +222,120 @@ export class Monitor extends EventEmitter {
       this.testMode
         ? process.env.DRAGONGIRL_FIXTURE_HOME || path.join(this.directory, 'empty-home')
         : undefined,
+      this.settings.antigravityEnabled ? this.antigravityHome : null,
     );
     if (this.stopped) return;
-    const changed = next.map((i) => i.home).join('|') !== this.instances.map((i) => i.home).join('|');
+    const changed = next.map((i) => i.id).join('|') !== this.instances.map((i) => i.id).join('|');
+    for (const { id, provider } of this.instances) {
+      if (provider === ANTIGRAVITY && !next.some((i) => i.id === id)) {
+        this.readings.delete(id);
+        this.activeTasks.delete(id);
+      }
+    }
     this.instances = next;
     if (changed || !this.configured) {
       this.configured = true;
       if (this.taskWorker) this.configureTaskWorker();
       else if (!this.taskWorkerRetry) this.startTaskWorker();
-      if (!this.workerUnavailable) this.worker.postMessage({
-        type: 'configure',
-        instances: next.map(({ id, home }) => ({ id, home })),
-        settings: this.settings,
-      });
+      this.configureUsageWorker();
     }
     this.publish();
   }
+  configureUsageWorker() {
+    if (this.workerUnavailable) return;
+    this.worker.postMessage({
+      type: 'configure',
+      instances: this.instances.filter((i) => i.provider !== ANTIGRAVITY).map(({ id, home }) => ({ id, home })),
+      antigravityHome: this.instances.find((i) => i.provider === ANTIGRAVITY)?.id,
+      settings: this.settings,
+    });
+  }
+
+  startAntigravityPolling() {
+    clearInterval(this.antigravityTimer);
+    if (!this.antigravityHome || !this.settings.antigravityEnabled) return;
+    const poll = () => {
+      const instance = this.instances.find((i) => i.provider === ANTIGRAVITY);
+      if (instance) void this.refreshAntigravity(instance);
+    };
+    poll();
+    this.antigravityTimer = setInterval(poll, ANTIGRAVITY_POLL_MS);
+  }
+
+  // Polling and explicit refresh share one read. Codex's CLI never receives this instance.
+  async refreshAntigravity(instance, waitForUsage = false) {
+    const current = () => !this.stopped && this.settings.antigravityEnabled
+      && this.instances.some(({ id }) => id === instance.id);
+    if (!current()) return false;
+    this.antigravityRead ??= (async () => {
+      let snapshot;
+      try {
+        snapshot = await readAntigravitySnapshot(instance.home);
+      } catch {
+        if (current()) {
+          const previous = this.readings.get(instance.id);
+          const error = '等待 Gemini Companion 写入新快照';
+          if (previous?.error !== error) {
+            this.readings.set(instance.id, { snapshotAt: null, ...previous, error });
+            this.publish();
+          }
+        }
+        return null;
+      }
+      if (!current()) return null;
+      const previous = this.readings.get(instance.id);
+      if (snapshot.updatedAt < (previous?.snapshotAt || 0)) return null;
+      this.applyAntigravitySnapshot(instance, snapshot);
+      return snapshot;
+    })().finally(() => { this.antigravityRead = null; });
+    const snapshot = await this.antigravityRead;
+    if (!snapshot || !current()) return false;
+    // A long Codex scan can delay indexing, but should not delay quota or task notifications.
+    if (this.antigravityWrite && !waitForUsage) return true;
+    if (this.antigravityWrite) await this.antigravityWrite;
+    if (!current()) return false;
+    const error = 'Antigravity 用量写入失败，请重试刷新';
+    this.antigravityWrite ??= this.request('snapshot-usage', {
+      home: instance.id, usage: snapshot.usage, at: snapshot.updatedAt,
+    }).then(async (accepted) => {
+      await this.summaryPromise;
+      if (accepted && current() && this.indexError === error) {
+        this.indexError = null;
+        this.publish();
+      }
+      return accepted && current();
+    }).catch(() => {
+      if (current()) {
+        this.indexError = error;
+        this.publish();
+      }
+      return false;
+    }).finally(() => { this.antigravityWrite = null; });
+    return waitForUsage ? this.antigravityWrite : true;
+  }
+
+  applyAntigravitySnapshot(instance, { updatedAt, task, quota }) {
+    const { id } = instance;
+    const previous = this.activeTasks.get(id);
+    this.readings.set(id, { quota, snapshotAt: updatedAt });
+    if (task) this.activeTasks.set(id, { ...task, home: id, provider: ANTIGRAVITY });
+    else this.activeTasks.delete(id);
+    this.publish();
+    // A first read, a conversation switch, or a gap must not replay an old result.
+    if (task && previous?.thread === task.thread && task.status !== previous.status
+      && updatedAt > previous.lastAt && updatedAt - previous.lastAt < ANTIGRAVITY_FRESH_MS
+      && ['working', 'waiting'].includes(previous.status)) {
+      if (task.status === 'waiting') this.notify(instance, { event: 'approval', text: 'Antigravity 正在等待确认' });
+      else if (task.status === 'complete' || task.status === 'error') this.receiveTaskEvents([{
+        home: id, thread: task.thread, time: updatedAt, status: task.status, source: '主任务',
+      }]);
+    }
+    for (const alert of this.alerts.evaluate(id, quota, this.settings.lowQuota))
+      this.notify(instance, { event: 'quota', text: alert.text });
+  }
   // 独立的只读 Worker 与所有实例共用，崩溃重启仍沿用本次应用启动时间和主进程去重记录。
   startTaskWorker() {
-    if (this.stopped || !this.instances.length) return;
+    if (this.stopped || !this.instances.some((i) => i.provider !== ANTIGRAVITY)) return;
     let worker;
     try {
       worker = new Worker(new URL('../workers/task-worker.js', import.meta.url), {
@@ -264,7 +368,7 @@ export class Monitor extends EventEmitter {
   // 提醒只接收目录标识和间隔，切换子代理开关在派送端生效。
   configureTaskWorker() {
     this.taskWorker?.postMessage({ type: 'configure', interval: this.settings.taskCheckSeconds * 1000,
-      instances: this.instances.map(({ id, home }) => ({ id, home })) });
+      instances: this.instances.filter((i) => i.provider !== ANTIGRAVITY).map(({ id, home }) => ({ id, home })) });
   }
   // 系统恢复后核对遗漏的目录变化，随后沿用各会话的读取位置。
   reconcileTaskLogs() {
@@ -277,6 +381,7 @@ export class Monitor extends EventEmitter {
     try {
       for (const i of this.instances) {
         if (this.stopped) return;
+        if (i.provider === ANTIGRAVITY) continue;
         // 账户接口有新鲜读数时，界面会采用该读数，无需另行遍历会话目录。
         const quota = this.readings.get(i.id)?.quota;
         if (quota && Date.now() - quota.capturedAt <= QUOTA_FRESH_MS) continue;
@@ -307,6 +412,10 @@ export class Monitor extends EventEmitter {
     const result = { total: this.instances.length, success: 0, failed: 0, skipped: 0 };
     const now = Date.now();
     for (const instance of this.instances) {
+      if (instance.provider === ANTIGRAVITY && !force) {
+        result.skipped++;
+        continue;
+      }
       const reading = this.readings.get(instance.id);
       // 如果刚恢复宿主，前一轮的 CLI 定位失败不能覆盖立即重试的标记。
       if (reused?.has(instance.id) && !(reading?.error === CLI_UNAVAILABLE_MESSAGE && !reading.attemptedAt)) {
@@ -325,7 +434,8 @@ export class Monitor extends EventEmitter {
       const consume = async () => {
         while (cursor < targets.length && !this.stopped) {
           const instance = targets[cursor++];
-          const success = await this.refreshOne(instance, details);
+          const success = instance.provider === ANTIGRAVITY
+            ? await this.refreshAntigravity(instance, true) : await this.refreshOne(instance, details);
           results.set(instance.id, success);
           result[success ? 'success' : 'failed']++;
           if (this.refreshState?.running) {
@@ -461,7 +571,7 @@ export class Monitor extends EventEmitter {
   async saveCache() {
     const file = path.join(this.directory, 'snapshots.json'),
       data = JSON.stringify({
-        readings: Object.fromEntries(this.readings),
+        readings: Object.fromEntries([...this.readings].filter(([, reading]) => reading.snapshotAt === undefined)),
         alerts: [...this.alerts.seen].slice(-3000),
       });
     this.cacheQueue = (this.cacheQueue || Promise.resolve())
@@ -500,8 +610,10 @@ export class Monitor extends EventEmitter {
     }
     if (m.type === 'log-quota') this.logs.set(m.home, { quota: m.quota, account: m.account });
     if (m.type === 'thread-state') this.activeTasks.set(`${m.home}:${m.thread}`, m);
-    if (m.type === 'thread-states')
-      this.activeTasks = new Map(m.states.map((state) => [`${state.home}:${state.thread}`, state]));
+    if (m.type === 'thread-states') {
+      for (const [key, task] of this.activeTasks) if (task.provider !== ANTIGRAVITY) this.activeTasks.delete(key);
+      for (const state of m.states) this.activeTasks.set(`${state.home}:${state.thread}`, state);
+    }
     if (m.type === 'indexed') {
       this.indexedAt = m.at;
       this.dataRevision = m.revision;
@@ -645,8 +757,9 @@ export class Monitor extends EventEmitter {
     const now = Date.now();
     return {
       settings: this.settings,
+      antigravitySupported: !!this.antigravityHome,
       instances: this.instances.map((i) => {
-        const r = this.readings.get(i.id) || {},
+        const { snapshotAt, ...r } = this.readings.get(i.id) || {},
           log = this.logs.get(i.id);
         let quota = r.quota;
         if (
@@ -656,14 +769,17 @@ export class Monitor extends EventEmitter {
           (!r.identity || r.identity === log.account)
         )
           quota = { ...log.quota, source: r.identity ? log.quota.source : '会话快照（账户待核实）' };
-        const stale = !quota || now - quota.capturedAt > QUOTA_FRESH_MS;
+        const antigravity = i.provider === ANTIGRAVITY;
+        const stale = !quota || now - quota.capturedAt > (antigravity ? ANTIGRAVITY_FRESH_MS : QUOTA_FRESH_MS);
+        const active = antigravity && now - snapshotAt < ANTIGRAVITY_FRESH_MS ? this.activeTasks.get(i.id) : null;
         const tasks = [...this.activeTasks.values()].filter((t) => t.home === i.id);
         return {
-          ...publicInstance({ ...i, processes: this.processes.filter((p) => p.home === i.home) }),
+          ...publicInstance({ ...i, processes: this.processes.filter((p) => p.home === i.home && p.provider === i.provider) }),
           ...r,
           quota,
           stale,
-          taskState: tasks.some((t) => t.status === 'working' && now - (t.lastAt || 0) < 600000)
+          taskState: antigravity ? active?.status || 'unknown'
+            : tasks.some((t) => t.status === 'working' && now - (t.lastAt || 0) < 600000)
             ? 'working'
             : tasks.some((t) => t.status === 'error' && now - (t.lastAt || 0) < 600000)
               ? 'error'
@@ -707,23 +823,30 @@ export class Monitor extends EventEmitter {
     this.settings = saved;
     if (this.stopped) return this.settings;
     const { taskCheckSeconds, subagentNotifications, ...current } = saved;
+    const antigravityChanged = this.antigravityHome && saved.antigravityEnabled !== previous.antigravityEnabled;
     if (taskCheckSeconds !== oldInterval) this.configureTaskWorker();
     if (!subagentNotifications) this.subagentTaskNotices.length = 0;
     // 单独调节提醒不会重启账本计时器，也不会触发额外的历史目录扫描。
     const reminderChanged = taskCheckSeconds !== oldInterval || subagentNotifications !== oldSubagents;
-    if (refreshUsage && (!reminderChanged || !isDeepStrictEqual(previous, current))) {
+    if (antigravityChanged || (refreshUsage && (!reminderChanged || !isDeepStrictEqual(previous, current)))) {
       // 修改预算等偏好后重新评估提醒，即使日志本身没有新增也要生效。
       this.summaryRevision = null;
       clearInterval(this.scanTimer);
       this.scanTimer = setInterval(() => {
         if (!this.scanning) this.worker.postMessage({ type: 'scan' });
       }, this.settings.scanSeconds * 1000);
-      this.worker.postMessage({
-        type: 'configure',
-        instances: this.instances.map(({ id, home }) => ({ id, home })),
-        settings: this.settings,
-      });
+      await this.discoveryPromise;
+      this.configured = false;
       await this.discover();
+    }
+    if (antigravityChanged && !this.stopped) {
+      this.startAntigravityPolling();
+      if (!this.testMode) {
+        const bridge = this.native;
+        this.native = null;
+        bridge?.kill();
+        this.startNative();
+      }
     }
     this.publish();
     return this.settings;
@@ -733,7 +856,9 @@ export class Monitor extends EventEmitter {
     const instance = this.instances.find((i) => i.id === id);
     const proc = instance && followProcess(this.processes, instance.home, previousPid);
     if (proc)
-      spawn(nativeBridgePath(ROOT), ['--focus', String(proc.pid)], {
+      spawn(nativeBridgePath(ROOT), [
+        ...(proc.provider === ANTIGRAVITY ? ['--antigravity'] : []), '--focus', String(proc.pid),
+      ], {
         windowsHide: true,
         stdio: 'ignore',
       }).on('error', () => {});
@@ -741,7 +866,10 @@ export class Monitor extends EventEmitter {
   // 用刚获焦的气泡启动短命令，请求聚焦准确窗口句柄并限制等待时间。
   focusCompletedHost(pid, host, bubble) {
     return new Promise((resolve) => {
-      const bridge = spawn(nativeBridgePath(ROOT), ['--focus-from-bubble', String(pid), String(host), String(process.pid), bubble], {
+      const antigravity = this.processes.some((proc) => proc.pid === pid && proc.provider === ANTIGRAVITY);
+      const bridge = spawn(nativeBridgePath(ROOT), [
+        ...(antigravity ? ['--antigravity'] : []), '--focus-from-bubble', String(pid), String(host), String(process.pid), bubble,
+      ], {
         windowsHide: true, stdio: 'ignore', timeout: 1500,
       });
       bridge.once('error', () => resolve(false));
@@ -760,6 +888,7 @@ export class Monitor extends EventEmitter {
     this.stopped = true;
     for (const timer of [
       this.discoveryTimer,
+      this.antigravityTimer,
       this.scanTimer,
       this.refreshTimer,
       this.publishTimer,

@@ -358,6 +358,7 @@ function renderActivity() {
 }
 // 每个实例单独显示实时性和错误，共用账户时标明共享而不合计百分比。
 function accountCard(instance) {
+  const antigravity = instance.provider === 'antigravity';
   const card = node('article', 'account'),
     header = node('div', 'account-head'),
     badges = node('div', 'account-badges'),
@@ -369,7 +370,7 @@ function accountCard(instance) {
     chartHint(badge, resetCreditText(credits, instance.stale), instance.id);
     badges.append(badge);
   }
-  badges.append(node('span', 'plan', planLabel(instance.account?.type === 'apiKey' ? 'apiKey' : plan)));
+  if (!antigravity) badges.append(node('span', 'plan', planLabel(instance.account?.type === 'apiKey' ? 'apiKey' : plan)));
   header.append(
     node('div', 'account-name', instanceLabel(instance, state.settings)),
     badges,
@@ -405,8 +406,9 @@ function accountCard(instance) {
     );
   if (instance.quota?.buckets.length) {
     for (const bucket of instance.quota.buckets) {
-      if (instance.quota.buckets.length > 1) card.append(node('span', 'muted', bucket.name));
-      for (const window of quotaAvailableWindows(bucket.windows)) {
+      if (antigravity || instance.quota.buckets.length > 1) card.append(node('span', 'muted', bucket.name));
+      const windows = antigravity ? bucket.windows : quotaAvailableWindows(bucket.windows);
+      for (const window of windows) {
         const row = node(
             'div',
             `quota-row ${instance.stale ? 'stale' : ''} ${window.remaining <= 20 ? 'critical' : window.remaining <= 50 ? 'warning' : ''}`,
@@ -445,6 +447,7 @@ function accountCard(instance) {
     );
   const foot = node('div', 'account-footer'),
     focus = node('button', '', instance.running ? '定位窗口' : '查看账本');
+  const task = ({ working: '● 工作中 · ', waiting: '● 等待确认 · ' })[instance.taskState] || '';
   focus.addEventListener('click', () => {
     if (instance.running) void call('focus', instance.id);
     else {
@@ -461,7 +464,7 @@ function accountCard(instance) {
       '',
       instance.loading
         ? '正在刷新…'
-        : `${instance.taskState === 'working' ? '● 工作中 · ' : ''}${instance.quota ? `更新于 ${new Date(instance.quota.capturedAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '等待连接'}`,
+        : `${task}${instance.quota ? `更新于 ${new Date(instance.quota.capturedAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '等待连接'}`,
     ),
     focus,
   );
@@ -586,8 +589,10 @@ function syncCharacterDraft(previous, current) {
 
 // 桌面后台推送同步已保存的角色，表单中正在编辑的设置继续保留。
 function receive(next) {
+  const priorInstances = state?.instances.map(({ id, name }) => [id, name]);
   syncCharacterDraft(state?.settings, next.settings);
   state = { ...state, ...next };
+  $('#antigravity-settings').hidden = !state.antigravitySupported;
   renderOverview();
   renderRefresh();
   accountTests?.updateAccounts();
@@ -597,6 +602,14 @@ function receive(next) {
     state.instances.map((i) => [i.id, instanceLabel(i, state.settings)]),
     '全部实例',
   );
+  if (JSON.stringify(priorInstances) !== JSON.stringify(state.instances.map(({ id, name }) => [id, name]))) {
+    updateSelect('#selected-home', state.instances.map((i) => [i.home, instanceLabel(i, state.settings)]), '自动跟随前台实例');
+    if (draft && activeTab === 'settings' && activeSettingsTab === 'instances') renderInstanceSettings();
+  }
+  updateSelect('#filter-source', [
+    ['主任务', '主任务'], ['子代理', '子代理'], ['自动审核', '自动审核'],
+    ...(state.instances.some((i) => i.provider === 'antigravity') ? [['Antigravity', 'Antigravity 日汇总']] : []),
+  ], '全部来源');
   updateSelect(
     '#filter-project',
     (state.projects || []).map((p) => [p, p.split('/').pop() || p]),
@@ -716,8 +729,12 @@ function subtree(thread, children) {
 // 账本模型分布、图表与表格都来自同一次筛选后的聚合。
 function renderReport() {
   if (!report) return;
+  const records = [];
+  if (report.requests || !report.aggregateRows) records.push(`${report.requests.toLocaleString()} 条请求 / 增量记录`);
+  if (report.aggregateRows) records.push(`${report.aggregateRows.toLocaleString()} 条按日与模型汇总`);
+  $('#usage-detail-title').textContent = report.aggregateRows ? '会话与日汇总' : '会话明细';
   metrics($('#usage-metrics'), [
-    ['本机 Tokens', compact(report.total), `${report.requests.toLocaleString()} 条请求 / 增量记录`],
+    ['本机 Tokens', compact(report.total), records.join(' · ')],
     [
       '输入 Tokens',
       compact(report.input),
@@ -768,6 +785,7 @@ function renderThreads() {
       name = node('td', '', `${t.parent ? '↳ ' : ''}${t.project.split('/').pop() || '未记录项目'}`);
     name.title = t.project;
     name.append(node('small', 'thread-sub', t.thread.slice(0, 18)));
+    if (t.source === 'Antigravity') name.append(node('small', 'thread-sub', t.models.join(' · ')));
     row.append(
       name,
       node(
@@ -778,11 +796,11 @@ function renderThreads() {
           state.settings,
         ),
       ),
-      node('td', '', t.source),
+      node('td', '', t.source === 'Antigravity' ? 'Antigravity 日汇总' : t.source),
       node('td', '', compact(t.tokens)),
       node('td', '', compact(subtree(t, threadChildren))),
       node('td', '', t.pricedTokens ? t.cost.toFixed(4) : '未定价'),
-      node('td', '', new Date(t.lastAt).toLocaleDateString('zh-CN')),
+      node('td', '', t.source === 'Antigravity' ? t.thread : new Date(t.lastAt).toLocaleDateString('zh-CN')),
     );
     body.append(row);
   }
@@ -794,7 +812,7 @@ function renderThreads() {
     body.append(row);
   }
   $('#row-count').textContent =
-    `共 ${threads.length} 个会话 · 每页 ${THREAD_PAGE_SIZE} 条${threads.length ? ` · 当前 ${start + 1}–${Math.min(start + THREAD_PAGE_SIZE, threads.length)} 条` : ''}`;
+    `共 ${threads.length} ${report.aggregateRows ? '条记录' : '个会话'} · 每页 ${THREAD_PAGE_SIZE} 条${threads.length ? ` · 当前 ${start + 1}–${Math.min(start + THREAD_PAGE_SIZE, threads.length)} 条` : ''}`;
   $('#thread-page').textContent = `${threadPage} / ${pages}`;
   $('#threads-prev').disabled = threadPage <= 1;
   $('#threads-next').disabled = threadPage >= pages;
@@ -993,7 +1011,10 @@ async function start() {
   bindAppUpdates(bridge, call);
   soundLibrary = new SoundLibraryView({ call, importClip: bridge.importAudioClip, toast, engine: sound, settings: readDraft,
     change: () => { if (draft && activeTab === 'settings' && activeSettingsTab === 'sound') renderSoundSettings(); } });
-  accountTests = new AccountTestsView({ call, toast, getState: () => state });
+  accountTests = new AccountTestsView({
+    call, toast,
+    getState: () => ({ ...state, instances: state.instances.filter((i) => i.provider !== 'antigravity') }),
+  });
   companionConfig = new CompanionConfigView($('#dragon-config'), {
     // 角色切换只同步偏好草稿中未修改的角色字段。
     selectCharacter: async (id) => {

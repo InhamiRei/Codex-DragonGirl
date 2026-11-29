@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   mode: 'follow',
   selectedHome: '',
   multiplePets: false,
+  antigravityEnabled: false,
   refreshSeconds: 45,
   scanSeconds: 15,
   taskCheckSeconds: 2,
@@ -87,6 +88,7 @@ export function normalizeSettings(value = {}) {
     v = dictionary(value);
   for (const key of [
     'multiplePets',
+    'antigravityEnabled',
     'soundEnabled',
     'notifications',
     'subagentNotifications',

@@ -2,13 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import { ANTIGRAVITY, ANTIGRAVITY_SOURCE } from './antigravity.js';
 
 // 目录标识稳定跨重启，PID 只作为本次运行的窗口绑定。
 export function homeId(home) {
   return createHash('sha256').update(home).digest('hex').slice(0, 20);
 }
 // 自动发现默认、Cockpit 注册表、Cockpit 目录和用户手动添加的任意数量实例。
-export async function discoverHomes(settings, processes = [], userHome = os.homedir()) {
+export async function discoverHomes(settings, processes = [], userHome = os.homedir(), antigravityHome) {
   const candidates = new Map([
     [path.join(userHome, '.codex'), { name: '默认 Codex', origin: '默认目录' }],
   ]);
@@ -33,8 +34,12 @@ export async function discoverHomes(settings, processes = [], userHome = os.home
   for (const home of settings.manualHomes)
     candidates.set(home, { name: path.basename(home), origin: '手动添加' });
   for (const p of processes)
-    if (p.home && path.isAbsolute(p.home) && !candidates.has(p.home))
+    if (p.provider !== ANTIGRAVITY && p.home && path.isAbsolute(p.home) && !candidates.has(p.home))
       candidates.set(p.home, { name: `Codex · ${p.pid}`, origin: '运行实例' });
+  if (antigravityHome) {
+    candidates.delete(antigravityHome);
+    candidates.set(antigravityHome, { name: ANTIGRAVITY_SOURCE, origin: 'Gemini Companion', provider: ANTIGRAVITY });
+  }
   const result = new Map();
   for (const [candidate, meta] of candidates) {
     let home;
@@ -42,17 +47,19 @@ export async function discoverHomes(settings, processes = [], userHome = os.home
       home = await fs.realpath(candidate);
       if (!(await fs.stat(home)).isDirectory()) continue;
     } catch {
-      continue;
+      if (!meta.provider) continue;
+      home = candidate;
     }
     if (settings.hiddenHomes.includes(home)) continue;
-    const running = processes.filter((p) => p.home === home || p.home === candidate);
+    const running = processes.filter((p) => p.provider === meta.provider && (p.home === home || p.home === candidate));
     const existing = result.get(home);
     result.set(home, {
-      id: homeId(home),
+      id: homeId(meta.provider ? `${meta.provider}:${home}` : home),
       home,
       name: settings.aliases[home] || meta.name,
       origin: meta.origin,
-      processes: [...(existing?.processes || []), ...running],
+      ...(meta.provider && { provider: meta.provider }),
+      processes: [...(existing?.provider === meta.provider ? existing?.processes || [] : []), ...running],
     });
   }
   return [...result.values()];

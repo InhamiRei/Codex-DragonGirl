@@ -1,4 +1,4 @@
-import { BUILTIN_PRICES } from '../shared/pricing.js';
+import { antigravityPrice, BUILTIN_PRICES } from '../shared/pricing.js';
 import { createHash } from 'node:crypto';
 import { quotaFromEvent } from './quota.js';
 // 账本任务状态与实时提醒识别同一组日志结果。
@@ -149,7 +149,8 @@ export function parseUsageEvent(event, state, homeId) {
 }
 // 费用是明示价格下的 API 等价估算，未知模型保留 null。
 export function estimateCost(row, prices = {}) {
-  const builtin = Object.hasOwn(BUILTIN_PRICES, row.model) ? BUILTIN_PRICES[row.model] : null;
+  const builtin = row.kind === 'aggregate' ? antigravityPrice(row.model, row.thread)
+    : Object.hasOwn(BUILTIN_PRICES, row.model) ? BUILTIN_PRICES[row.model] : null;
   const price = Object.hasOwn(prices, row.model) ? { ...builtin, ...prices[row.model] } : builtin;
   if (!price) return null;
   if (price.effective && row.time < Date.parse(price.effective)) return null;

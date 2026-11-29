@@ -15,6 +15,7 @@ internal static class DragonBridge
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static List<ProcessRow> processes = new List<ProcessRow>();
     private static DateTime discoveredAt = DateTime.MinValue;
+    private static bool antigravityEnabled;
     private static volatile bool inputClosed;
     // 仅在按住鼠标键或宿主连续移动时提高采样频率，静止时维持原有查询间隔。
     private const int TrackingIntervalMs = 40;
@@ -30,6 +31,7 @@ internal static class DragonBridge
         internal string AppPath;
         internal string Home;
         internal Dictionary<string, string> Network;
+        internal bool Antigravity;
     }
 
     // Win32 矩形使用物理像素，由 Electron 按显示器 DPI 转换。
@@ -123,8 +125,15 @@ internal static class DragonBridge
     // 只识别正式应用主进程，CLI 和其他 Electron 应用不进入跟随列表。
     private static bool IsTarget(Process process)
     {
-        return string.Equals(process.ProcessName, "Codex", StringComparison.OrdinalIgnoreCase)
+        return (antigravityEnabled && IsAntigravity(process))
+            || string.Equals(process.ProcessName, "Codex", StringComparison.OrdinalIgnoreCase)
             || string.Equals(process.ProcessName, "ChatGPT", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAntigravity(Process process)
+    {
+        return string.Equals(process.ProcessName, "Antigravity", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(process.ProcessName, "Antigravity IDE", StringComparison.OrdinalIgnoreCase);
     }
 
     // Windows x64 参数布局读取失败时直接跳过，避免把多开实例误归入默认账户。
@@ -227,6 +236,18 @@ internal static class DragonBridge
                 try
                 {
                     if (!IsTarget(process) || FirstHostWindow(process.Id, true) == IntPtr.Zero) continue;
+                    // Antigravity uses the sidecar directory and needs no process environment or executable path.
+                    if (IsAntigravity(process))
+                    {
+                        string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                        if (userHome.Length != 0)
+                            next.Add(new ProcessRow {
+                                Pid = process.Id,
+                                Home = Path.Combine(userHome, ".gemini", "antigravity"),
+                                Antigravity = true
+                            });
+                        continue;
+                    }
                     Dictionary<string, string> environment = ReadEnvironment(process.Id);
                     if (environment == null) continue;
                     string home;
@@ -352,11 +373,13 @@ internal static class DragonBridge
         {
             List<Dictionary<string, object>> hosts = hostsByPid[(uint)row.Pid];
             bool blocked = hosts.Count > 0 && !IsWindowEnabled(new IntPtr((long)hosts[0]["id"]));
-            rows.Add(new Dictionary<string, object> {
+            var result = new Dictionary<string, object> {
                 { "pid", row.Pid }, { "appPath", row.AppPath }, { "home", row.Home },
                 { "networkEnv", row.Network }, { "frontmost", front == (uint)row.Pid },
                 { "coordinateSpace", "physical" }, { "windows", hosts }, { "modalOpen", blocked }
-            });
+            };
+            if (row.Antigravity) result["provider"] = "antigravity";
+            rows.Add(result);
         }
         if (HostFramesChanged(frames))
         {
@@ -520,6 +543,13 @@ internal static class DragonBridge
         try
         {
             SetProcessDpiAwarenessContext(new IntPtr(-4));
+            if (args.Length > 0 && args[0] == "--antigravity")
+            {
+                antigravityEnabled = true;
+                var rest = new string[args.Length - 1];
+                Array.Copy(args, 1, rest, 0, rest.Length);
+                args = rest;
+            }
             if (args.Length == 1 && args[0] == "--permission") { Console.WriteLine("true"); return 0; }
             int pid;
             if (args.Length == 2 && args[0] == "--focus" && int.TryParse(args[1], out pid)) return Focus(pid);

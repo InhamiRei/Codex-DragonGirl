@@ -90,6 +90,15 @@ Windows 和 macOS 的助手均随安装包附带，无需安装 Node.js。关闭
 
 Windows 跟随针对同一系统用户运行的 Codex / ChatGPT 桌面窗口。受系统权限保护或以其他用户运行的进程可能无法识别，可切换独立桌面模式，并手动添加目录。WSL 内部的独立账户和 Linux 窗口暂不作自动映射。
 
+### Antigravity 接入（Windows）
+
+1. 将 [Gemini Companion 插件目录](integrations/antigravity/gemini-companion) 整个放入 `%USERPROFILE%\.gemini\config\plugins\`，然后重新启动已登录的 Antigravity。Windows 发布包中的目录位于 `resources/app/integrations/antigravity/gemini-companion`。Sidecar 使用本机可运行的 Node.js，已在运行的同名 sidecar 可以继续使用。 [Antigravity Sidecar 文档](https://antigravity.google/docs/sidecars/)
+2. 在龙娘的「偏好设置 → 实例」打开「接入 Antigravity」并保存。账户总览会出现 Antigravity 实例。要单独绑定，进入「偏好设置 → 外观 → 关联实例」选择 Antigravity，也可继续用自动跟随。
+
+龙娘只读 `%USERPROFILE%\.gemini\antigravity\sidecar_data\gemini-companion\bridge\data\snapshot.json`。Sidecar 从本机读取额度、活跃任务状态和最近更新的最多 80 个会话用量，不写入对话内容或凭据。Antigravity 用量按日期和模型汇总，和 Codex 会话可以在账本中分别筛选、导出。停止更新时，额度与任务状态会标为待更新，账本保留最近一次读到的用量。关闭接入会从龙娘的账本移除 Antigravity 的派生汇总。
+
+参考费用采用 Google Cloud 全球标准价。用量快照缺少单请求上下文长度，因此分档模型按标准档估算。编排器按可识别的实际执行模型估算。 [Gemini 价格](https://cloud.google.com/model-garden/pricing) · [合作模型价格](https://cloud.google.com/model-garden/partner-models/pricing)
+
 ### 账号测智
 
 测试会实际消耗账号额度；每次建立新会话，限制工具并使用空工作目录。动画和自定义题供人工比较，不自动判定“降智”。HTML 预览限制外部资源与网络，因此提示词需要让模型返回资源内联的完整页面。

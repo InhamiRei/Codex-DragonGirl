@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { Ledger } from '../core/ledger.js';
+import { antigravityUsageRows } from '../core/antigravity.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 const ledger = new Ledger(workerData.file);
@@ -9,6 +10,7 @@ let scanning = false,
   settings = {},
   lastScan = 0,
   ledgerScanErrors = 0;
+let antigravityHome = null;
 const hasCheckpoints = ledger.db.prepare('SELECT 1 FROM files LIMIT 1');
 const reports = new Map();
 let revision = 0, revisionKey = '';
@@ -112,7 +114,16 @@ async function handle(m) {
   if (m.type === 'configure') {
     instances = m.instances;
     settings = m.settings;
+    antigravityHome = m.antigravityHome;
+    if (!antigravityHome) ledger.replaceAggregateRows([]);
     await scan();
+  } else if (m.type === 'snapshot-usage') {
+    const enabled = m.home === antigravityHome;
+    if (enabled && ledger.replaceAggregateRows(antigravityUsageRows(m.home, m.usage, settings))) {
+      updateRevision();
+      parentPort.postMessage({ type: 'indexed', at: Math.max(lastScan, m.at), revision });
+    }
+    parentPort.postMessage({ id: m.id, result: enabled });
   } else if (m.type === 'scan') {
     await scan();
     if (m.id) parentPort.postMessage({ id: m.id, result: { at: lastScan, errors: ledgerScanErrors } });
@@ -130,7 +141,7 @@ async function handle(m) {
   else if (m.type === 'rebuild') {
     ledger.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     await fs.copyFile(workerData.file, workerData.file + '.backup-' + Date.now());
-    ledger.clear();
+    ledger.clear({ keepAggregates: true });
     await scan();
     parentPort.postMessage({ id: m.id, result: true });
   } else if (m.type === 'backup') {
