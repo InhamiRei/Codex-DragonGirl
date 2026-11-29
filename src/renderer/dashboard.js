@@ -147,6 +147,7 @@ function switchTab(tab) {
   $('.page-footer').hidden = configuringCompanion;
   $('#index-state').hidden = configuringCompanion || !$('#index-state').textContent;
   if (tab === 'usage') void loadReport();
+  if (tab === 'account-tests') void accountTests.open().catch(() => {});
   if (configuringCompanion) companionConfig.open(state.settings);
   else companionConfig?.closeSignaturePreview();
   if (tab === 'settings') {

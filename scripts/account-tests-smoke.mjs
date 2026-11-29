@@ -199,6 +199,22 @@ try {
   await pane('new');
   await page.locator('#test-current').click();
   await pane('detail');
+
+  // 保持测试队列运行，只关闭并重开管理窗口。
+  await application.evaluate(async () => {
+    const { dashboard } = globalThis.__dragonGirlApp;
+    const window = dashboard.window;
+    const closed = new Promise((resolve) => window.once('closed', resolve));
+    window.close();
+    await closed;
+    await dashboard.open();
+  });
+  page = application.windows().find((item) => item.url().endsWith('/dashboard.html'));
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.locator('[data-tab="account-tests"]').click();
+  await until(() => page.locator('#test-cancel').isVisible(), '重开管理窗口后没有恢复测试详情与停止按钮');
+  await pane('detail');
+  assert.equal(await page.locator('#test-results [data-status="running"]').count(), 1);
   await page.locator('#test-cancel').click();
   await until(() => page.locator('#test-results [data-status="cancelled"]').count().then((count) => count === 1), '停止没有保留完成的账号');
   assert.deepEqual(await heights(), initialHeight);
@@ -208,8 +224,10 @@ try {
 
   for (const home of homes) await fs.writeFile(path.join(home, 'mode'), 'normal');
   await page.locator('[data-test-tab="new"]').click();
+  await page.locator('#test-select-all').click();
   await choose('test-kind', 'custom');
   await page.locator('#test-prompt').fill('保持中文和两个账号的独立回答');
+  await until(() => page.locator('#test-start').isEnabled(), '重开管理窗口后没有加载可用模型');
   await page.locator('#test-start').click();
   await completed();
   await pane('detail');
@@ -295,7 +313,7 @@ try {
   await page.locator('[data-test-tab="history"]').click();
   await until(() => page.locator('.test-history-card').count().then((count) => count === 10), '重启后记录未恢复');
   assert.deepEqual(errors, []);
-  const result = { passed: true, livePreview, checks: ['6.2 Astra/中/并发1默认值', '共同模型回退与手动选择保持', '账号在模型前与标签统一', '新建/记录/详情互斥', '生成/排队/完成/源码固定等高', '完整HTML缩放与沙箱', '加载动画实时切换且不显示源码', '失败取消显示在画框内', '套餐靠右与耗时Tokens同排', '详情提示词直接显示', '自定义文本与HTML自动展示', '十条分页与历史缩略图', '查看删除样式一致', '记录导出删除与重启恢复', '三种窗口宽度'] };
+  const result = { passed: true, livePreview, checks: ['6.2 Astra/中/并发1默认值', '共同模型回退与手动选择保持', '账号在模型前与标签统一', '新建/记录/详情互斥', '生成/排队/完成/源码固定等高', '完整HTML缩放与沙箱', '加载动画实时切换且不显示源码', '重开管理页后恢复并停止当前测试', '失败取消显示在画框内', '套餐靠右与耗时Tokens同排', '详情提示词直接显示', '自定义文本与HTML自动展示', '十条分页与历史缩略图', '查看删除样式一致', '记录导出删除与重启恢复', '三种窗口宽度'] };
   await fs.writeFile(path.join(output, 'ui-report.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {
