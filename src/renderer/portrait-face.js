@@ -58,6 +58,7 @@ export class PortraitFace {
     // 眨眼、任务和抚摸按当前角色与偏好预热。
     this.prepareFrames(!reducedMotion && settings.blinkEnabled !== false, this.allowed, pet);
     if (pet && pressed !== wasPressed) this.setPet(pressed);
+    this.updateLoopingSignature();
     if (!this.action) this.syncEyes();
   }
 
@@ -80,18 +81,29 @@ export class PortraitFace {
     if (pet && !this.frames.has('pet')) names.push('pet');
     const signatureNames = actions ? Object.keys({ ...this.artwork.signature?.frames, ...this.gear?.signature?.frames }) : [];
     for (const name of signatureNames) if (!this.frames.has(name)) names.push(name);
+    this.requestFrames(names);
+    const queued = actions && portraitSignature(this.artwork, this.gear, this.pending?.name);
+    if (queued?.motionOnly) this.requestFrames(Object.keys(queued.frames));
+  }
+
+  requestFrames(names) {
+    names = names.filter((name) => !this.frames.has(name));
     if (!names.length) return;
     for (const name of names) this.frames.set(name, null);
     loadPortraitFrames(this.artwork, names, this.gear).then((frames) => {
       if (this.destroyed) return;
       for (const [name, layer] of frames) this.frames.set(name, layer);
       if (names.includes('pet') && this.view.pressed) this.setPet(true);
-      if (this.hasFrame(this.pending?.name)) this.play(this.pending.name, this.pending.startedAt);
-      else if (!this.action) this.syncEyes();
+      if (this.hasFrame(this.pending?.name)) {
+        const { name, startedAt } = this.pending;
+        this.pending = null;
+        this.play(name, startedAt);
+      } else if (!this.action) this.syncEyes();
     }).catch((error) => {
       for (const name of names) this.frames.delete(name);
       const name = this.pending?.name;
-      if (names.includes(name) || portraitSignature(this.artwork, this.gear, name)) this.pending = null;
+      const signature = portraitSignature(this.artwork, this.gear, name);
+      if (names.includes(name) || Object.keys(signature?.frames ?? {}).some((key) => names.includes(key))) this.pending = null;
       console.warn('角色表情素材暂不可用：', error.message);
     });
   }
@@ -198,7 +210,33 @@ export class PortraitFace {
       if (this.petFade !== fade) return;
       this.showFrame(null);
       this.eyes?.paint();
+      this.updateLoopingSignature();
     };
+  }
+
+  setPreviewLoop(name) {
+    this.view.model.loopingSignature = name;
+    this.updateLoopingSignature();
+  }
+
+  // 勾选状态跨越临时表情，当前动作结束后用原来的动作时钟恢复转身。
+  updateLoopingSignature() {
+    const spin = this.artwork.spin;
+    if (!spin || !this.allowed || !this.ready) return;
+    const { model, reducedMotion } = this.view;
+    const animate = !reducedMotion && model.appearance?.settings?.motion !== false;
+    if (animate && model.loopingSignature === spin.id) {
+      if (!this.action && !this.pending && this.currentFrame !== 'pet') this.play(spin.id);
+      return;
+    }
+    if (this.pending?.name === spin.id) this.pending = null;
+    if (this.action !== spin.id) return;
+    if (!animate) {
+      this.stop();
+    } else if (this.duration === Infinity) {
+      this.timedReleaseAt = Math.max(0, performance.now() - this.timedStarted);
+      this.duration = (Math.floor(this.timedReleaseAt / spin.duration) + 1) * spin.duration;
+    }
   }
 
   // 手动预览、轻点和主任务通知共用入口，最新一次触发替换当前动作。
@@ -206,9 +244,13 @@ export class PortraitFace {
     const scan = name === 'scan' && Boolean(this.artwork.scan);
     const signature = portraitSignature(this.artwork, this.gear, name);
     const duration = scan ? SCAN_END : (signature?.duration ?? 0);
-    if (!this.allowed || (!duration && !Object.hasOwn(ACTIONS, name)) || (duration && this.action === name)) return;
+    if (!this.allowed || (!duration && !Object.hasOwn(ACTIONS, name))) return;
+    if (signature?.motionOnly && (this.view.reducedMotion || this.view.model.appearance?.settings?.motion === false)) return;
+    if (signature?.loop && this.view.model.loopingSignature !== name) return;
+    if (duration && this.action === name) return;
     if (!this.ready || !this.hasFrame(name)) {
       this.pending = { name, startedAt };
+      if (this.ready && signature?.motionOnly) this.requestFrames(Object.keys(signature.frames));
       return;
     }
     this.pending = null;
@@ -219,7 +261,7 @@ export class PortraitFace {
     this.character.dataset[this.expressionKey] = name;
     this.showFrame(name);
     if (duration) {
-      this.duration = duration;
+      this.duration = signature?.loop ? Infinity : duration;
       this.staged = Number.isFinite(startedAt);
       this.motion.setAction(null);
       this.configureMotion();
@@ -231,35 +273,37 @@ export class PortraitFace {
     this.configureMotion();
     this.motion.setAction(name);
     this.onAction?.();
-    this.timer = setTimeout(() => {
-      this.stop();
-      this.syncEyes();
-    }, ACTIONS[name]);
+    this.timer = setTimeout(() => this.finishAction(), ACTIONS[name]);
   }
 
   // 扫描和招牌动作由同一时钟推进，结束时把姿态与视线还给待机。
   paintTimed(time) {
     const elapsed = Math.max(0, time - this.timedStarted);
     if (elapsed >= this.duration) {
-      this.stop();
-      this.configureMotion();
-      this.syncEyes();
+      this.finishAction();
       return;
     }
     const still = this.view.reducedMotion || this.view.model.appearance?.settings?.motion === false;
     if (this.action === 'scan') this.paintScan(elapsed, still);
     else this.timedPose = paintSignaturePose(this.ctx, this.frames, this.portrait ?? this.view.image,
-      portraitSignature(this.artwork, this.gear, this.action), elapsed, still, this.staged);
+      portraitSignature(this.artwork, this.gear, this.action), elapsed, still, {
+        staged: this.staged, end: this.duration, releaseAt: this.timedReleaseAt,
+      });
     this.onPose(elapsed);
     this.timedFrame = requestAnimationFrame(this.paintTimed);
   }
 
   cancel(name) {
     if (this.pending?.name === name) this.pending = null;
-    if (this.action !== name) return;
+    if (this.action === name) this.finishAction();
+    else this.updateLoopingSignature();
+  }
+
+  finishAction() {
     this.stop();
     this.configureMotion();
-    this.syncEyes();
+    this.updateLoopingSignature();
+    if (!this.action) this.syncEyes();
   }
 
   // 刘海底片、护目镜位移、镜片扫光和点头共用这一帧的进度。
@@ -338,6 +382,7 @@ export class PortraitFace {
     if (timed) {
       cancelAnimationFrame(this.timedFrame);
       this.duration = 0;
+      this.timedReleaseAt = null;
       this.staged = false;
       this.timedFrame = 0;
       this.timedPose = null;

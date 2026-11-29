@@ -206,8 +206,13 @@
   justify-content: center;
   gap: 8px;
 }
-.signature-previews:has(> button:not([hidden])) {
+.signature-previews:has(> :not([hidden])) {
   display: flex;
+}
+.signature-loop:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 #dragon-config:has(> .signature-stage) {
   position: relative;

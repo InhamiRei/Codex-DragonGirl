@@ -17,8 +17,34 @@ export function bumpReach(time, impact) {
 }
 
 // 身体只接管招牌动作这一段。窗外的特效使用同一个起点和碰撞节拍。
-export function paintSignaturePose(ctx, frames, idle, signature, time, still, staged) {
+export function paintSignaturePose(ctx, frames, idle, signature, time, still, { staged, end, releaseAt } = {}) {
   const { id, impact, duration } = signature;
+  if (id === 'wine-spin') {
+    const sheet = frames.get('spin');
+    const { columns, views } = signature;
+    const turn = (time % duration) / duration;
+    const index = still ? 0 : Math.round(turn * views) % views;
+    const { width, height } = ctx.canvas;
+    ctx.clearRect(0, 0, width, height);
+    if (index === 0) ctx.drawImage(idle, 0, 0, width, height);
+    else {
+      const cell = sheet.naturalWidth / columns;
+      ctx.drawImage(sheet, (index % columns) * cell, Math.floor(index / columns) * cell,
+        cell, cell, 0, 0, width, height);
+    }
+    if (still) return REST_POSE;
+    // 转身和回弹各自匀速推进。压扁时横向展开，松开时向上弹，底边保持原位。
+    const beat = (time % 500) / 500;
+    const squash = Math.max(0, Math.cos(beat * 2 * Math.PI)) ** 5;
+    const rebound = Math.sin(beat * Math.PI);
+    const settle = releaseAt == null ? 1 : 1 - fade(time, Math.max(releaseAt, end - 160), end);
+    const energy = fade(time, 0, 140) * settle;
+    return {
+      ...REST_POSE,
+      scaleX: 1 + energy * (0.16 * squash - 0.06 * rebound),
+      scaleY: 1 + energy * (0.08 * rebound - 0.20 * squash),
+    };
+  }
   if (id === 'bump') {
     const reach = still ? 1 : bumpReach(time, impact);
     const visible = staged && !still ? 1 - fade(time, 420, 650) * (1 - fade(time, 2950, 3520)) : 1;
@@ -41,9 +67,9 @@ export function paintSignaturePose(ctx, frames, idle, signature, time, still, st
     const lookUp = pulse(time, impact, impact + 1080);
     return { ...REST_POSE, angle: -2.1 * lean + 2.3 * lookUp, scaleY: 1 - 0.035 * lean + 0.026 * lookUp };
   }
-  const end = duration - 560;
+  const poseEnd = duration - 560;
   const contact = impact - 360;
-  const phase = still ? 'impact' : time < 260 || time > end ? null : time < contact ? 'ready' : 'impact';
+  const phase = still ? 'impact' : time < 260 || time > poseEnd ? null : time < contact ? 'ready' : 'impact';
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.drawImage(phase ? frames.get(phase) : idle, 0, 0);
   if (still) return REST_POSE;

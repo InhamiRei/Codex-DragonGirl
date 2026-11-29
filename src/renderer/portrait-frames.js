@@ -1,13 +1,16 @@
+import { portraitSpin } from '../shared/companion-gear.js';
+
 // 表情文件只含原生脸部像素，头饰和衣领始终由待机立绘绘制。
 const FILES = { half: 'blink-half.png', closed: 'blink-closed.png', happy: 'success.png', sad: 'failure.png' };
 
 export function signatureFrameFile(artwork, name, gear) {
-  const file = gear?.signature?.frames[name] ?? artwork.signature?.frames[name];
+  const file = gear?.signature?.frames[name] ?? artwork.signature?.frames[name] ?? portraitSpin(artwork, gear)?.frames[name];
   return file ? (gear?.frames ?? '') + file : undefined;
 }
 
 export function portraitSignature(artwork, gear, name) {
-  return name ? [artwork.signature, gear?.signature].find((signature) => signature?.id === name) : undefined;
+  return name ? [artwork.signature, gear?.signature, portraitSpin(artwork, gear)]
+    .find((signature) => signature?.id === name) : undefined;
 }
 
 // 羽化只发生在远离眼白、眼线和嘴角的边缘，表情区整块采用同一张画。
@@ -36,6 +39,13 @@ export async function loadPortraitFrames(artwork, names = Object.keys(FILES), ge
     await image.decode();
     const faceSized = image.naturalWidth === width && image.naturalHeight === height;
     const canvasSized = image.naturalWidth === artwork.width && image.naturalHeight === artwork.height;
+    if (name === 'spin' && signatureFile) {
+      const { columns, views } = artwork.spin;
+      const side = image.naturalWidth / columns;
+      if (!Number.isInteger(side) || image.naturalHeight !== side * views / columns)
+        throw new Error('转身素材尺寸不正确：' + image.src);
+      return [name, image];
+    }
     if (signatureFile || equippedScan || name === 'scanBase') {
       if (!canvasSized) throw new Error('动作帧尺寸与待机立绘不一致：' + image.src);
       return [name, image];

@@ -248,12 +248,12 @@ function paintDragonFace(name, amount, elapsed, frame) {
 }
 
 // 康娜用等效的中心升降响应点头和按压，原画比例与笔宽固定。镜像仍共用原来的翻转进度。
-function gesturePose(swayScale = 1) {
+function gesturePose(swayScale = 1, widthScale = 1) {
   const scaleY = pose.scaleY * swayScale;
   if (portraitFace?.artwork.preserveScale) {
     return { ...pose, scaleX: flip.value, scaleY: 1, translateY: layout.rect.height * (1 - scaleY) / 2 };
   }
-  return { ...pose, scaleX: pose.scaleX * flip.value, scaleY, translateY: 0 };
+  return { ...pose, scaleX: pose.scaleX * flip.value * widthScale, scaleY, translateY: 0 };
 }
 
 // 目标依据固定锚点和按压姿态计算，身体跟随的微小位移不反过来改变目标方向。
@@ -430,7 +430,7 @@ function paintCharacter() {
   // 身体轻摆、脸部图层与透明点击区域共用同一变换。
   const sway = portraitFace?.pose ?? REST_POSE;
   const actionDirection = portraitFace?.action === 'bump' && flip.value < 0 ? -1 : 1;
-  renderedPose = gesturePose(sway.scaleY);
+  renderedPose = gesturePose(sway.scaleY, sway.scaleX);
   renderedPose.translateX = bodyPose.translateX + sway.translateX;
   renderedPose.translateY = renderedPose.translateY + bodyPose.translateY + sway.translateY - layout.rect.height * dragonMotion.breath;
   renderedPose.angle = pose.angle + bodyPose.angle + sway.angle * actionDirection;

@@ -8,7 +8,8 @@ import { COMPANION_GEAR } from '../src/shared/companion-gear.js';
 
 const data = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-signatures-'));
 const executablePath = process.env.DRAGONGIRL_TEST_EXECUTABLE;
-const signatureLabels = ['祈祷式编程', '和龙娘碰拳', '折纸出逃', '写小本本'];
+const spinLabel = '邦友的酒';
+const signatureLabels = ['祈祷式编程', '和龙娘碰拳', '折纸出逃', '写小本本', spinLabel];
 const errors = [];
 let application, dashboard, pet;
 
@@ -92,6 +93,66 @@ async function playScene(role, label, action) {
   await expression.waitFor({ state: 'detached' });
 }
 
+async function spinMenu() {
+  return application.evaluate((_, label) => {
+    const { type, checked } = globalThis.__dragonGirlApp.companion.buildMenu().items.find((item) => item.label === label);
+    return { type, checked };
+  }, spinLabel);
+}
+
+async function taskNotice(role, event, expression) {
+  await application.evaluate((_, notice) => {
+    globalThis.__dragonGirlApp.monitor.emit('notice', notice);
+  }, { event, expression });
+  const action = pet.locator(`#character[data-${role}-expression="${expression}"]`);
+  await action.waitFor({ state: 'attached' });
+  await pet.locator(`#stage[data-cue="${event}"]`).waitFor({ state: 'attached', timeout: 1500 });
+  return action;
+}
+
+async function playDesktopSpin(role, event, task) {
+  const expression = pet.locator(`#character[data-${role}-expression="wine-spin"]`);
+  await pet.bringToFront();
+  await pet.waitForFunction(() => !document.hidden);
+  assert.deepEqual(await spinMenu(), { type: 'checkbox', checked: false });
+  await clickMenu(spinLabel);
+  await expression.waitFor({ state: 'attached' });
+  assert.deepEqual(await spinMenu(), { type: 'checkbox', checked: true });
+  if (role === 'gemini') {
+    // 仍有实际回弹帧，且超过旧版的四秒动作长度。
+    await new Promise((resolve) => setTimeout(resolve, 4500));
+    assert.equal(await expression.count(), 1, '桌宠提前停止转身');
+    await pet.waitForFunction(() => {
+      const pose = new DOMMatrixReadOnly(getComputedStyle(document.getElementById('character')).transform);
+      return Math.abs(Math.hypot(pose.a, pose.b) - 1) > 0.04;
+    });
+  }
+  await taskNotice(role, event, task);
+  assert.equal(await expression.count(), 0);
+  assert.equal((await spinMenu()).checked, true);
+  await expression.waitFor({ state: 'attached' });
+
+  // Gemini 在任务表情播到一半时取消；Claude 在当前一圈转完后停止。
+  const interrupt = role === 'gemini' ? await taskNotice(role, event, task) : null;
+  await clickMenu(spinLabel);
+  assert.deepEqual(await spinMenu(), { type: 'checkbox', checked: false });
+  if (interrupt) await interrupt.waitFor({ state: 'detached' });
+  await expression.waitFor({ state: 'detached', timeout: 2000 });
+}
+
+async function playPreviewSpin(role, otherAction) {
+  const expression = dashboard.locator(`.dragon-preview[data-${role}-expression="wine-spin"]`);
+  const checkbox = dashboard.getByRole('checkbox', { name: spinLabel, exact: true });
+  await dashboard.bringToFront();
+  await checkbox.check();
+  await expression.waitFor({ state: 'attached' });
+  await preview(otherAction);
+  assert.equal(await checkbox.isChecked(), true);
+  await expression.waitFor({ state: 'attached' });
+  await checkbox.uncheck();
+  await expression.waitFor({ state: 'detached', timeout: 2000 });
+}
+
 async function taskPreview(role, label, expression, cue) {
   await clickMenu(label, '动作');
   await pet.locator(`#character[data-${role}-expression="${expression}"]`).waitFor({ state: 'attached' });
@@ -138,9 +199,14 @@ try {
   assert.deepEqual(await menuLabels(), ['祈祷式编程']);
 
   await chooseCharacter('gemini', 'Gemini');
-  assert.deepEqual(await menuLabels(), ['和龙娘碰拳']);
+  assert.deepEqual(await menuLabels(), ['和龙娘碰拳', spinLabel]);
   await pressPortrait('gemini');
+  await setGear('gemini', 'goggles', '像素墨镜', 'pixel');
+  await playDesktopSpin('gemini', 'complete', 'happy');
+  await playPreviewSpin('gemini', '和龙娘碰拳');
   await setGear('gemini', 'goggles', '卡米纳·红翼墨镜', 'red-points');
+  assert.deepEqual(await menuLabels(), ['和龙娘碰拳']);
+  await dashboard.getByRole('checkbox', { name: spinLabel, exact: true }).waitFor({ state: 'hidden' });
   await clickMenu('扫描', '动作');
   const scan = pet.locator('#character[data-gemini-expression="scan"] .portrait-face[data-full-portrait]:not([hidden])');
   await scan.waitFor({ state: 'attached' });
@@ -151,7 +217,7 @@ try {
   await playScene('gemini', '和龙娘碰拳', 'bump');
 
   await chooseCharacter('claude', 'Claude');
-  assert.deepEqual(await menuLabels(), ['折纸出逃']);
+  assert.deepEqual(await menuLabels(), ['折纸出逃', spinLabel]);
   await pressPortrait('claude');
   await setGear('claude', 'paper', '深海蓝鲸');
   await preview('折纸出逃');
@@ -159,12 +225,14 @@ try {
   await playScene('claude', '折纸出逃', 'paper');
   await setGear('claude', 'book', '《死亡笔记》', 'death-note');
   await dashboard.getByRole('button', { name: '写小本本', exact: true }).waitFor();
-  assert.deepEqual(await menuLabels(), ['折纸出逃', '写小本本']);
+  assert.deepEqual(await menuLabels(), ['折纸出逃', '写小本本', spinLabel]);
+  await playDesktopSpin('claude', 'error', 'sad');
+  await playPreviewSpin('claude', '写小本本');
   await playScene('claude', '写小本本', 'write-note');
   await taskPreview('claude', '失败', 'sad', 'error');
   await setGear('claude', 'book', '菊花手帐', 'original');
   await dashboard.getByRole('button', { name: '写小本本', exact: true }).waitFor({ state: 'hidden' });
-  assert.deepEqual(await menuLabels(), ['折纸出逃']);
+  assert.deepEqual(await menuLabels(), ['折纸出逃', spinLabel]);
 
   await chooseCharacter('gemini', 'Gemini');
   await pet.locator('#portrait[data-outfit="red-points"]').waitFor({ state: 'attached' });
@@ -177,7 +245,7 @@ try {
   await chooseCharacter('dragon', '龙娘');
   assert.deepEqual(await menuLabels(), ['祈祷式编程']);
   assert.deepEqual(errors, []);
-  console.log('Gemini、Claude 的衣柜、任务表情和专属动作通过，六位角色均可切换。');
+  console.log('Gemini、Claude 的衣柜、任务表情、专属动作与转身勾选通过，六位角色均可切换。');
 } finally {
   await application?.close();
   await fs.rm(data, { recursive: true, force: true });

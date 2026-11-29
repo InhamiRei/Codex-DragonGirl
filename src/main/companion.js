@@ -89,6 +89,7 @@ export class Companion {
     this.lastCharacterVisibility = null;
     this.character = null;
     this.visible = true;
+    this.loopingSignature = null;
     this.suppressedByFollow = initiallySuppressed;
     this.bubbleVisible = false;
     this.dialogueCounts = new Map();
@@ -365,6 +366,7 @@ export class Companion {
       },
       asset: this.appearance.asset || `${ORIGIN}/assets/characters/codex-dragon-girl.png`,
       visible: !!window && !window.isDestroyed() && window.isVisible(),
+      loopingSignature: this.loopingSignature,
       praying: this.bubbleModel.typingId !== null || Boolean(this.prayerWave && !this.prayerWave.signature && !this.prayerWave.started),
       snapEnabled: this.state.snapEnabled,
       // 手动镜像作为基础方向，关闭自动朝向后仍完整保留原来的手动翻转行为。
@@ -605,10 +607,18 @@ export class Companion {
     void wave.play();
   }
 
-  // 复用祈祷的透明窗口。在桌面模式使用角色所在显示器，跟随时仍受宿主边界约束。
+  // 需要窗外特效时复用祈祷窗口，跟随时仍受宿主边界约束。
   playSignature(signature) {
     if (!companionSignatures(characterByAsset(this.appearance.asset), this.appearance.settings).includes(signature)
-      || this.stopping || this.appearance.settings?.expressionsEnabled === false) return;
+      || this.stopping || this.appearance.settings?.expressionsEnabled === false
+      || (signature.motionOnly && this.appearance.settings?.motion === false)) return;
+    if (signature.loop) {
+      this.loopingSignature = this.loopingSignature === signature.id ? null : signature.id;
+      if (this.loopingSignature) this.show();
+      else this.updateMenu();
+      this.sendCharacterLayout();
+      return;
+    }
     this.show();
     if (!this.canInteract('character') || this.gesture.active || this.prayerWave) return;
     const getTarget = () => {
@@ -930,7 +940,8 @@ export class Companion {
       }] : []),
       ...signatures.map((signature) => ({
         label: signature.label,
-        enabled: expressions,
+        enabled: expressions && (!signature.motionOnly || this.appearance.settings?.motion !== false),
+        ...(signature.loop ? { type: 'checkbox', checked: this.loopingSignature === signature.id } : {}),
         click: () => this.playSignature(signature),
       })),
       { label: this.visible ? '暂时收起' : '叫出龙娘', click: () => this.toggleVisibility() },
@@ -1010,7 +1021,7 @@ export class Companion {
     const signatures = companionSignatures(characterByAsset(asset), settings).map(({ id }) => id);
     const key = JSON.stringify([this.instanceName, !!this.delegate, this.visible, this.state.scale,
       this.state.snapEnabled, this.state.speechEnabled, this.shortcutRegistered,
-      asset, settings?.expressionsEnabled, signatures]);
+      asset, settings?.expressionsEnabled, settings?.motion, signatures, this.loopingSignature]);
     if (key === this.menuKey) return;
     this.tray.setContextMenu(this.buildMenu());
     this.menuKey = key;
@@ -1068,6 +1079,10 @@ export class Companion {
       this.appearance.settings, appearance.settings);
     const previousDialogueCharacter = this.dialogueCharacterId;
     this.appearance = appearance;
+    if (this.loopingSignature && (assetChanged || appearance.settings?.motion === false
+      || appearance.settings?.expressionsEnabled === false
+      || !companionSignatures(characterByAsset(appearance.asset), appearance.settings)
+        .some(({ id }) => id === this.loopingSignature))) this.loopingSignature = null;
     if (this.prayerWave?.signature && (assetChanged || gearChanged
       || appearance.settings?.motion === false || appearance.settings?.expressionsEnabled === false)) this.cancelPrayerWave();
     // 换角色时收起上一位的气泡；换成自定义图片时也要结束龙娘的祷文。
@@ -1242,7 +1257,7 @@ export class Companion {
     const supported = ['happy', 'sad'].includes(name)
       || (name === 'hair' && characterId === 'maro')
       || (name === 'scan' && characterId === 'gemini')
-      || companionSignatures(character, this.appearance.settings).some((signature) => name === signature.id)
+      || companionSignatures(character, this.appearance.settings).some((signature) => !signature.loop && name === signature.id)
       || (characterId === 'dragon' && (name === 'prayer' || isDragonFace(name)));
     if (!supported || this.stopping || this.gesture.active || this.appearance.settings?.expressionsEnabled === false
       || !this.ready.has('character') || !window || window.isDestroyed() || !window.isVisible()) return;

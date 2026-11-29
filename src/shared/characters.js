@@ -2,6 +2,9 @@ import { DRAGON_HAIRSTYLES, dragonHairstyle } from './dragon-gear.js';
 import { maroGroomingPose } from './maro-outfits.js';
 
 const ORIGIN = 'dragon://app/';
+const WINE_SPIN = Object.freeze({
+  id: 'wine-spin', label: '邦友的酒', duration: 4000 / 3, motionOnly: true, loop: true,
+});
 
 // 内置角色以稳定编号区分；自定义图片仍独立保存，不覆盖任何内置原画。
 export const CHARACTERS = Object.freeze([
@@ -22,10 +25,12 @@ export const CHARACTERS = Object.freeze([
   Object.freeze({
     id: 'gemini', name: 'Gemini', image: 'assets/characters/gemini/idle.png', avatar: 'assets/characters/avatars/gemini.webp',
     signature: Object.freeze({ id: 'bump', label: '和龙娘碰拳', duration: 3850, impact: 1150, anchor: [1234 / 1254, 970 / 1254] }),
+    spin: WINE_SPIN,
   }),
   Object.freeze({
     id: 'claude', name: 'Claude', image: 'assets/characters/claude/idle.png', avatar: 'assets/characters/avatars/claude.webp',
     signature: Object.freeze({ id: 'paper', label: '折纸出逃', duration: 5500, impact: 4060, anchor: [0.49, 0.89] }),
+    spin: WINE_SPIN,
   }),
 ]);
 export const DEFAULT_CHARACTER_ASSET = ORIGIN + CHARACTERS[0].image;

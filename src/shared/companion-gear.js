@@ -17,7 +17,7 @@ const GEMINI_GOGGLES = {
   id: 'goggles', label: '护目镜', setting: 'geminiGogglesId', target: [565, 320], portrait: true,
   choices: [
     { id: 'original', name: '原装护目镜', icon: ROOT + 'gemini/gear/goggles.webp' },
-    portraitChoice('gemini', 'pixel', '像素墨镜'),
+    portraitChoice('gemini', 'pixel', '像素墨镜', { spin: true }),
     portraitChoice('gemini', 'aviator', '金边飞行员'),
     portraitChoice('gemini', 'laser-glass', '银狼·镭射镜', { transparentLens: true }),
     portraitChoice('gemini', 'red-points', '卡米纳·红翼墨镜', { transparentLens: true }),
@@ -29,7 +29,7 @@ const CLAUDE_BOOK = {
   id: 'book', label: '书本', setting: 'claudeBookId', target: [528, 1160], portrait: true,
   choices: [
     { id: 'original', name: '菊花手帐', icon: ROOT + 'claude/gear/book.webp' },
-    portraitChoice('claude', 'death-note', '《死亡笔记》', { signature: DEATH_NOTE_SIGNATURE }),
+    portraitChoice('claude', 'death-note', '《死亡笔记》', { signature: DEATH_NOTE_SIGNATURE, spin: true }),
     portraitChoice('claude', 'monster-book', '《妖怪们的妖怪书》'),
     portraitChoice('claude', 'gaokao', '《5年高考3年模拟》'),
   ],
@@ -65,8 +65,13 @@ export function paperGear(settings) {
 }
 
 export function companionSignatures(character, settings) {
-  const extra = portraitGear(character?.id, settings)?.signature;
-  return [character?.signature, extra].filter(Boolean);
+  const gear = portraitGear(character?.id, settings);
+  return [character?.signature, gear?.signature, portraitSpin(character, gear)].filter(Boolean);
+}
+
+// 有专用转身素材的换装继续使用当前配件，转身时也不会临时换回原装。
+export function portraitSpin(character, gear) {
+  return !gear?.image || gear.spin ? character?.spin : undefined;
 }
 
 export function companionGearChanged(role, before, after) {

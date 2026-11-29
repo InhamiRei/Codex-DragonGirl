@@ -1,5 +1,11 @@
 import { CLAUDE_ASSET, GEMINI_ASSET, KANNA_ASSET, KOKKORO_ASSET, characterById } from '../shared/characters.js';
 
+const WINE_SPIN_ARTWORK = {
+  ...characterById('gemini').spin,
+  frames: { spin: 'spin.webp' },
+  columns: 4, views: 8,
+};
+
 // 可可萝偏着头，两侧眼睑斜度不同，眼前的刘海需要独立遮挡。
 export const KOKKORO_PORTRAIT = {
   id: 'kokkoro', asset: KOKKORO_ASSET, width: 1299, height: 1211,
@@ -63,6 +69,7 @@ export const GEMINI_PORTRAIT = {
   pet: 'pet.png',
   scan: 'goggles-down.png',
   scanBase: 'gear/scan-base.webp',
+  spin: WINE_SPIN_ARTWORK,
   signature: {
     ...characterById('gemini').signature,
     frames: { ready: 'bump-ready.webp', impact: 'bump-impact.webp' },
@@ -124,6 +131,7 @@ const CLAUDE_PORTRAIT = {
   id: 'claude', asset: CLAUDE_ASSET, width: 1254, height: 1254,
   blinkDelayOffset: -200,
   pet: 'pet.png',
+  spin: WINE_SPIN_ARTWORK,
   signature: {
     ...characterById('claude').signature,
     frames: { ready: 'paper-unfold.webp', impact: 'paper-receive.webp' },

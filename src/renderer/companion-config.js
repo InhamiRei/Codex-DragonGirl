@@ -112,6 +112,15 @@ export class CompanionConfigView {
     this.signatureButtons = [...root.querySelectorAll('.signature-previews button')];
     for (const button of this.signatureButtons)
       button.addEventListener('click', () => void this.previewSignature(button.dataset.action));
+    this.loopToggle = root.querySelector('#spin-signature-preview');
+    this.loopOption = this.loopToggle.closest('label');
+    this.loopLabel = this.loopOption.querySelector('span');
+    this.loopToggle.addEventListener('change', () => {
+      const id = this.loopToggle.checked ? this.loopToggle.value : null;
+      if (this.signaturePreview) this.signaturePreview.setPreviewLoop(id);
+      else if (id && !this.previewAction) void this.previewSignature(id);
+      else if (!id && this.previewAction === this.loopToggle.value) this.closeSignaturePreview();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.closeSignaturePreview();
     });
@@ -353,15 +362,22 @@ export class CompanionConfigView {
     const character = characterById(settings.characterId);
     if (this.character !== character) this.renderCharacter(character);
     const signatures = settings.characterAsset ? [] : companionSignatures(character, settings);
+    const actions = signatures.filter((signature) => !signature.loop);
+    const loop = signatures.find((signature) => signature.loop);
     for (const [index, button] of this.signatureButtons.entries()) {
-      const signature = signatures[index];
+      const signature = actions[index];
       const label = signature?.label ?? '';
       const id = signature?.id ?? '';
       button.toggleAttribute('hidden', !signature);
-      button.toggleAttribute('disabled', settings.expressionsEnabled === false);
+      button.toggleAttribute('disabled',
+        settings.expressionsEnabled === false || Boolean(signature?.motionOnly && settings.motion === false));
       if (button.textContent !== label) button.textContent = label;
       if ((button.dataset.action ?? '') !== id) button.dataset.action = id;
     }
+    this.loopOption.hidden = !loop;
+    this.loopToggle.disabled = !loop || settings.expressionsEnabled === false || settings.motion === false;
+    this.loopToggle.value = loop?.id ?? '';
+    if (this.loopLabel.textContent !== (loop?.label ?? '')) this.loopLabel.textContent = loop?.label ?? '';
     if (!signatures.length || settings.expressionsEnabled === false || motionChanged || gearChanged) this.closeSignaturePreview();
     for (const [id, button] of this.characterButtons) {
       const pressed = String(id === character.id && !settings.characterAsset);
@@ -372,15 +388,17 @@ export class CompanionConfigView {
 
   // 配置页和桌宠共用动作控制器，换角色时丢弃还在解码的预览。
   async previewSignature(id) {
-    const button = this.signatureButtons.find((entry) => entry.dataset.action === id);
-    if (!button || button.hidden || button.disabled || this.root.hidden || document.hidden) return;
+    if (!id || this.root.hidden || document.hidden) return;
+    const control = id === this.loopToggle.value ? this.loopToggle
+      : this.signatureButtons.find((button) => button.dataset.action === id);
+    if (!control || control.hidden || control.disabled) return;
     const signature = companionSignatures(this.character, this.settings).find((action) => action.id === id);
     if (!signature) return;
     if (this.signaturePreview && this.previewAction === id) {
       this.signaturePreview.play(signature.id, this.signatureStage ? Date.now() : undefined);
       return;
     }
-    this.closeSignaturePreview();
+    this.closeSignaturePreview({ keepLoop: true });
     this.previewAction = id;
     const artwork = PORTRAIT_ARTWORK.get(ASSET_ORIGIN + this.character.image);
     const { asset, width, height } = artwork;
@@ -392,14 +410,22 @@ export class CompanionConfigView {
     const motion = this.settings.motion !== false;
     let effect;
     try {
-      [, effect] = await Promise.all([image.decode(), !reduce && motion ? loadSignatureEffect(signature.id, this.settings) : null]);
+      [, effect] = await Promise.all([
+        image.decode(), signature.anchor && !reduce && motion ? loadSignatureEffect(signature.id, this.settings) : null,
+      ]);
     } catch {
-      if (request === this.signatureRequest && preview === this.preview) this.toast(signature.label + '暂时无法加载');
+      if (request === this.signatureRequest && preview === this.preview) {
+        this.closeSignaturePreview();
+        this.toast(signature.label + '暂时无法加载');
+      }
       return;
     }
     if (request !== this.signatureRequest || preview !== this.preview || this.root.hidden || document.hidden
-      || button.hidden || button.disabled || this.portrait.dataset.asset !== asset
-      || this.portrait.dataset.outfit !== preview?.outfit?.id) return;
+      || control.hidden || control.disabled || this.portrait.dataset.asset !== asset
+      || this.portrait.dataset.outfit !== preview?.outfit?.id) {
+      if (request === this.signatureRequest) this.closeSignaturePreview();
+      return;
+    }
     const figure = this.portrait.parentElement;
     if (effect) {
       this.signatureStage = document.createElement('canvas');
@@ -412,11 +438,11 @@ export class CompanionConfigView {
       const action = this.signaturePreview;
       const pose = action.pose;
       figure.style.transform = action.action
-        ? `rotate(${pose.angle}deg) scaleY(${pose.scaleY})` : '';
+        ? `rotate(${pose.angle}deg) scale(${pose.scaleX ?? 1}, ${pose.scaleY})` : '';
       if (!effect) return;
       const canvas = this.signatureStage;
-      canvas.hidden = !action.action;
-      if (!action.action || !Number.isFinite(elapsed)) return;
+      canvas.hidden = action.action !== signature.id;
+      if (canvas.hidden || !Number.isFinite(elapsed)) return;
       const viewport = this.root.getBoundingClientRect();
       const pet = figure.getBoundingClientRect();
       const [x, y] = signature.anchor;
@@ -429,10 +455,12 @@ export class CompanionConfigView {
       asset, rect: { x: 0, y: 0, width, height }, preview: true,
       appearance: { settings: { motion: this.settings.motion, eyeTracking: false, blinkEnabled: false } },
     }, { ...REST_POSE, scaleX: 1 }, reduce, false);
-    this.signaturePreview.play(signature.id, effect ? Date.now() : undefined);
+    if (!signature.loop) this.signaturePreview.play(signature.id, effect ? Date.now() : undefined);
+    this.signaturePreview.setPreviewLoop(this.loopToggle.checked ? this.loopToggle.value : null);
   }
 
-  closeSignaturePreview() {
+  closeSignaturePreview({ keepLoop = false } = {}) {
+    if (!keepLoop) this.loopToggle.checked = false;
     this.signatureRequest = (this.signatureRequest ?? 0) + 1;
     this.signaturePreview?.destroy();
     this.signaturePreview = null;
