@@ -220,6 +220,72 @@ test('增量账本处理半行和重复扫描，不串账号', async (t) => {
   assert.equal(ledger.report().total, 420);
 });
 
+// 账本续读只忽略分支补写的中断，保留工作状态、用量和真正的停止结果。
+test('分支补写的中断不会覆盖账本中侧边聊天的实际任务状态', async (t) => {
+  const { dir, ledger } = await fixture(t);
+  const file = path.join(dir, 'side.jsonl');
+  const meta = event('session_meta', { id: 'side', source: 'vscode', attached_thread: true, forked_from_id: 'parent' }, 1);
+  const startedAt = Date.parse(meta.timestamp) / 1000;
+  const ownStart = event('event_msg', { type: 'task_started', turn_id: 'own', started_at: startedAt }, 1);
+  await fs.writeFile(file, [meta, ownStart, count(100, 1)].map(JSON.stringify).join('\n') + '\n');
+  const working = await ledger.scanFile(file, 'home');
+  assert.equal(working.status, 'working');
+
+  const interrupted = { type: 'turn_aborted', reason: 'interrupted', started_at: startedAt };
+  const inherited = event('event_msg', { ...interrupted, turn_id: 'parent-turn' }, 2);
+  await fs.appendFile(file, JSON.stringify(inherited) + '\n');
+  assert.deepEqual(await ledger.scanFile(file, 'home'), working);
+
+  // 真正的同秒停止会写入 completed_at，即使耗时为零也仍是有效结果。
+  const stopped = event('event_msg', { ...interrupted, turn_id: 'own', completed_at: startedAt, duration_ms: 0 }, 2);
+  await fs.appendFile(file, JSON.stringify(stopped) + '\n');
+  assert.equal((await ledger.scanFile(file, 'home')).status, 'cancelled');
+  assert.equal(ledger.report().total, 100);
+});
+
+// 普通分支也可能补写中断。时间或结束原因无法确认时沿用既有通知语义。
+test('普通分支识别补写中断，旧格式和其他停止原因仍有效', () => {
+  const state = parserState();
+  const meta = event('session_meta', { id: 'fork', source: 'cli', forked_from_id: 'parent' }, 1);
+  const startedAt = Date.parse(meta.timestamp) / 1000;
+  parseUsageEvent(meta, state, 'home');
+  const marker = { type: 'turn_aborted', reason: 'interrupted', turn_id: 'turn', started_at: startedAt };
+  assert.deepEqual(parseUsageEvent(event('event_msg', marker, 2), state, 'home'), {});
+  for (const fields of [{ started_at: null }, { started_at: startedAt + 1 }, { reason: 'replaced' }, { duration_ms: 0 }]) {
+    const stop = event('event_msg', { ...marker, ...fields }, 2);
+    assert.equal(parseUsageEvent(stop, state, 'home').task?.status, 'cancelled');
+  }
+});
+
+// 旧式普通分支会复制父会话的首行和轮次，并给复制的内容重新打上写入时间。
+test('旧式分支保留自己的身份，复制来的开始和完成不改变任务状态', () => {
+  const state = parserState();
+  const meta = event('session_meta', { id: 'fork', source: 'vscode', forked_from_id: 'parent' }, 3);
+  const createdAt = Date.parse(meta.timestamp) / 1000;
+  parseUsageEvent(meta, state, 'home');
+  parseUsageEvent(event('session_meta', { id: 'parent', source: 'vscode' }, 4), state, 'home');
+  assert.equal(state.thread, 'fork');
+  assert.equal(state.parent, 'parent');
+
+  const oldStart = { type: 'task_started', turn_id: 'old', started_at: createdAt - 2 };
+  const oldComplete = { ...oldStart, type: 'task_complete', completed_at: createdAt - 1, duration_ms: 1000 };
+  parseUsageEvent(event('event_msg', oldStart, 4), state, 'home');
+  assert.equal(state.status, 'unknown');
+  assert.deepEqual(parseUsageEvent(event('event_msg', oldComplete, 4), state, 'home'), {});
+
+  // 父轮次与分支同秒启动时，补写中断能确认这个进行中轮次属于父会话。
+  const sameSecond = { type: 'task_started', turn_id: 'parent-live', started_at: createdAt };
+  parseUsageEvent(event('event_msg', sameSecond, 4), state, 'home');
+  const copiedStop = { ...sameSecond, type: 'turn_aborted', reason: 'interrupted' };
+  assert.deepEqual(parseUsageEvent(event('event_msg', copiedStop, 4), state, 'home'), {});
+  assert.equal(state.status, 'unknown');
+
+  // 分支真正完成的同秒轮次仍以分支身份发出结果。
+  const own = { ...oldComplete, turn_id: 'own', started_at: createdAt, completed_at: createdAt, duration_ms: 0 };
+  assert.equal(parseUsageEvent(event('event_msg', own, 4), state, 'home').task?.thread, 'fork');
+  assert.equal(state.status, 'complete');
+});
+
 // 模拟跨重启的设备号变化，验证旧检查点迁移、偏移续读及同编号文件替换。
 test('重启后复用未变日志的旧检查点，追加时只读取新增内容', async (t) => {
   const { dir, ledger } = await fixture(t);

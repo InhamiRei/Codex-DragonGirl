@@ -43,10 +43,25 @@ export function parserState() {
     issues: 0,
   };
 }
-// 继承记录按子会话起始序号识别，旧格式还可通过父会话标识和创建时间判断。
+// Codex 为进行中的父轮次补写中断边界时，只带开始时间，不写结束时间、耗时或错误。
+function isForkInterruption(p) {
+  return p.type === 'turn_aborted' && p.reason === 'interrupted'
+    && p.completed_at == null && p.duration_ms == null && p.error == null;
+}
+// 用子代理起始序号、会话创建时间和轮次原始时间识别继承记录。
 export function isInheritedEvent(event, state, timestamp = Date.parse(event?.timestamp)) {
-  return (state.boundary !== null && Number(event?.ordinal) < state.boundary) ||
-    (!!state.parent && timestamp < state.started);
+  if (state.boundary !== null && Number(event?.ordinal) < state.boundary) return true;
+  if (!state.parent) return false;
+  if (timestamp < state.started) return true;
+  if (state.source !== '主任务' || event?.type !== 'event_msg') return false;
+  const p = event?.payload;
+  if (p?.type !== 'task_started' && p?.type !== 'task_complete' && p?.type !== 'turn_aborted') return false;
+  // 旧式分支会重写日志外层时间，协议内部的时间仍是父轮次的原始 Unix 秒数。
+  const occurredAt = p.completed_at ?? p.started_at;
+  if (!Number.isSafeInteger(occurredAt) || occurredAt <= 0) return false;
+  const createdAt = Math.floor(state.started / 1000);
+  // 同秒的真实停止带结束时间，只有补写的中断边界可在同秒认定为继承。
+  return occurredAt < createdAt || (occurredAt === createdAt && isForkInterruption(p));
 }
 // 合法时间戳外的记录不参加日统计，避免被误放到今天。
 export function parseUsageEvent(event, state, homeId) {
@@ -54,7 +69,10 @@ export function parseUsageEvent(event, state, homeId) {
     timestamp = Date.parse(event?.timestamp),
     kind = event?.type;
   if (kind === 'session_meta') {
-    state.thread = String(p.id || p.thread_id || p.session_id || '');
+    const thread = String(p.id || p.thread_id || p.session_id || '');
+    // 旧式分支会在自己的首行后复制父会话元数据，账本需要保留分支的身份和创建时间。
+    if (state.thread && state.parent && thread !== state.thread) return {};
+    state.thread = thread;
     state.session = String(p.session_id || state.thread);
     state.parent = String(p.parent_thread_id || p.forked_from_id || '');
     state.account = p.creator_account_id ? digest(p.creator_account_id) : '';
@@ -81,12 +99,19 @@ export function parseUsageEvent(event, state, homeId) {
   const inherited = isInheritedEvent(event, state, timestamp);
   if (Number.isFinite(timestamp) && !inherited) state.lastAt = Math.max(state.lastAt || 0, timestamp);
   if (p.type === 'task_started') {
-    state.turn = String(p.turn_id || '');
-    if (!inherited) state.status = 'working';
+    if (!inherited) {
+      state.turn = String(p.turn_id || '');
+      state.status = 'working';
+    }
     return {};
   }
   if (TASK_END_EVENTS.includes(p.type)) {
-    if (inherited) return {};
+    if (inherited) {
+      // 同秒复制的开始记录可能先标记为运行中，补写边界只撤销同一父轮次的状态。
+      if (state.parent && state.source === '主任务' && state.status === 'working'
+        && p.turn_id && p.turn_id === state.turn && isForkInterruption(p)) state.status = 'unknown';
+      return {};
+    }
     state.status =
       p.type === 'task_complete' ? 'complete' : p.type === 'turn_aborted' ? 'cancelled' : 'error';
     return {
