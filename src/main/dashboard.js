@@ -213,11 +213,14 @@ export class Dashboard {
       screen.removeListener('display-metrics-changed', fit);
       if (this.window === window) { this.window = null; this.opening = null; }
     });
-    this.opening = window.loadURL(DASHBOARD_URL).then(() => {
-      if (!this.stopping && !window.isDestroyed()) {
-        recoverWindowRenderer(window, DASHBOARD_URL, () => this.stopping);
-        window.show();
-      }
+    this.opening = window.loadURL(DASHBOARD_URL).then(async () => {
+      if (this.stopping || window.isDestroyed()) return;
+      recoverWindowRenderer(window, DASHBOARD_URL, () => this.stopping);
+      window.show();
+      // Windows 的 SW_HIDE 启动参数可能覆盖首次 show()，即使 Electron 已发出 show 事件。
+      if (process.platform !== 'win32' || window.isDestroyed() || window.isVisible() || window.isMinimized()) return;
+      await new Promise(resolve => setImmediate(resolve));
+      if (!this.stopping && !window.isDestroyed() && !window.isVisible() && !window.isMinimized()) window.show();
     }).catch(error => {
       if (!window.isDestroyed()) { window.destroy(); throw error; }
     }).finally(() => {

@@ -96,13 +96,22 @@ async function verifyDashboardWindow() {
     screen.getDisplayNearestPoint = () => ({ ...display, workArea: area });
     try {
       const first = dashboard.open(), window = dashboard.window;
+      if (process.platform === 'win32') {
+        // 模拟 Windows 的隐藏启动参数覆盖首次显示，后续 show 仍走真实窗口。
+        const show = window.show;
+        window.show = () => {
+          window.show = show;
+          window.emit('show');
+        };
+      }
       const second = dashboard.open();
       const early = window.isVisible();
       await Promise.all([first, second]);
-      return { early, same: dashboard.window === window, bounds: window.getBounds(), minimum: window.getMinimumSize(), area };
+      return { early, visible: window.isVisible(), same: dashboard.window === window, bounds: window.getBounds(), minimum: window.getMinimumSize(), area };
     } finally { screen.getDisplayNearestPoint = nearest; }
   });
   assert.equal(result.early, false, '重复打开提前显示了尚未加载的管理窗口');
+  assert.equal(result.visible, true, '首次打开完成后管理窗口仍然不可见');
   assert.equal(result.same, true);
   assert.ok(result.minimum[0] <= result.area.width && result.minimum[1] <= result.area.height);
   assert.ok(result.bounds.width <= result.area.width && result.bounds.height <= result.area.height);

@@ -234,6 +234,22 @@
                 </div>
               </div>
             </article>
+            <article id="pricing-details" class="panel" hidden>
+              <div class="panel-heading"><h2>未估算用量</h2></div>
+              <div class="table-scroll">
+                <table aria-label="未估算用量明细">
+                  <thead>
+                    <tr>
+                      <th scope="col">模型</th>
+                      <th scope="col">原因</th>
+                      <th scope="col" class="numeric">Tokens</th>
+                      <th scope="col">用量日期</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pricing-rows"></tbody>
+                </table>
+              </div>
+            </article>
           </section>
           <section id="account-tests" class="view" hidden>
             <div class="test-toolbar">
@@ -881,8 +897,8 @@
                   </div>
                   <div id="price-list"></div>
                   <p class="panel-note">
-                    未设置的模型沿用内置价格；未知价格保持空缺。内置价格核对日期为 2026 年 10 月 28
-                    日，参考费用不等于订阅账单。
+                    内置费率按用量发生日期匹配，缺少费率的用量保留待估算。
+                    <span id="price-date"></span>
                   </p>
                 </article>
               </section>

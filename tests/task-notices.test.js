@@ -142,6 +142,66 @@ test('子代理继承父会话的历史不会误报主任务停止或占用真�
   assert.deepEqual(notices, ['complete', 'cancelled']);
 });
 
+// 侧边聊天补写父轮次结束记录时，父轮次仍可完成，侧边聊天自己的停止也要提醒。
+test('打开侧边聊天不会把父轮次的中断边界当作任务停止', { timeout: 20000 }, async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-side-chat-notices-'));
+  const sessions = path.join(home, 'sessions');
+  const monitor = new Monitor(home, { testMode: true });
+  t.after(async () => {
+    await monitor.stop();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  await fs.mkdir(sessions);
+  const second = Math.floor(Date.now() / 1000) - 10;
+  const parentStarted = new Date(second * 1000 + 100).toISOString();
+  const sideCreated = new Date(second * 1000 + 300).toISOString();
+  const forkInterrupted = new Date(second * 1000 + 500).toISOString();
+  const sideStopped = new Date(second * 1000 + 800).toISOString();
+  const resumedCreated = new Date((second - 3) * 1000 + 300).toISOString();
+  const parent = path.join(sessions, 'parent.jsonl');
+  const side = path.join(sessions, 'side.jsonl');
+  const resumed = path.join(sessions, 'resumed-side.jsonl');
+  // 父轮次和侧边聊天在同一秒启动，补写的边界带有父轮次的开始秒数。
+  const copiedAbort = logLine('event_msg', { type: 'turn_aborted', turn_id: 'parent-turn',
+    reason: 'interrupted', started_at: second }, forkInterrupted, 32);
+  await fs.writeFile(parent, logLine('session_meta', { id: 'parent', source: 'vscode' }, parentStarted, 0)
+    + logLine('event_msg', { type: 'task_started', turn_id: 'parent-turn', started_at: second }, parentStarted, 1)
+    + finish('parent-turn', sideStopped));
+  await fs.writeFile(side, logLine('session_meta', { id: 'side', source: 'vscode',
+    attached_thread: true, forked_from_id: 'parent', timestamp: sideCreated }, sideCreated, 0) + copiedAbort);
+  // 启动前已有的长日志从旧偏移继续读，回读窗口内没有轮次的开始记录。
+  await fs.writeFile(resumed, logLine('session_meta', { id: 'resumed-side', source: 'vscode',
+    attached_thread: true, forked_from_id: 'parent', timestamp: resumedCreated }, resumedCreated, 0)
+    + logLine('response_item', { text: 'x'.repeat(132 * 1024) }, resumedCreated, 1));
+  const old = new Date((second - 2) * 1000);
+  await fs.utimes(resumed, old, old);
+
+  monitor.instances = [{ id: 'home', name: '测试实例', home }];
+  monitor.settings = normalizeSettings({ subagentNotifications: false, taskCheckSeconds: 60 });
+  monitor.taskStartedAt = (second - 1) * 1000;
+  const notices = [];
+  monitor.on('notice', (notice) => notices.push(notice.dialogueKind));
+  monitor.startTaskWorker();
+  // 每批都用一个真实结果确认扫描已完成，精确断言 Worker 没有发出额外结果。
+  const nextTasks = async () => (await once(monitor.taskWorker, 'message', { signal: AbortSignal.timeout(5000) }))[0].tasks;
+  const initial = await nextTasks();
+  assert.deepEqual(initial.map(({ thread, turn, status }) => [thread, turn, status]),
+    [['parent', 'parent-turn', 'complete']]);
+
+  // 恢复读取时仍要识别父轮次，并保留尾部回读范围之外已开始的真实轮次。
+  const resumedCopiedAbort = logLine('event_msg', { type: 'turn_aborted', turn_id: 'old-parent-turn',
+    reason: 'interrupted', started_at: second - 4 }, forkInterrupted, 32);
+  const ownAbort = logLine('event_msg', { type: 'turn_aborted', turn_id: 'side-own-turn',
+    reason: 'interrupted', started_at: second - 3, completed_at: second, duration_ms: 3300 }, sideStopped, 33);
+  await fs.appendFile(resumed, resumedCopiedAbort + ownAbort);
+  const next = nextTasks();
+  monitor.reconcileTaskLogs();
+  assert.deepEqual((await next).map(({ thread, turn, status }) => [thread, turn, status]),
+    [['resumed-side', 'side-own-turn', 'cancelled']]);
+  await until(() => notices.length >= 2, '缺少主对话完成或侧边聊天停止提醒');
+  assert.deepEqual(notices, ['complete', 'cancelled']);
+});
+
 // 用真正的两个 Worker 验证初次短会话、恢复旧会话、重复日志和用量隔离。
 test('独立监听跳过旧完成，及时发现短会话且不依赖账本进程', { timeout: 20000 }, async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-task-notices-'));

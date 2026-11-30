@@ -24,6 +24,38 @@ test('Antigravity 费率按日期与实际型号匹配', () => {
   assert.equal(antigravityPrice('Orchestrator (Neon)', '2026-11-29'), null);
 });
 
+test('Antigravity 日汇总按账本日界换价，并在未估算明细中说明原因', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-antigravity-pricing-'));
+  const ledger = new Ledger(path.join(directory, 'usage.db'));
+  const settings = { timezone: 'Asia/Shanghai' };
+  const carbon = 'Gemini 4 Carbon (High)';
+  const unknown = 'Orchestrator (Neon)';
+  const usage = [
+    { model: carbon, time: Date.parse('2026-11-09T12:00:00Z'), input: 60 },
+    { model: carbon, time: Date.parse('2026-11-30T15:59:00Z'), input: 100 },
+    { model: carbon, time: Date.parse('2026-11-30T16:00:00Z'), input: 250 },
+    { model: unknown, time: Date.parse('2026-12-01T12:00:00Z'), input: 40 },
+  ].map((row) => ({ ...row, cache: 0, output: 0 }));
+  try {
+    ledger.replaceAggregateRows(antigravityUsageRows('Antigravity', usage, settings));
+    const report = ledger.report({}, settings);
+    assert.equal(report.requests, 0);
+    assert.equal(report.aggregateRows, 4);
+    assert.equal(report.pricedTokens, 350);
+    assert.deepEqual(report.unpriced, [
+      { model: carbon, reason: 'price-period', tokens: 60, firstDay: '2026-11-09', lastDay: '2026-11-09' },
+      { model: unknown, reason: 'missing-price', tokens: 40, firstDay: '2026-12-01', lastDay: '2026-12-01' },
+    ]);
+    const before = midnight('2026-11-30', settings.timezone);
+    const after = midnight('2026-12-01', settings.timezone);
+    assert.equal(ledger.report({ from: before, to: after }, settings).cost, 0.0002);
+    assert.equal(ledger.report({ from: after }, settings).cost, 0.001);
+  } finally {
+    ledger.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('Antigravity 按账本时区分日，切换时区后离线汇总和导出仍一致', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-antigravity-time-'));
   const ledger = new Ledger(path.join(directory, 'usage.db'));

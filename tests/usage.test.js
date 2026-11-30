@@ -220,6 +220,72 @@ test('增量账本处理半行和重复扫描，不串账号', async (t) => {
   assert.equal(ledger.report().total, 420);
 });
 
+// 账本续读只忽略分支补写的中断，保留工作状态、用量和真正的停止结果。
+test('分支补写的中断不会覆盖账本中侧边聊天的实际任务状态', async (t) => {
+  const { dir, ledger } = await fixture(t);
+  const file = path.join(dir, 'side.jsonl');
+  const meta = event('session_meta', { id: 'side', source: 'vscode', attached_thread: true, forked_from_id: 'parent' }, 1);
+  const startedAt = Date.parse(meta.timestamp) / 1000;
+  const ownStart = event('event_msg', { type: 'task_started', turn_id: 'own', started_at: startedAt }, 1);
+  await fs.writeFile(file, [meta, ownStart, count(100, 1)].map(JSON.stringify).join('\n') + '\n');
+  const working = await ledger.scanFile(file, 'home');
+  assert.equal(working.status, 'working');
+
+  const interrupted = { type: 'turn_aborted', reason: 'interrupted', started_at: startedAt };
+  const inherited = event('event_msg', { ...interrupted, turn_id: 'parent-turn' }, 2);
+  await fs.appendFile(file, JSON.stringify(inherited) + '\n');
+  assert.deepEqual(await ledger.scanFile(file, 'home'), working);
+
+  // 真正的同秒停止会写入 completed_at，即使耗时为零也仍是有效结果。
+  const stopped = event('event_msg', { ...interrupted, turn_id: 'own', completed_at: startedAt, duration_ms: 0 }, 2);
+  await fs.appendFile(file, JSON.stringify(stopped) + '\n');
+  assert.equal((await ledger.scanFile(file, 'home')).status, 'cancelled');
+  assert.equal(ledger.report().total, 100);
+});
+
+// 普通分支也可能补写中断。时间或结束原因无法确认时沿用既有通知语义。
+test('普通分支识别补写中断，旧格式和其他停止原因仍有效', () => {
+  const state = parserState();
+  const meta = event('session_meta', { id: 'fork', source: 'cli', forked_from_id: 'parent' }, 1);
+  const startedAt = Date.parse(meta.timestamp) / 1000;
+  parseUsageEvent(meta, state, 'home');
+  const marker = { type: 'turn_aborted', reason: 'interrupted', turn_id: 'turn', started_at: startedAt };
+  assert.deepEqual(parseUsageEvent(event('event_msg', marker, 2), state, 'home'), {});
+  for (const fields of [{ started_at: null }, { started_at: startedAt + 1 }, { reason: 'replaced' }, { duration_ms: 0 }]) {
+    const stop = event('event_msg', { ...marker, ...fields }, 2);
+    assert.equal(parseUsageEvent(stop, state, 'home').task?.status, 'cancelled');
+  }
+});
+
+// 旧式普通分支会复制父会话的首行和轮次，并给复制的内容重新打上写入时间。
+test('旧式分支保留自己的身份，复制来的开始和完成不改变任务状态', () => {
+  const state = parserState();
+  const meta = event('session_meta', { id: 'fork', source: 'vscode', forked_from_id: 'parent' }, 3);
+  const createdAt = Date.parse(meta.timestamp) / 1000;
+  parseUsageEvent(meta, state, 'home');
+  parseUsageEvent(event('session_meta', { id: 'parent', source: 'vscode' }, 4), state, 'home');
+  assert.equal(state.thread, 'fork');
+  assert.equal(state.parent, 'parent');
+
+  const oldStart = { type: 'task_started', turn_id: 'old', started_at: createdAt - 2 };
+  const oldComplete = { ...oldStart, type: 'task_complete', completed_at: createdAt - 1, duration_ms: 1000 };
+  parseUsageEvent(event('event_msg', oldStart, 4), state, 'home');
+  assert.equal(state.status, 'unknown');
+  assert.deepEqual(parseUsageEvent(event('event_msg', oldComplete, 4), state, 'home'), {});
+
+  // 父轮次与分支同秒启动时，补写中断能确认这个进行中轮次属于父会话。
+  const sameSecond = { type: 'task_started', turn_id: 'parent-live', started_at: createdAt };
+  parseUsageEvent(event('event_msg', sameSecond, 4), state, 'home');
+  const copiedStop = { ...sameSecond, type: 'turn_aborted', reason: 'interrupted' };
+  assert.deepEqual(parseUsageEvent(event('event_msg', copiedStop, 4), state, 'home'), {});
+  assert.equal(state.status, 'unknown');
+
+  // 分支真正完成的同秒轮次仍以分支身份发出结果。
+  const own = { ...oldComplete, turn_id: 'own', started_at: createdAt, completed_at: createdAt, duration_ms: 0 };
+  assert.equal(parseUsageEvent(event('event_msg', own, 4), state, 'home').task?.thread, 'fork');
+  assert.equal(state.status, 'complete');
+});
+
 // 模拟跨重启的设备号变化，验证旧检查点迁移、偏移续读及同编号文件替换。
 test('重启后复用未变日志的旧检查点，追加时只读取新增内容', async (t) => {
   const { dir, ledger } = await fixture(t);
@@ -342,6 +408,80 @@ test('费用包含长上下文和实际速度，未知模型保持未定价', ()
     tier: 'default',
   };
   assert.ok(Math.abs(estimateCost(long) - 1.215) < 1e-12);
+});
+
+// 调价前后使用当时的费率，促销结束或缺少档位价格的请求保留待估算。
+test('历史费率按发生日期切换并保留未核实区间', () => {
+  const row = {
+    model: 'gpt-5.6-sol', tier: 'default', input_tokens: 100000,
+    cached_input_tokens: 20000, cache_write_input_tokens: 10000, output_tokens: 10000,
+  };
+  const promotionStart = Date.parse('2026-08-21T00:00:00-07:00');
+  const promotionEnd = Date.parse('2026-12-01T00:00:00-08:00');
+  assert.equal(estimateCost({ ...row, time: promotionStart - 1 }), 0.7225);
+  assert.equal(estimateCost({ ...row, time: promotionStart }), 0.538);
+  assert.equal(estimateCost({ ...row, time: promotionEnd - 1 }), 0.538);
+  assert.equal(estimateCost({ ...row, time: promotionEnd }), null);
+  const fastStart = Date.parse('2026-07-30T00:00:00-07:00');
+  assert.equal(estimateCost({ ...row, time: fastStart - 1, tier: 'priority' }), null);
+  assert.equal(estimateCost({ ...row, time: fastStart, tier: 'priority' }), 1.445);
+  const longFastStart = Date.parse('2026-08-05T00:00:00-07:00');
+  const longFast = { ...row, tier: 'fast', input_tokens: 300000 };
+  assert.equal(estimateCost({ ...longFast, time: longFastStart - 1 }), null);
+  assert.equal(estimateCost({ ...longFast, time: longFastStart }), 6.59);
+  const solRelease = Date.parse('2026-09-29T00:00:00-07:00');
+  assert.equal(estimateCost({ ...row, model: 'gpt-6.1-sol', time: solRelease - 1 }), null);
+  assert.equal(estimateCost({ ...row, model: 'gpt-6.1-sol', time: solRelease }), 0.267);
+});
+
+// 同一筛选中的未估算用量明细必须能与覆盖率和金额核对。
+test('账本按实际筛选汇总缺价模型、日期和原因', async (t) => {
+  const { ledger } = await fixture(t);
+  for (const [index, model, date, tier, total] of [
+    [0, 'codex-auto-review', '2026-11-28', 'default', 100],
+    [1, 'codex-auto-review', '2026-11-29', 'default', 200],
+    [2, 'gpt-6.1-sol', '2026-09-12', 'default', 90],
+    [3, 'gpt-6-luna', '2026-11-29', 'ultrafast', 80],
+    [4, 'gpt-reserve', '2026-11-29', 'default', 70],
+    [5, 'gpt-6.1-sol', '2026-10-01', 'default', 60],
+    [6, 'gpt-6.1-sol', '2026-10-01', 'unknown', 40],
+    [7, 'gpt-6.1-sol', '2026-10-01', 'unsupported-tier', 25],
+  ]) {
+    ledger.insert.run(
+      String(index), 'home', '', 'thread', '', '', Date.parse(date), model, tier, '', '',
+      'request', total, 0, 0, 0, 0, total,
+    );
+  }
+  const result = ledger.report();
+  assert.equal(result.total, 665);
+  assert.equal(result.pricedTokens, 100);
+  assert.equal(result.coverage, 100 / 665);
+  assert.equal(result.cost, 0.0002);
+  assert.deepEqual(result.unpriced, [
+    { model: 'codex-auto-review', reason: 'auto-review', tokens: 300,
+      firstDay: '2026-11-28', lastDay: '2026-11-29' },
+    { model: 'gpt-6.1-sol', reason: 'price-period', tokens: 90,
+      firstDay: '2026-09-12', lastDay: '2026-09-12' },
+    { model: 'gpt-6-luna', reason: 'tier-price', tokens: 80,
+      firstDay: '2026-11-29', lastDay: '2026-11-29' },
+    { model: 'gpt-reserve', reason: 'missing-price', tokens: 70,
+      firstDay: '2026-11-29', lastDay: '2026-11-29' },
+    { model: 'gpt-6.1-sol', reason: 'tier-price', tokens: 25,
+      firstDay: '2026-10-01', lastDay: '2026-10-01' },
+  ]);
+  const filtered = ledger.report({ model: 'codex-auto-review', from: Date.parse('2026-11-29') });
+  assert.equal(filtered.total, 200);
+  assert.equal(filtered.cost, null);
+  assert.deepEqual(filtered.unpriced, [
+    { model: 'codex-auto-review', reason: 'auto-review', tokens: 200,
+      firstDay: '2026-11-29', lastDay: '2026-11-29' },
+  ]);
+  const custom = ledger.report({ model: 'gpt-reserve' }, {
+    prices: { 'gpt-reserve': { input: 0, cached: 0, output: 0 } },
+  });
+  assert.equal(custom.cost, 0);
+  assert.equal(custom.coverage, 1);
+  assert.deepEqual(custom.unpriced, []);
 });
 
 // 6.2 参考费用按历史发生时间计价，分别覆盖缓存、长上下文和极速优惠切换。
