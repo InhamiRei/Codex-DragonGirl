@@ -410,6 +410,80 @@ test('费用包含长上下文和实际速度，未知模型保持未定价', ()
   assert.ok(Math.abs(estimateCost(long) - 1.215) < 1e-12);
 });
 
+// 调价前后使用当时的费率，促销结束或缺少档位价格的请求保留待估算。
+test('历史费率按发生日期切换并保留未核实区间', () => {
+  const row = {
+    model: 'gpt-5.6-sol', tier: 'default', input_tokens: 100000,
+    cached_input_tokens: 20000, cache_write_input_tokens: 10000, output_tokens: 10000,
+  };
+  const promotionStart = Date.parse('2026-08-21T00:00:00-07:00');
+  const promotionEnd = Date.parse('2026-12-01T00:00:00-08:00');
+  assert.equal(estimateCost({ ...row, time: promotionStart - 1 }), 0.7225);
+  assert.equal(estimateCost({ ...row, time: promotionStart }), 0.538);
+  assert.equal(estimateCost({ ...row, time: promotionEnd - 1 }), 0.538);
+  assert.equal(estimateCost({ ...row, time: promotionEnd }), null);
+  const fastStart = Date.parse('2026-07-30T00:00:00-07:00');
+  assert.equal(estimateCost({ ...row, time: fastStart - 1, tier: 'priority' }), null);
+  assert.equal(estimateCost({ ...row, time: fastStart, tier: 'priority' }), 1.445);
+  const longFastStart = Date.parse('2026-08-05T00:00:00-07:00');
+  const longFast = { ...row, tier: 'fast', input_tokens: 300000 };
+  assert.equal(estimateCost({ ...longFast, time: longFastStart - 1 }), null);
+  assert.equal(estimateCost({ ...longFast, time: longFastStart }), 6.59);
+  const solRelease = Date.parse('2026-09-29T00:00:00-07:00');
+  assert.equal(estimateCost({ ...row, model: 'gpt-6.1-sol', time: solRelease - 1 }), null);
+  assert.equal(estimateCost({ ...row, model: 'gpt-6.1-sol', time: solRelease }), 0.267);
+});
+
+// 同一筛选中的未估算用量明细必须能与覆盖率和金额核对。
+test('账本按实际筛选汇总缺价模型、日期和原因', async (t) => {
+  const { ledger } = await fixture(t);
+  for (const [index, model, date, tier, total] of [
+    [0, 'codex-auto-review', '2026-11-28', 'default', 100],
+    [1, 'codex-auto-review', '2026-11-29', 'default', 200],
+    [2, 'gpt-6.1-sol', '2026-09-12', 'default', 90],
+    [3, 'gpt-6-luna', '2026-11-29', 'ultrafast', 80],
+    [4, 'gpt-reserve', '2026-11-29', 'default', 70],
+    [5, 'gpt-6.1-sol', '2026-10-01', 'default', 60],
+    [6, 'gpt-6.1-sol', '2026-10-01', 'unknown', 40],
+    [7, 'gpt-6.1-sol', '2026-10-01', 'unsupported-tier', 25],
+  ]) {
+    ledger.insert.run(
+      String(index), 'home', '', 'thread', '', '', Date.parse(date), model, tier, '', '',
+      'request', total, 0, 0, 0, 0, total,
+    );
+  }
+  const result = ledger.report();
+  assert.equal(result.total, 665);
+  assert.equal(result.pricedTokens, 100);
+  assert.equal(result.coverage, 100 / 665);
+  assert.equal(result.cost, 0.0002);
+  assert.deepEqual(result.unpriced, [
+    { model: 'codex-auto-review', reason: 'auto-review', tokens: 300,
+      firstDay: '2026-11-28', lastDay: '2026-11-29' },
+    { model: 'gpt-6.1-sol', reason: 'price-period', tokens: 90,
+      firstDay: '2026-09-12', lastDay: '2026-09-12' },
+    { model: 'gpt-6-luna', reason: 'tier-price', tokens: 80,
+      firstDay: '2026-11-29', lastDay: '2026-11-29' },
+    { model: 'gpt-reserve', reason: 'missing-price', tokens: 70,
+      firstDay: '2026-11-29', lastDay: '2026-11-29' },
+    { model: 'gpt-6.1-sol', reason: 'tier-price', tokens: 25,
+      firstDay: '2026-10-01', lastDay: '2026-10-01' },
+  ]);
+  const filtered = ledger.report({ model: 'codex-auto-review', from: Date.parse('2026-11-29') });
+  assert.equal(filtered.total, 200);
+  assert.equal(filtered.cost, null);
+  assert.deepEqual(filtered.unpriced, [
+    { model: 'codex-auto-review', reason: 'auto-review', tokens: 200,
+      firstDay: '2026-11-29', lastDay: '2026-11-29' },
+  ]);
+  const custom = ledger.report({ model: 'gpt-reserve' }, {
+    prices: { 'gpt-reserve': { input: 0, cached: 0, output: 0 } },
+  });
+  assert.equal(custom.cost, 0);
+  assert.equal(custom.coverage, 1);
+  assert.deepEqual(custom.unpriced, []);
+});
+
 // 6.2 参考费用按历史发生时间计价，分别覆盖缓存、长上下文和极速优惠切换。
 test('6.2 Astra 和 Sol 使用官方标准价格与对应的速度倍率', () => {
   const usage = {

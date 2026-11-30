@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { createZstdDecompress } from 'node:zlib';
 import { readLogLines } from './log-lines.js';
-import { parserState, parseUsageEvent, estimateCost } from './usage-parser.js';
+import { parserState, parseUsageEvent, priceUsage } from './usage-parser.js';
 
 const READ_CHUNK_BYTES = 256 * 1024;
 
@@ -224,7 +224,8 @@ export class Ledger {
       // 模型名来自日志，不能把 constructor、__proto__ 等名称当成对象原型成员。
       models = Object.create(null),
       homes = {},
-      threads = {};
+      threads = {},
+      unpriced = new Map();
     let total = 0,
       input = 0,
       cached = 0,
@@ -241,7 +242,7 @@ export class Ledger {
     });
     for (const r of rows) {
       const day = date.format(new Date(r.time)),
-        amount = estimateCost(r, settings.prices);
+        { amount, reason } = priceUsage(r, settings.prices);
       total += r.total_tokens;
       input += r.input_tokens;
       cached += r.cached_input_tokens;
@@ -251,6 +252,15 @@ export class Ledger {
       if (amount !== null) {
         cost += amount;
         priced += r.total_tokens;
+      } else {
+        // 按原因和模型统计未估算用量，日期与账本当前时区和筛选范围一致。
+        const key = `${reason}:${r.model}`;
+        const entry = unpriced.get(key) || {
+          model: r.model, reason, tokens: 0, firstDay: day, lastDay: day,
+        };
+        entry.tokens += r.total_tokens;
+        entry.lastDay = day;
+        unpriced.set(key, entry);
       }
       daily[day] = (daily[day] || 0) + r.total_tokens;
       models[r.model] = (models[r.model] || 0) + r.total_tokens;
@@ -286,6 +296,7 @@ export class Ledger {
       cost: priced ? cost : null,
       pricedTokens: priced,
       coverage: total ? priced / total : 0,
+      unpriced: [...unpriced.values()].sort((a, b) => b.tokens - a.tokens),
       requests: rows.length,
       daily,
       models,

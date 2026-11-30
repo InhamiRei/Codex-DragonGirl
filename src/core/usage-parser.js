@@ -172,26 +172,47 @@ export function parseUsageEvent(event, state, homeId) {
     },
   };
 }
-// 费用是明示价格下的 API 等价估算，未知模型保留 null。
-export function estimateCost(row, prices = {}) {
-  const builtin = Object.hasOwn(BUILTIN_PRICES, row.model) ? BUILTIN_PRICES[row.model] : null;
-  const price = Object.hasOwn(prices, row.model) ? { ...builtin, ...prices[row.model] } : builtin;
-  if (!price) return null;
-  if (price.effective && row.time < Date.parse(price.effective)) return null;
+// 用同一条计价路径生成金额与缺价原因，确保账本明细能解释汇总金额。
+export function priceUsage(row, prices = {}) {
+  const history = Object.hasOwn(BUILTIN_PRICES, row.model) ? BUILTIN_PRICES[row.model] : null;
+  const custom = Object.hasOwn(prices, row.model) ? prices[row.model] : null;
+  if (!history && !custom) {
+    if (row.model === 'codex-auto-review') return { amount: null, reason: 'auto-review' };
+    if (!row.model || row.model === '未知模型') return { amount: null, reason: 'missing-model' };
+    return { amount: null, reason: 'missing-price' };
+  }
+  // 选择请求发生时的历史费率。指定了生效日期的用户费率仍只覆盖生效后的用量。
+  const builtin = history?.find((rate) =>
+    row.time >= Date.parse(rate.effective) && (!rate.until || row.time < Date.parse(rate.until)),
+  );
+  const price = custom ? { ...(builtin || history?.at(-1)), ...custom } : builtin;
+  if (!price || (custom?.effective && row.time < Date.parse(custom.effective))) {
+    return { amount: null, reason: 'price-period' };
+  }
+  const long = price.longThreshold && row.input_tokens > price.longThreshold;
+  const fast = row.tier === 'priority' || row.tier === 'fast';
+  // 已知档位按各自上线日期核对，自定义快速倍率可以覆盖内置规则。
+  const tierFrom = row.tier === 'ultrafast'
+    ? price.ultrafastFrom
+    : fast && custom?.fast === undefined
+      ? (long && price.fastLongFrom) || price.fastFrom
+      : undefined;
+  if (tierFrom && row.time < tierFrom) return { amount: null, reason: 'tier-price' };
   // 按用量发生的时间计算极速优惠，过期后查看历史仍使用当时的倍率。
   const promotion = price.ultrafastPromotion;
   const ultrafast = promotion && row.time < promotion.endsAt ? promotion.multiplier : price.ultrafast;
+  // 默认选择和缺失记录允许按标准档估算，明确记录的其他档位需要适用费率。
+  const standard = !row.tier || ['unknown', 'auto', 'default', 'standard'].includes(row.tier);
   const multiplier =
     row.tier === 'ultrafast'
       ? ultrafast
-      : ['priority', 'fast'].includes(row.tier)
+      : fast
         ? price.fast
         : row.tier === 'flex'
           ? price.flex
-          : 1;
-  if (multiplier === undefined) return null;
-  const long = price.longThreshold && row.input_tokens > price.longThreshold;
-  return (
+          : standard ? 1 : undefined;
+  if (multiplier === undefined) return { amount: null, reason: 'tier-price' };
+  const amount =
     ((Math.max(0, row.input_tokens - row.cached_input_tokens - row.cache_write_input_tokens) *
       price.input *
       (long ? 2 : 1) +
@@ -199,6 +220,10 @@ export function estimateCost(row, prices = {}) {
       row.cache_write_input_tokens * (price.cacheWrite || price.input) * (long ? 2 : 1) +
       row.output_tokens * price.output * (long ? 1.5 : 1)) /
       1e6) *
-    (multiplier ?? 1)
-  );
+    (multiplier ?? 1);
+  return { amount, reason: null };
+}
+// 保留直接查询金额的接口，无法估算时返回 null。
+export function estimateCost(row, prices = {}) {
+  return priceUsage(row, prices).amount;
 }
