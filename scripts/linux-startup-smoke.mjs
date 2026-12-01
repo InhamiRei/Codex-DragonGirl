@@ -53,20 +53,34 @@ async function saveMode(mode) {
   return readStartupJson(registration.configFile);
 }
 
-// 退出经过真实保存流程。若验收超时，只终止本脚本打开的隔离进程。
+// 走角色菜单的退出流程，直接等待应用进程结束。常驻助手可以继续持有测试启动器的管道。
 async function close() {
   const instance = app;
   app = null;
   if (!instance) return;
-  const deadline = new AbortController();
+  const child = instance.process();
   try {
-    await Promise.race([instance.close(), delay(12000, undefined, { signal: deadline.signal }).then(() => {
-      throw new Error('成品未完成正常退出。');
-    })]);
+    let requestError;
+    if (child.exitCode === null && child.signalCode === null) {
+      void instance.evaluate(() => {
+        const quit = globalThis.__dragonGirlApp.companion.buildMenu().items.find((item) => item.label === '退出龙娘');
+        if (!quit) throw new Error('角色菜单中没有退出命令。');
+        setImmediate(() => quit.click());
+      }).catch((error) => { requestError = error; });
+    }
+    await until(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return true;
+      if (requestError) throw requestError;
+      return false;
+    }, '成品未完成正常退出。');
+    assert.equal(child.exitCode, 0, '退出龙娘应正常保存并结束进程。');
   } catch (error) {
-    instance.process()?.kill('SIGKILL');
+    console.error('退出现场', { exitCode: child.exitCode, signal: child.signalCode,
+      runtime: await readStartupJson(runtimeFile).catch(() => null),
+      paused: !!(await readStartupJson(path.join(registration.directory, 'pause.json')).catch(() => null)) });
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     throw error;
-  } finally { deadline.abort(); }
+  }
 }
 
 // 用 X11 的 PID 和窗口名确认命中的是这次自动启动的窗口。
