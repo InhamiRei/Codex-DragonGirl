@@ -83,7 +83,13 @@ async function verify(executablePath) {
     mouse('mousemove', location.x, location.y);
     await until(() => application.evaluate(() => globalThis.__dragonGirlTest.snapshot().interactive.character),
       '可见角色未恢复鼠标输入。');
-    mouse('click', '1');
+    // 等主进程接收真实按下后再释放，避免无间隔的点击在 X11 窗口切换时丢失。
+    mouse('mousedown', '1');
+    mouseHeld = true;
+    await until(() => application.evaluate(() => Boolean(globalThis.__dragonGirlTest.gesture.active)),
+      'Linux 窗口未收到气泡点击的按下。');
+    mouse('mouseup', '1');
+    mouseHeld = false;
     await until(() => application.evaluate(() => globalThis.__dragonGirlTest.windows.get('bubble').isVisible()),
       '真实点击未打开用量气泡。');
     // 点击与拖动分别开始，先确认 X11 已交付按下，再分段移动同一只系统鼠标。
@@ -113,7 +119,8 @@ async function verify(executablePath) {
     // 输出隔离桌面中的位置和手势，区分输入丢失与窗口定位失败。
     if (application) console.error('Linux 桌面现场：', await application.evaluate(({ screen }) => {
       const pet = globalThis.__dragonGirlTest;
-      return { bounds: pet?.windows.get('character')?.getBounds(), character: pet?.character,
+      const character = pet?.windows.get('character');
+      return { bounds: character?.getBounds(), windowId: character?.getNativeWindowHandle().readUInt32LE(), character: pet?.character,
         gesture: pet?.gesture.active, interactive: pet?.snapshot().interactive, cursor: screen.getCursorScreenPoint() };
     }).catch(() => null));
     throw error;
