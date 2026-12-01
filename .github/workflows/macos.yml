@@ -1,0 +1,45 @@
+name: macOS 构建与验证
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # 项目发布 Apple 芯片版，构建工具和 Electron 运行时都使用 ARM64。
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          architecture: arm64
+          cache: npm
+      - name: 安装依赖并检查语法
+        run: |
+          npm ci
+          npm run check
+      - name: 编译窗口桥和启动助手
+        run: |
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          xcrun --sdk macosx --show-sdk-path
+          npm run build:native
+      - name: 生成 Apple 芯片版 DMG 和 ZIP
+        run: npm run package:mac
+      # 完整的原生输入、窗口跟随等桌面场景仍可在本机执行 npm run verify:package。
+      - name: 校验两个安装包的版本、内容与签名
+        run: npm run verify:package -- --archives-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-arm64
+          path: |
+            output/*-macOS-arm64.dmg
+            output/*-macOS-arm64.zip
+            output/release-manifest.json
+            output/installation-verification.json
+          if-no-files-found: error
+          retention-days: 14

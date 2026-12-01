@@ -7,6 +7,7 @@ const root = process.cwd(),
   output = path.join(root, 'output'),
   manifest = JSON.parse(await fs.readFile(path.join(output, 'release-manifest.json'), 'utf8')),
   temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dragongirl-install-check-'));
+const archivesOnly = process.argv.includes('--archives-only');
 let mounted = false;
 // 每个外部工具都使用独立参数数组，保存输出便于检查失败原因。
 function run(command, args, env = process.env) {
@@ -15,6 +16,51 @@ function run(command, args, env = process.env) {
     throw new Error(`${path.basename(command)}: ${result.stderr || result.stdout}`);
   return result.stdout;
 }
+// CI 校验发行文件与签名，完整桌面场景继续使用同一个已解压的成品。
+const archiveChecks = [
+  'ZIP 与 DMG SHA-256',
+  '安装包源码一致',
+  '深度签名校验',
+  'DMG 完整性与只读挂载',
+  'Applications 安装入口',
+  '应用和两个原生组件包含 ARM64',
+];
+
+// 只有完整验收才启动原生窗口和输入测试，保留原有的顺序与隔离用户目录。
+function verifyDesktop(exe) {
+  const env = { ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe };
+  for (const script of [
+    'app-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
+    'update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs',
+    'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs', 'account-tests-smoke.mjs',
+    'performance-smoke.mjs', 'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs',
+    'maro-frame-audit.mjs', 'maro-interaction-smoke.mjs', 'maro-gaze-audit.mjs', 'portrait-interaction-smoke.mjs',
+  ]) console.log(run(process.execPath, [path.join(root, 'scripts', script)], env).trim());
+  return [
+    '脱离工程目录启动',
+    '五实例完整界面测试',
+    '原生启动助手完整性与静默联动入口',
+    '位置保存与重启恢复、内置音效离线可用',
+    '三分钟音效导入、波形裁剪与播放、修复及升级后保留音效分配',
+    '四档显示比例下双额度完整且无原生滚动条',
+    '周额度耗尽时 5h 同步归零、按桶隔离并在恢复后回升，月日使用点号',
+    '跟随窗口遮挡与最小化恢复、连续置前无闪烁',
+    '气泡刷新保持连续显示、文字位置与长内容阅读进度',
+    '拖拽松手自动朝向、镜像命中与动画偏好',
+    '安装包成功与失败表情、素材加载和自动恢复',
+    '原生菜单四角完整展开、二级输入与人物窗口几何稳定',
+    '账号测智界面与本地协议',
+    '后台刷新复用节点与菜单、常驻气泡和账号状态及时更新',
+    '首次默认龙娘、角色切换与工作中手动捋发',
+    '实际安装包侧栏版本、陪伴配置切换与原版部件、龙娘瞳色与重启恢复',
+    '更新窗口、百分比同步与后台下载完成',
+    '重置卡悬停、滚动跟随、键盘访问、滚出视口与后台刷新',
+    '三十帧原生 1254 像素、配色与尺寸一致、低头抬头平滑',
+    '四个角色的眨眼与视线、麻吕眼眶和脸部逐像素保持固定',
+    '可可萝和康娜的完成、失败与任务台词',
+  ];
+}
+
 try {
   for (const file of manifest.files) await verifyReleaseFile(output, file);
   const zip = manifest.files.find((f) => f.name.endsWith('.zip')),
@@ -27,6 +73,10 @@ try {
     code = path.join(application, 'Contents/Resources/app');
   verifyMacBundleVersion(application, manifest.version);
   await verifyReleasePayload(root, code, manifest.version);
+  const exe = path.join(application, 'Contents/MacOS/CodexDragonGirl');
+  // 安装包标成 Apple 芯片版时，应用与编译出的原生工具都必须包含 ARM64。
+  for (const binary of [exe, path.join(code, 'native/bin/dragongirl-native'), path.join(code, 'native/bin/dragongirl-startup')])
+    run('/usr/bin/lipo', ['-verify_arch', 'arm64', binary]);
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', application]);
   run('/usr/bin/hdiutil', ['verify', path.join(output, dmg.name)]);
   const mount = path.join(temp, 'mounted');
@@ -48,63 +98,13 @@ try {
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', path.join(mount, 'Codex 龙娘.app')]);
   run('/usr/bin/hdiutil', ['detach', mount]);
   mounted = false;
-  const exe = path.join(application, 'Contents/MacOS/CodexDragonGirl');
-  const text = run(process.execPath, [path.join(root, 'scripts/app-smoke.mjs')], {
-    ...process.env,
-    DRAGONGIRL_TEST_EXECUTABLE: exe,
-  });
-  console.log(text.trim());
-  console.log(run(process.execPath, [path.join(root, 'scripts/startup-smoke.mjs')], {
-    ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
-  }).trim());
-  console.log(run(process.execPath, [path.join(root, 'scripts/startup-open-smoke.mjs')], {
-    ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
-  }).trim());
-  console.log(run(process.execPath, [path.join(root, 'scripts/position-smoke.mjs')], {
-    ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
-  }).trim());
-  console.log(run(process.execPath, [path.join(root, 'scripts/bubble-smoke.mjs')], {
-    ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
-  }).trim());
-  // 从解压后的真实安装包验证窗口遮挡、菜单、气泡时序与表情，避免只在源码目录中通过。
-  for (const script of ['update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs', 'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs', 'account-tests-smoke.mjs', 'performance-smoke.mjs',
-    'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs', 'maro-frame-audit.mjs', 'maro-interaction-smoke.mjs', 'maro-gaze-audit.mjs',
-    'portrait-interaction-smoke.mjs']) console.log(run(process.execPath, [path.join(root, 'scripts', script)], {
-    ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
-  }).trim());
   const result = {
     passed: true,
     version: manifest.version,
     signature: 'ad-hoc verified',
     notarized: false,
-    checks: [
-      'ZIP 与 DMG SHA-256',
-      '安装包源码一致',
-      '深度签名校验',
-      'DMG 完整性与只读挂载',
-      'Applications 安装入口',
-      '脱离工程目录启动',
-      '五实例完整界面测试',
-      '原生启动助手完整性与静默联动入口',
-      '位置保存与重启恢复、内置音效离线可用',
-      '三分钟音效导入、波形裁剪与播放、修复及升级后保留音效分配',
-      '四档显示比例下双额度完整且无原生滚动条',
-      '周额度耗尽时 5h 同步归零、按桶隔离并在恢复后回升，月日使用点号',
-      '跟随窗口遮挡与最小化恢复、连续置前无闪烁',
-      '气泡刷新保持连续显示、文字位置与长内容阅读进度',
-      '拖拽松手自动朝向、镜像命中与动画偏好',
-      '安装包成功与失败表情、素材加载和自动恢复',
-      '原生菜单四角完整展开、二级输入与人物窗口几何稳定',
-      '账号测智界面与本地协议',
-      '后台刷新复用节点与菜单、常驻气泡和账号状态及时更新',
-      '首次默认龙娘、角色切换与工作中手动捋发',
-      '实际安装包侧栏版本、陪伴配置切换与原版部件、龙娘瞳色与重启恢复',
-      '更新窗口、百分比同步与后台下载完成',
-      '重置卡悬停、滚动跟随、键盘访问、滚出视口与后台刷新',
-      '三十帧原生 1254 像素、配色与尺寸一致、低头抬头平滑',
-      '四个角色的眨眼与视线、麻吕眼眶和脸部逐像素保持固定',
-      '可可萝和康娜的完成、失败与任务台词',
-    ],
+    scope: archivesOnly ? 'archives' : 'desktop',
+    checks: archivesOnly ? archiveChecks : [...archiveChecks, ...verifyDesktop(exe)],
   };
   await fs.writeFile(
     path.join(output, 'installation-verification.json'),

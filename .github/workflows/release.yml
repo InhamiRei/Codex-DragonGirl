@@ -1,0 +1,44 @@
+name: 三端发布包
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/release-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # 三个系统并行构建同一个提交，复用各平台现有的打包和验收流程。
+  windows:
+    uses: ./.github/workflows/windows.yml
+  linux:
+    uses: ./.github/workflows/linux.yml
+  macos:
+    uses: ./.github/workflows/macos.yml
+  assemble:
+    name: 核对并汇总六个安装包
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{Windows-x64,Linux-x64,macOS-arm64}'
+          path: ${{ runner.temp }}/release-artifacts
+      - name: 核对版本和 SHA-256 后整理安装包
+        env:
+          ARTIFACTS_DIR: ${{ runner.temp }}/release-artifacts
+          RELEASE_DIR: ${{ runner.temp }}/release-files
+        run: node scripts/assemble-release.mjs "$ARTIFACTS_DIR" "$RELEASE_DIR"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Release
+          path: ${{ runner.temp }}/release-files/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
