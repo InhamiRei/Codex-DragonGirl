@@ -35,6 +35,7 @@ async function verify(executablePath) {
   const data = path.join(temporary, 'data');
   const fixture = path.join(temporary, 'instance');
   let application;
+  const rendererErrors = [];
   try {
     await fs.mkdir(path.join(fixture, 'sessions'), { recursive: true });
     await fs.mkdir(data, { recursive: true });
@@ -53,9 +54,12 @@ async function verify(executablePath) {
     application = await electron.launch({ executablePath, args: executablePath ? [] : [root], env, timeout: 30000 });
     const dashboard = await until(() => application.windows().find((page) => page.url().endsWith('/dashboard.html')),
       '管理窗口未打开。');
+    dashboard.on('pageerror', (error) => rendererErrors.push(error.message));
     await until(() => application.evaluate(() => globalThis.__dragonGirlApp.monitor.summary?.total === 42),
       'Linux 桌面版未收录测试用量。');
-    assert.equal(await dashboard.locator('#app-version').textContent(), 'v' + version);
+    // 账本 Worker 可能先于渲染模块就绪，等界面实际写入版本后再核对设置控件。
+    await until(async () => (await dashboard.locator('#app-version').textContent()) === 'v' + version,
+      '管理窗口未显示成品版本。');
     const settings = await application.evaluate(() => globalThis.__dragonGirlApp.monitor.settings);
     assert.equal(settings.mode, 'desktop');
     assert.equal(settings.startupMode, 'manual');
@@ -88,7 +92,11 @@ async function verify(executablePath) {
       const after = pet.windows.get('character').getBounds();
       return !pet.gesture.active && after.x < before.x - 80 && after.y < before.y - 60;
     }, location.bounds), '拖动后独立窗口没有移动。');
+    assert.deepEqual(rendererErrors, []);
     console.log('✓ Linux 角色、用量账本、原生点击与拖动：' + (executablePath || '源码'));
+  } catch (error) {
+    if (rendererErrors.length) console.error('管理窗口错误：' + rendererErrors.join('\n'));
+    throw error;
   } finally {
     await application?.close();
     await fs.rm(temporary, { recursive: true, force: true });
