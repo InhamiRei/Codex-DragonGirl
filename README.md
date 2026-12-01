@@ -63,11 +63,11 @@ Windows 请保留解压后的整个文件夹，程序需要旁边的运行时文
 
 ```sh
 # Ubuntu / Debian 系
-sudo apt install ./Codex-DragonGirl-1.8.8-Linux-x64.deb
+sudo apt install ./Codex-DragonGirl-1.8.9-Linux-x64.deb
 
 # AppImage 便携版
-chmod +x ./Codex-DragonGirl-1.8.8-Linux-x64.AppImage
-./Codex-DragonGirl-1.8.8-Linux-x64.AppImage
+chmod +x ./Codex-DragonGirl-1.8.9-Linux-x64.AppImage
+./Codex-DragonGirl-1.8.9-Linux-x64.AppImage
 ```
 
 Linux 支持独立桌面、角色互动、额度气泡、本机用量和任务提醒。额度查询使用已安装并登录的 Codex CLI。Wayland 会话使用 XWayland 运行龙娘。窗口跟随适用于 Windows 和 macOS。托盘图标取决于桌面环境，重复打开龙娘可以呼出已有实例的管理窗口。
