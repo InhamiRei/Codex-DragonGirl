@@ -102,6 +102,86 @@ async function appearance(settings, asset = DEFAULT_CHARACTER_ASSET) {
   }, { asset, settings: { autoFlip: false, eyeTracking: true, blinkEnabled: false, soundEnabled: false, ...settings } });
 }
 
+// 比较同一条下缘在耳根侧和耳尖侧的上移量，验证右耳倾斜时保留原来的线条形状。
+async function verifyRightEarTilt() {
+  const rise = await page.evaluate(({ width, height }) => {
+    const canvas = document.getElementById('dragon-motion');
+    const current = canvas.getContext('2d');
+    const sample = document.createElement('canvas');
+    sample.width = canvas.width;
+    sample.height = canvas.height;
+    const neutral = sample.getContext('2d', { willReadFrequently: true });
+    neutral.imageSmoothingQuality = 'high';
+    neutral.drawImage(document.getElementById('portrait'), 0, 0, sample.width, sample.height);
+
+    // 在两条竖向取样带中找深色描线的中心，亮色耳肉和透明像素不参与测量。
+    function strokeCenter(context, x, top, bottom) {
+      const column = Math.floor(x * canvas.width / width);
+      const y = Math.round(top * canvas.height / height);
+      const rows = Math.round(bottom * canvas.height / height) - y;
+      const { data } = context.getImageData(column, y, 1, rows);
+      let total = 0, position = 0;
+      for (let row = 0; row < rows; row += 1) {
+        const offset = row * 4;
+        const ink = Math.max(0, 130 - Math.max(data[offset], data[offset + 1], data[offset + 2])) * data[offset + 3];
+        total += ink;
+        position += ink * row;
+      }
+      return position / total;
+    }
+
+    return [[1175, 825, 866], [1265, 805, 854]].map((strip) =>
+      strokeCenter(neutral, ...strip) - strokeCenter(current, ...strip));
+  }, EYE_ARTWORK);
+  const [inner, outer] = rise;
+  // 容许亚像素栅格化误差，耳根侧也应抬起，且幅度与离耳根的距离成比例。
+  assert.ok(outer > 3 && Math.abs(inner - outer * 65 / 155) < 0.8, `右耳下缘只在耳尖附近弯折：${rise}`);
+}
+
+// 重现小尺寸角色向左上看，检查普通与高密度屏幕的右耳使用同样清晰的动画取样。
+async function verifySmallDragonMotion() {
+  await application.evaluate(() => globalThis.__dragonGirlTest.setScale(0.6));
+  await page.waitForFunction(() => document.getElementById('character').offsetWidth === 156);
+  const cdp = await page.context().newCDPSession(page);
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const samples = [];
+  try {
+    for (const deviceScaleFactor of [1, 2]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor, mobile: false });
+      await page.waitForFunction((scale) => devicePixelRatio === scale, deviceScaleFactor);
+      await appearance({ motion: false });
+      await page.locator('#dragon-motion').waitFor({ state: 'hidden' });
+      await appearance({});
+      await look(-1200, -600);
+      await page.waitForFunction(() => {
+        const motion = window.__testDragonMotion;
+        return motion?.frame === 0 && motion.shifts[0] < -20 && !motion.canvas.hidden;
+      });
+      await verifyRightEarTilt();
+      samples.push(await page.evaluate(() => {
+        const canvas = document.getElementById('dragon-motion');
+        const character = document.getElementById('character');
+        const width = canvas.width, height = canvas.height;
+        // 只比较右耳和下方发梢的像素，避免把界面布局或装饰颜色算作耳线差异。
+        const x = Math.floor(width * 0.88), y = Math.floor(height * 0.62);
+        const data = canvas.getContext('2d').getImageData(x, y, width - x, Math.ceil(height * 0.15)).data;
+        return { width, height, cssWidth: character.offsetWidth, cssHeight: character.offsetHeight,
+          earPixels: Array.from(data) };
+      }));
+    }
+    for (const [index, sample] of samples.entries()) {
+      assert.equal(sample.width, 2 * sample.cssWidth, `${index + 1}× 显示时动作画布的横向采样不足`);
+      assert.equal(sample.height, 2 * sample.cssHeight, `${index + 1}× 显示时动作画布的纵向采样不足`);
+    }
+    const [standard, retina] = samples;
+    assert.ok(standard.earPixels.every((value, index) => value === retina.earPixels[index]),
+      '相同的左上视线在低密度下改变了右耳和发梢的动画像素');
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.detach();
+  }
+}
+
 try {
   await fs.mkdir(artifacts, { recursive: true });
   const environment = { ...process.env, DRAGONGIRL_TEST: '1', DRAGONGIRL_DATA_DIR: temporary };
@@ -159,6 +239,7 @@ try {
     window.addEventListener('pointermove', (event) => event.stopImmediatePropagation(), true);
     const { DragonMotion } = await import('dragon://app/src/renderer/dragon-motion.js');
     DragonMotion.prototype.scheduleBreath = function () {
+      window.__testDragonMotion = this;
       clearTimeout(this.breathTimer);
       this.breathTimer = 0;
       this.breathStarted = null;
@@ -224,6 +305,7 @@ try {
       await page.screenshot({ path: path.join(artifacts, 'eyes-small-left.png'), omitBackground: true });
     }
   }
+  await verifySmallDragonMotion();
 
   // 动画反馈可以单独关闭身体配合，同时保留已开启的眼睛跟随。
   await appearance({ motion: false });
