@@ -29,6 +29,8 @@ jobs:
           npm run check
           node scripts/fetch-reference-audio.mjs
           npm test
+      - name: 验证 X11 桌面互动与用量
+        run: xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec npm run test:linux'
       - name: 构建 Debian 与 AppImage 安装包
         run: npm run package:linux
       # CI 模拟 X11 桌面。AppImage 解包校验独立于宿主 FUSE 配置。

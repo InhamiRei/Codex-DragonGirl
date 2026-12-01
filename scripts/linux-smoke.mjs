@@ -34,7 +34,7 @@ async function verify(executablePath) {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-linux-smoke-'));
   const data = path.join(temporary, 'data');
   const fixture = path.join(temporary, 'instance');
-  let application;
+  let application, mouseHeld = false;
   const rendererErrors = [];
   try {
     await fs.mkdir(path.join(fixture, 'sessions'), { recursive: true });
@@ -86,7 +86,21 @@ async function verify(executablePath) {
     mouse('click', '1');
     await until(() => application.evaluate(() => globalThis.__dragonGirlTest.windows.get('bubble').isVisible()),
       '真实点击未打开用量气泡。');
-    mouse('mousedown', '1', 'sleep', '0.12', 'mousemove', location.x - 150, location.y - 105, 'sleep', '0.22', 'mouseup', '1');
+    // 点击与拖动分别开始，先确认 X11 已交付按下，再分段移动同一只系统鼠标。
+    await application.evaluate(() => globalThis.__dragonGirlTest.hideBubble());
+    mouse('mousedown', '1');
+    mouseHeld = true;
+    await until(() => application.evaluate(() => Boolean(globalThis.__dragonGirlTest.gesture.active)),
+      'Linux 窗口未收到拖动按下。');
+    mouse('mousemove', location.x - 30, location.y - 21);
+    await until(() => application.evaluate(() => globalThis.__dragonGirlTest.snapshot().dragging),
+      'Linux 窗口未收到跨过阈值的拖动。');
+    for (let step = 2; step <= 5; step++) {
+      mouse('mousemove', location.x - 30 * step, location.y - 21 * step);
+      await delay(60);
+    }
+    mouse('mouseup', '1');
+    mouseHeld = false;
     await until(() => application.evaluate((before) => {
       const pet = globalThis.__dragonGirlTest;
       const after = pet.windows.get('character').getBounds();
@@ -96,8 +110,15 @@ async function verify(executablePath) {
     console.log('✓ Linux 角色、用量账本、原生点击与拖动：' + (executablePath || '源码'));
   } catch (error) {
     if (rendererErrors.length) console.error('管理窗口错误：' + rendererErrors.join('\n'));
+    // 输出隔离桌面中的位置和手势，区分输入丢失与窗口定位失败。
+    if (application) console.error('Linux 桌面现场：', await application.evaluate(({ screen }) => {
+      const pet = globalThis.__dragonGirlTest;
+      return { bounds: pet?.windows.get('character')?.getBounds(), character: pet?.character,
+        gesture: pet?.gesture.active, interactive: pet?.snapshot().interactive, cursor: screen.getCursorScreenPoint() };
+    }).catch(() => null));
     throw error;
   } finally {
+    if (mouseHeld) mouse('mouseup', '1');
     await application?.close();
     await fs.rm(temporary, { recursive: true, force: true });
   }
