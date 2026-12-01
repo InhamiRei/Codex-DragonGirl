@@ -1030,10 +1030,10 @@ async function start() {
   $('#price-date').textContent = `内置费率核对于 ${PRICE_DATE}。`;
   // 偏好设置和角色切换菜单共用同一份内置角色列表。
   $('#character-id').replaceChildren(...CHARACTERS.map(({ id, name }) => new Option(name, id)));
+  enhanceSelects();
   state = await call('snapshot');
   // 仅展示当前系统可执行的窗口跟随和启动选项。
   for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
-  enhanceSelects();
   // 共享侧栏读取实际运行版本，使五个页面上的显示一致。
   $('#app-version').textContent = `v${state.appVersion}`;
   bindAppUpdates(bridge, call);
