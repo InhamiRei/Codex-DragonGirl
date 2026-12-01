@@ -101,7 +101,7 @@ async function verify(executablePath) {
     }
     mouse('mouseup', '1');
     mouseHeld = false;
-    await until(() => application.evaluate((before) => {
+    await until(() => application.evaluate((_, before) => {
       const pet = globalThis.__dragonGirlTest;
       const after = pet.windows.get('character').getBounds();
       return !pet.gesture.active && after.x < before.x - 80 && after.y < before.y - 60;
