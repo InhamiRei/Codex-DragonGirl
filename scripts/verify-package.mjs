@@ -74,9 +74,9 @@ try {
   verifyMacBundleVersion(application, manifest.version);
   await verifyReleasePayload(root, code, manifest.version);
   const exe = path.join(application, 'Contents/MacOS/CodexDragonGirl');
-  // 安装包标成 Apple 芯片版时，应用与编译出的原生工具都必须包含 ARM64。
+  // 先传文件再传架构，兼容 CI 上 Xcode 16 的 lipo 与本机较新的工具链。
   for (const binary of [exe, path.join(code, 'native/bin/dragongirl-native'), path.join(code, 'native/bin/dragongirl-startup')])
-    run('/usr/bin/lipo', ['-verify_arch', 'arm64', binary]);
+    run('/usr/bin/lipo', [binary, '-verify_arch', 'arm64']);
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', application]);
   run('/usr/bin/hdiutil', ['verify', path.join(output, dmg.name)]);
   const mount = path.join(temp, 'mounted');
