@@ -40,7 +40,7 @@ async function verify(executablePath) {
     await fs.mkdir(path.join(fixture, 'sessions'), { recursive: true });
     await fs.mkdir(data, { recursive: true });
     await fs.writeFile(path.join(data, 'settings.json'),
-      JSON.stringify({ mode: 'follow', startupMode: 'codex', multiplePets: true, manualHomes: [fixture] }));
+      JSON.stringify({ mode: 'follow', multiplePets: true, manualHomes: [fixture] }));
     const timestamp = new Date().toISOString();
     await fs.writeFile(path.join(fixture, 'sessions/test.jsonl'), [
       { type: 'session_meta', timestamp, payload: { id: 'linux-thread', cwd: '/example/linux' } },
@@ -65,6 +65,13 @@ async function verify(executablePath) {
     assert.equal(settings.startupMode, 'manual');
     assert.equal(settings.multiplePets, false);
     assert.equal(await dashboard.locator('[data-native-desktop]:not([hidden])').count(), 0);
+    assert.equal(await dashboard.locator('#startup-setting').getAttribute('hidden'), null);
+    // 直接读 X11 窗口属性，验证桌面能关联启动器且窗口自身有图标。
+    const dashboardId = await application.evaluate(() =>
+      globalThis.__dragonGirlApp.dashboard.window.getNativeWindowHandle().readUInt32LE());
+    const windowProperties = execFileSync('xprop', ['-id', String(dashboardId), 'WM_CLASS', '_NET_WM_ICON'], { encoding: 'utf8' });
+    assert.match(windowProperties, /WM_CLASS.*"dragongirl"/);
+    assert.match(windowProperties, /_NET_WM_ICON\(CARDINAL\) =/);
 
     // 角色白色面颊的坐标沿用桌面验收测试的稳定命中位置。
     const location = await application.evaluate(() => {

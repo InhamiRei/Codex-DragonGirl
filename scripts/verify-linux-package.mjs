@@ -25,6 +25,13 @@ try {
   execFileSync('dpkg-deb', ['-x', deb, debRoot]);
   const debApp = path.join(debRoot, 'opt', 'Codex DragonGirl');
   await verifyReleasePayload(root, path.join(debApp, 'resources/app'), version, null);
+  // 启动器文件名称在升级前后保持一致，主题目录安装标准大小的龙娘图标。
+  const desktop = await fs.readFile(path.join(debRoot, 'usr/share/applications/dragongirl.desktop'), 'utf8');
+  assert.match(desktop, /^StartupWMClass=dragongirl$/m);
+  assert.match(desktop, /^Icon=dragongirl$/m);
+  const icon = await fs.readFile(path.join(debRoot, 'usr/share/icons/hicolor/256x256/apps/dragongirl.png'));
+  assert.equal(icon.readUInt32BE(16), 256);
+  assert.equal(icon.readUInt32BE(20), 256);
 
   // AppImage 的解包校验可以在无 FUSE 挂载权限的 CI 中执行。
   execFileSync(appImage, ['--appimage-extract'], { cwd: temporary, stdio: ['ignore', 'ignore', 'inherit'] });

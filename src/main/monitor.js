@@ -12,7 +12,7 @@ import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR, readAccoun
 import { normalizeQuota, AlertTracker } from '../core/quota.js';
 import { dayKey, midnight, nextDay } from '../shared/time.js';
 import { digest } from '../core/usage-parser.js';
-import { nativeBridgePath, supportsNativeDesktop } from '../core/platform.js';
+import { desktopCapabilities, nativeBridgePath } from '../core/platform.js';
 import { followProcess } from '../shared/follow-window.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const QUOTA_FRESH_MS = 120000;
@@ -28,9 +28,10 @@ export class Monitor extends EventEmitter {
     super();
     this.directory = directory;
     this.testMode = testMode;
-    this.nativeDesktop = supportsNativeDesktop();
+    this.capabilities = desktopCapabilities();
+    this.nativeDesktop = this.capabilities.nativeDesktop;
     this.accountReader = accountReader;
-    this.settingsStore = new SettingsStore(directory, this.nativeDesktop);
+    this.settingsStore = new SettingsStore(directory, this.capabilities);
     this.instances = [];
     this.processes = [];
     this.readings = new Map();
@@ -648,7 +649,7 @@ export class Monitor extends EventEmitter {
     const now = Date.now();
     return {
       settings: this.settings,
-      nativeDesktop: this.nativeDesktop,
+      ...this.capabilities,
       instances: this.instances.map((i) => {
         const r = this.readings.get(i.id) || {},
           log = this.logs.get(i.id);

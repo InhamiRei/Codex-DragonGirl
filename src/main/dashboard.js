@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../core/settings.js';
+import { LINUX_APP_ICON } from '../core/platform.js';
 import { completionBubble, planLabel, instanceLabel, quotaAvailableWindows, quotaDisplayWindows } from '../shared/presentation.js';
 import { Companion, companionAppearance } from './companion.js';
 import { followWindowFrame, followProcess } from '../shared/follow-window.js';
@@ -181,6 +182,8 @@ export class Dashboard {
       x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2),
       width, height, minWidth: Math.min(880, area.width), minHeight: Math.min(660, area.height),
       title: 'GPT龙娘 · 用量管理',
+      // X11 任务栏即使未找到启动器，也能从实际窗口取得龙娘图标。
+      ...(process.platform === 'linux' ? { icon: path.join(ROOT, LINUX_APP_ICON) } : {}),
       backgroundColor: '#f5f4fa',
       show: false,
       webPreferences: {
@@ -568,9 +571,9 @@ export class Dashboard {
     if (command === 'test-delete') return this.tests.remove(value);
     if (command === 'test-retry') return this.tests.retry(value || {});
     if (command === 'test-export') return this.exportTest(value || {});
-    if (command === 'default-settings') return normalizeSettings(undefined, this.monitor.nativeDesktop);
+    if (command === 'default-settings') return normalizeSettings(undefined, this.monitor.capabilities);
     if (command === 'startup-status') return this.startup?.snapshot() || { message: '' };
-    if (command === 'normalize-settings') return normalizeSettings(value, this.monitor.nativeDesktop);
+    if (command === 'normalize-settings') return normalizeSettings(value, this.monitor.capabilities);
     // 配置页与原生角色菜单共用切换入口，预览以实际保存的角色为准。
     if (command === 'select-character') {
       if (!(await this.selectCharacter(value))) throw new Error('找不到要切换的内置角色');

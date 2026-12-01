@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import builder from 'electron-builder';
+import { LINUX_APP_ICON } from '../src/core/platform.js';
 import { verifyAudioLibrary } from '../src/core/audio-library-store.js';
 import { copyReleasePayload, readReleaseVersion, releaseFileInfo, verifyReleasePayload } from './release-payload.mjs';
 
@@ -42,7 +43,9 @@ await builder.build({
       executableName,
       artifactName: name + '.${ext}',
       category: 'Utility',
-      icon: path.join(root, 'assets/characters/codex-dragon-girl.png'),
+      // 保留 dragongirl.desktop 文件名，让旧版固定在启动栏的图标随升级更新。
+      syncDesktopName: true,
+      icon: path.join(root, LINUX_APP_ICON),
     },
     deb: { maintainer: 'Codex DragonGirl <InhamiRei@users.noreply.github.com>' },
   },

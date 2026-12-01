@@ -70,7 +70,7 @@ chmod +x ./Codex-DragonGirl-1.8.8-Linux-x64.AppImage
 ./Codex-DragonGirl-1.8.8-Linux-x64.AppImage
 ```
 
-Linux 首版支持独立桌面、角色互动、额度气泡、本机用量和任务提醒。额度查询使用已安装并登录的 Codex CLI。Wayland 会话使用 XWayland 运行龙娘。窗口跟随和自动启动功能目前适用于 Windows 和 macOS。托盘图标取决于桌面环境，重复打开龙娘可以呼出已有实例的管理窗口。
+Linux 支持独立桌面、角色互动、额度气泡、本机用量和任务提醒。额度查询使用已安装并登录的 Codex CLI。Wayland 会话使用 XWayland 运行龙娘。窗口跟随适用于 Windows 和 macOS。托盘图标取决于桌面环境，重复打开龙娘可以呼出已有实例的管理窗口。
 
 ### 更新
 
@@ -106,6 +106,8 @@ v1.6.7 及更早版本需要先手动安装一次 v1.7.0。设置和账本保存
 最小化只隐藏角色，恢复窗口后继续跟随。点击「退出龙娘」后，本批 Codex 实例全部结束前不会自动重开；手动再次打开龙娘可以立即恢复。手动启动、手动打开管理界面或使用独立桌面模式时，可以继续使用账本与桌面陪伴，退出由用户控制。
 
 Windows 和 macOS 的助手均随安装包附带，无需安装 Node.js。关闭联动时，选择「手动启动」并保存，会移除本应用的登录项。更新或移动安装目录后，手动打开新版一次即可更新路径；macOS 请先移入 Applications，Windows 请保留完整解压目录。卸载前先切回手动启动。
+
+Linux 使用当前用户的 XDG 登录项。选择「登录电脑时启动」后会在登录桌面时静默显示龙娘。选择「随 Codex 启动」后会等待同一用户启动 Codex CLI 或官方 ChatGPT 桌面版。龙娘留在独立桌面，主动退出后会等当前这批 Codex 进程结束，再响应下一次启动。AppImage 移动后请手动打开一次，以更新登录项的路径。
 
 若设置提示助手未连接，可先保存为手动启动，再重新开启联动；同时检查系统的登录项 / 启动应用是否允许龙娘运行。注册失败会显示错误并保留原来的设置。
 
@@ -169,7 +171,7 @@ npm run test:windows
 npm run package:win
 npm run verify:windows
 
-# Linux x86-64：需要 X11 桌面，自动点击验收需要 xdotool
+# Linux x86-64：需要 X11 桌面，验收需要 xdotool 与 xprop
 npm run test:linux
 npm run package:linux
 npm run verify:linux

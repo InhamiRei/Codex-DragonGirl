@@ -1,5 +1,8 @@
 import path from 'node:path';
 
+// Linux 安装菜单和 Electron 管理窗口共用同一张标准尺寸的龙娘图标。
+export const LINUX_APP_ICON = 'assets/characters/avatars/dragon-linux.png';
+
 // 子进程只继承运行所需的系统与网络变量。Windows 按标准拼写输出，POSIX 保留不同大小写的键。
 const RUNTIME_KEYS = [
   'HOME', 'PATH', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL',
@@ -22,9 +25,15 @@ function windowsEnvironment(source, allowed, allowEmpty = false) {
   return result;
 }
 
-// 原生窗口跟随和启动助手仅在具备系统实现的平台启用。
+// 只有提供原生窗口桥的平台支持跟随其他应用窗口。
 export function supportsNativeDesktop(platform = process.platform) {
   return platform === 'darwin' || platform === 'win32';
+}
+
+// Linux 用户登录项和进程联动独立于窗口跟随能力。
+export function desktopCapabilities(platform = process.platform) {
+  const nativeDesktop = supportsNativeDesktop(platform);
+  return { nativeDesktop, startupSupported: nativeDesktop || platform === 'linux' };
 }
 
 // 原生窗口桥按平台选择二进制，所有调用共用同一路径。
