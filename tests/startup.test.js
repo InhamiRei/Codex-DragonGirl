@@ -71,6 +71,8 @@ test('Linux 只选择同一用户的 Codex 和 ChatGPT 根进程', { skip: proce
     [15, 1, '/tmp/codex-x86_64-unknown-linux-musl', 'S'],
     [16, 1, '/usr/bin/codex', 'Z'],
     [17, 1, '/usr/bin/codex-other', 'S'],
+    [21, 20, '/usr/bin/node', 'S'],
+    [22, 21, '/usr/bin/codex', 'S'],
   ]) {
     const directory = path.join(proc, String(pid));
     await fs.mkdir(directory);
@@ -78,7 +80,8 @@ test('Linux 只选择同一用户的 Codex 和 ChatGPT 根进程', { skip: proce
     await fs.writeFile(path.join(directory, 'stat'),
       [pid, '(主进程 (测试))', state, parent, ...Array(17).fill(0), pid * 100].join(' '));
   }
-  assert.deepEqual(await linuxCodexHosts(proc, uid), ['12:1200', '13:1300', '15:1500']);
+  assert.deepEqual(await linuxCodexHosts(proc, uid), ['12:1200', '13:1300', '15:1500', '22:2200']);
+  assert.deepEqual(await linuxCodexHosts(proc, uid, 20), ['12:1200', '13:1300', '15:1500']);
   assert.deepEqual(await linuxCodexHosts(proc, uid + 1), []);
 });
 
