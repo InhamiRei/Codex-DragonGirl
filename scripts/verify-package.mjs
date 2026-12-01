@@ -67,11 +67,16 @@ try {
     ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
   }).trim());
   // 从解压后的真实安装包验证窗口遮挡、菜单、气泡时序与表情，避免只在源码目录中通过。
-  for (const script of ['update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs', 'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs', 'account-tests-smoke.mjs', 'performance-smoke.mjs',
-    'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs', 'maro-frame-audit.mjs', 'maro-interaction-smoke.mjs', 'maro-gaze-audit.mjs',
-    'portrait-interaction-smoke.mjs']) console.log(run(process.execPath, [path.join(root, 'scripts', script)], {
-    ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
-  }).trim());
+  const desktopScripts = ['update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs',
+    'menu-smoke.mjs', 'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs',
+    'account-tests-smoke.mjs', 'performance-smoke.mjs', 'audio-library-smoke.mjs', 'character-smoke.mjs',
+    'dragon-config-smoke.mjs', 'maro-frame-audit.mjs', 'maro-interaction-smoke.mjs', 'maro-gaze-audit.mjs'];
+  // 与 Windows 成品验收一样，两位半身角色各用独立的测试进程，避免共享输入状态。
+  for (const [script, ...parameters] of [...desktopScripts.map((script) => [script]),
+    ['portrait-interaction-smoke.mjs', 'kokkoro'], ['portrait-interaction-smoke.mjs', 'kanna']])
+    console.log(run(process.execPath, [path.join(root, 'scripts', script), ...parameters], {
+      ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe,
+    }).trim());
   const result = {
     passed: true,
     version: manifest.version,
