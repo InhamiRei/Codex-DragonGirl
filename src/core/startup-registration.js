@@ -4,18 +4,24 @@ import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
+import { linuxAutostartEntry, linuxStartupArguments } from './linux-autostart.js';
 
 const execute = promisify(execFile);
 const LABEL = 'com.inhamirei.dragongirl.startup';
 
-// 所有控制文件原子替换，助手读取时不会看到半份配置。
-export async function writeStartupJson(file, value) {
+// 原子替换启动配置和桌面项，系统与助手只会读取到完整文件。
+async function writeStartupFile(file, text) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await fs.writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+    await fs.writeFile(temporary, text, { mode: 0o600 });
     await fs.rename(temporary, file);
   } finally { await fs.rm(temporary, { force: true }); }
+}
+
+// 所有平台的启动助手继续共用相同的控制文件结构。
+export async function writeStartupJson(file, value) {
+  await writeStartupFile(file, JSON.stringify(value));
 }
 
 // 缺少控制文件与损坏控制文件分别处理，配置损坏时保留诊断信息。
@@ -44,11 +50,14 @@ export function startupPlist(helper, config, mode) {
 // 原生助手按内容寻址安装，Windows 更新时无需覆盖正在执行的文件。
 export class StartupRegistration {
   // 测试可替换命令执行器与系统目录，不注册真实登录项。
-  constructor({ root, directory, executable, platform = process.platform, home = os.homedir(), uid = process.getuid?.(), run, launch }) {
-    Object.assign(this, { root, executable, platform, uid });
+  constructor({ root, directory, executable, platform = process.platform, home = os.homedir(),
+    configHome = process.env.XDG_CONFIG_HOME, uid = process.getuid?.(), applicationVersion, run, launch }) {
+    Object.assign(this, { root, executable, platform, uid, applicationVersion });
     this.directory = path.join(directory, 'startup');
     this.configFile = path.join(this.directory, 'config.json');
     this.plist = path.join(home, 'Library/LaunchAgents', `${LABEL}.plist`);
+    this.autostart = path.join(configHome && path.isAbsolute(configHome) ? configHome : path.join(home, '.config'),
+      'autostart', `${LABEL}.desktop`);
     this.run = run || ((command, args) => execute(command, args, { encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024 }));
     this.launch = launch || ((command, args) => new Promise((resolve, reject) => {
       const environment = { ...process.env };
@@ -71,6 +80,8 @@ export class StartupRegistration {
 
   // 内容相同的助手复用同一个文件，应用更新后旧助手读到新修订会自行结束。
   async installHelper() {
+    // Linux 复用启动路径上的 Electron，后台模式无需安装独立运行时。
+    if (this.platform === 'linux') return this.executable;
     const name = this.platform === 'win32' ? 'dragongirl-startup.exe' : 'dragongirl-startup';
     const bytes = await fs.readFile(path.join(this.root, 'native/bin', name));
     const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
@@ -107,7 +118,17 @@ export class StartupRegistration {
     } else if (this.platform === 'win32') {
       await this.run(config.helper, [config.mode === 'manual' ? '--disable' : '--enable']);
       if (config.mode !== 'manual') await this.launch(config.helper, []);
-    } else throw new Error('自动启动目前支持 macOS 和 Windows。');
+    } else if (this.platform === 'linux') {
+      if (config.mode === 'manual') { await fs.rm(this.autostart, { force: true }); return; }
+      await writeStartupFile(this.autostart, linuxAutostartEntry(config));
+      if (config.mode === 'codex') await this.startWatcher(config);
+    } else throw new Error('当前系统不支持自动启动。');
+  }
+
+  // 桌面启动和手动恢复走同一个入口，Linux 参数保留已注册的修订号。
+  async startWatcher(config) {
+    if (this.platform === 'linux') return this.launch(config.executable, linuxStartupArguments(config));
+    return this.launch(config.helper, ['--config', this.configFile]);
   }
 
   // 仅在用户保存启动方式或应用路径发生变化时重建注册，避免覆盖系统中的禁用选择。
@@ -124,8 +145,10 @@ export class StartupRegistration {
     }
     if (!previous && mode === 'manual' && !recovered && !force) return null;
     const helper = await this.installHelper();
-    if (!force && previous?.mode === mode && previous.executable === this.executable && previous.helper === helper) return previous;
-    const next = { version: 1, revision: randomUUID(), mode, executable: this.executable, arguments: [], helper };
+    if (!force && previous?.mode === mode && previous.executable === this.executable && previous.helper === helper
+      && (this.platform !== 'linux' || previous.applicationVersion === this.applicationVersion)) return previous;
+    const next = { version: 1, revision: randomUUID(), mode, executable: this.executable, arguments: [], helper,
+      ...(this.platform === 'linux' ? { applicationVersion: this.applicationVersion } : {}) };
     try {
       await writeStartupJson(this.configFile, next);
       await this.register(next);

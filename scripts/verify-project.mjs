@@ -10,6 +10,10 @@ const tests = (await fs.readdir(path.join(root, 'tests'))).filter((file) => file
 const suite = [
   ['syntax', ['scripts/check.mjs']],
   ['unit', ['--test', ...tests.map((file) => `tests/${file}`)]],
+];
+// Linux 独立桌面在 X11 下做窗口与统计联动验收，使用系统原生桥的平台继续跑完整桌面套件。
+if (process.platform === 'linux') suite.push(['linux', ['scripts/linux-smoke.mjs']]);
+else suite.push(
   ...(process.platform === 'win32' ? [['windows', ['scripts/windows-smoke.mjs']]] : [
     ['desktop', ['scripts/desktop-smoke.mjs']], ['app', ['scripts/app-smoke.mjs']],
   ]),
@@ -19,7 +23,7 @@ const suite = [
   ...['character-smoke', 'dragon-config-smoke', 'maro-frame-audit', 'maro-interaction-smoke', 'maro-gaze-audit',
     'portrait-interaction-smoke']
     .map((name) => [name, [`scripts/${name}.mjs`]]),
-];
+);
 
 // 桌面检查串行运行，避免测试窗口互抢焦点；独立检查失败后仍继续收集其他结果。
 async function verify(name, args) {

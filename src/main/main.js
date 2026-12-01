@@ -1,6 +1,6 @@
 import { app, protocol, net, dialog, shell } from 'electron';
 import path from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Monitor } from './monitor.js';
 import { Dashboard } from './dashboard.js';
@@ -12,6 +12,9 @@ import { resolveCustomAudio } from '../core/custom-audio-store.js';
 import { accountTestPreview } from './test-preview.js';
 import { StartupController } from './startup.js';
 import { startupReason } from '../core/startup-policy.js';
+import { LINUX_STARTUP_WATCH } from '../core/linux-autostart.js';
+import { StartupRegistration } from '../core/startup-registration.js';
+import { linuxLaunchPath, superviseLinuxStartup } from './linux-startup.js';
 import { SettingsStore } from '../core/settings.js';
 import { AppUpdates } from '../core/app-updates.js';
 import { fetchUpdateResource, markUpdateDownload, launchWindowsUpdate } from './update-platform.js';
@@ -22,6 +25,9 @@ const reportLaunch = createLaunchReporter(ROOT, process.env.DRAGONGIRL_LAUNCH_ST
 app.setName('Codex DragonGirl');
 // Windows 通知与托盘使用稳定的应用标识，避免被识别成通用 Electron。
 if (process.platform === 'win32') app.setAppUserModelId('com.inhamirei.dragongirl');
+// 角色拖拽、气泡定位和全局视线需要屏幕坐标，Linux 默认走 X11 或 XWayland。
+if (process.platform === 'linux' && !app.commandLine.hasSwitch('ozone-platform'))
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
 if (testMode && path.isAbsolute(process.env.DRAGONGIRL_DATA_DIR || ''))
   app.setPath('userData', process.env.DRAGONGIRL_DATA_DIR);
 
@@ -33,7 +39,20 @@ protocol.registerSchemesAsPrivileged([
 let companion, monitor, dashboard, startup, installerOnQuit;
 let quitAfterSave = false,
   closing = false;
-const hasLock = app.requestSingleInstanceLock();
+
+// Linux 监督进程有独立的单例锁，不创建角色、管理窗口、托盘或统计 Worker。
+async function startLinuxWatcher() {
+  const prefix = '--dg-startup-revision=';
+  const revision = process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+  if (!app.isPackaged || !/^[0-9a-f-]{36}$/.test(revision || '')) return;
+  const directory = app.getPath('userData');
+  const registration = new StartupRegistration({ root: ROOT, directory, executable: linuxLaunchPath(process.execPath) });
+  const lockDirectory = path.join(registration.directory, 'watchers', revision);
+  mkdirSync(lockDirectory, { recursive: true, mode: 0o700 });
+  app.setPath('userData', lockDirectory);
+  app.disableHardwareAcceleration();
+  if (app.requestSingleInstanceLock()) await superviseLinuxStartup(registration, revision);
+}
 
 // 安装器输入来自校验通过的本地缓存，渲染窗口只能请求执行已准备好的更新。
 async function openUpdateFile(file, format) {
@@ -47,7 +66,9 @@ async function openUpdateFile(file, format) {
   if (error) throw new Error('无法打开下载文件：' + error);
 }
 
-if (!hasLock) {
+if (process.platform === 'linux' && process.argv.includes(LINUX_STARTUP_WATCH)) {
+  void startLinuxWatcher().catch((error) => console.error('Linux 启动助手退出：', error.message)).finally(() => app.quit());
+} else if (!app.requestSingleInstanceLock()) {
   // 第二次启动成功通知现有实例后再反馈，启动器不会把正常去重当成异常退出。
   void reportLaunch('ready').finally(() => app.quit());
 } else {

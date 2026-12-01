@@ -26,6 +26,7 @@ function presentation({ status, installed, release, error }) {
   switch (status) {
     case 'checking': return ['正在检查更新', '正在连接 GitHub Releases…', '检查中…'];
     case 'available':
+      if (release.manual) return ['发现新版本', '请前往发布页下载与当前安装方式对应的 Linux 安装包。', '前往发布页', 'update-release'];
       if (!format) return ['发现新版本', '当前系统的安装包尚未就绪，可以前往发布页查看。', '重新检查', 'update-check'];
       return ['发现新版本', '', error ? '重新下载' : format === 'setup' && !installed ? '下载安装版' : '下载更新', 'update-download'];
     case 'downloading': return ['正在下载更新', '', '下载中…'];

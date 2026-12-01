@@ -43,7 +43,7 @@ function mockWindow(initialBounds) {
 }
 
 // 独立桌面锚点留在主屏，Codex 宿主始终位于副屏。
-async function fixture(t) {
+async function fixture(t, follow = true) {
   const primary = { id: 1, bounds: { x: 0, y: 0, width: 1440, height: 900 } };
   primary.workArea = { ...primary.bounds, y: 24, height: 876 };
   const secondary = { id: 2, bounds: { x: 1440, y: 0, width: 1280, height: 900 } };
@@ -53,7 +53,7 @@ async function fixture(t) {
   screen.getPrimaryDisplay = () => primary;
   screen.getDisplayMatching = (frame) => displays.includes(secondary) && frame.x >= secondary.bounds.x ? secondary : primary;
   screen.getDisplayNearestPoint = screen.getDisplayMatching;
-  const pet = new Companion('placement-test', { secondary: true, initiallySuppressed: true });
+  const pet = new Companion('placement-test', { secondary: true, initiallySuppressed: follow });
   t.after(() => pet.stop());
   pet.store.load = async () => ({ scale: 1, placement: null });
   pet.store.save = async () => {};
@@ -70,12 +70,24 @@ async function fixture(t) {
     }
   };
   await pet.start();
-  pet.setFollowMode(true);
   const host = { x: 1550, y: 60, width: 900, height: 800 };
   const offset = { x: 0.85, y: 0.9 };
-  pet.followFrame(host, offset);
+  if (follow) {
+    pet.setFollowMode(true);
+    pet.followFrame(host, offset);
+  }
   return { pet, primary, secondary, host, offset, setDisplays: (value) => { displays = value; } };
 }
+
+// 角色已可交互时，账本首次推送独立桌面模式不应打断刚开始的按压。
+test('首次同步独立桌面设置保留已开始的手势', async (t) => {
+  const { pet } = await fixture(t, false);
+  pet.gesture.begin({ x: pet.character.x, y: pet.character.y }, pet.character);
+  const started = pet.gesture.active;
+  assert.ok(started);
+  pet.setFollowMode(false);
+  assert.equal(pet.gesture.active, started);
+});
 
 // 工作区更新和唤醒不应先把角色送回桌面锚点，再等待原生桥纠正。
 test('跟随副屏时，工作区变化和唤醒不会移动角色或翻转朝向', async (t) => {

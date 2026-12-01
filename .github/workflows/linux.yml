@@ -1,0 +1,53 @@
+name: Linux 构建与验证
+
+on:
+  push:
+    branches: [main, 'codex/release-v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: 安装构建和 X11 验收依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool x11-utils desktop-file-utils openbox libglib2.0-bin libgtk-3-0t64 libnss3 libgbm1 libasound2t64
+          npm ci
+      - name: 检查语法与统计
+        run: |
+          npm run check
+          node scripts/fetch-reference-audio.mjs
+          npm test
+      - name: 验证 X11 桌面互动与用量
+        run: xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec npm run test:linux'
+      - name: 构建 Debian 与 AppImage 安装包
+        run: npm run package:linux
+      # CI 模拟 X11 桌面。AppImage 解包校验独立于宿主 FUSE 配置。
+      - name: 验证两种安装包的窗口与统计
+        run: npm run verify:linux -- --xvfb
+      # 仅在一次性 CI 机器安装 Debian 包，用隔离 XDG 目录验收正常沙箱下的后台启动。
+      - name: 验证已安装 Debian 成品的启动联动
+        timeout-minutes: 4
+        run: |
+          sudo apt-get install -y ./output/*-Linux-x64.deb
+          xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec timeout --kill-after=5s 150s node scripts/linux-startup-smoke.mjs "/opt/Codex DragonGirl/dragongirl"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Linux-x64
+          path: |
+            output/*-Linux-x64.deb
+            output/*-Linux-x64.AppImage
+            output/release-manifest-Linux-x64.json
+          if-no-files-found: error
+          retention-days: 14

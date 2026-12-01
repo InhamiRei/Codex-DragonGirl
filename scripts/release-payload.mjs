@@ -8,7 +8,7 @@ import { KANNA_OUTFITS, KANNA_OUTFIT_REGION } from '../src/shared/kanna-outfits.
 import { MARO_OUTFITS, MARO_OUTFIT_OFFSETS, maroOutfitLayer } from '../src/shared/maro-outfits.js';
 import { fileDigest } from '../src/core/file-digest.js';
 
-// README 海报与开发验收文件留在仓库。
+// 发布包只收录运行模块、内置角色、原声和出处。README 海报与开发验收文件留在仓库。
 const runtimeFolders = [
   ['src', /\.(?:js|cjs|html|css)$/],
   ['assets/characters', /\.(?:png|webp)$/],
@@ -16,7 +16,7 @@ const runtimeFolders = [
 const audioFiles = [...AUDIO_FILES.map((file) => file.localFile), 'original-audio-sources.json'];
 const antigravityFiles = ['LICENSE-AGY', 'NOTICE.md', 'plugin.json', 'sidecars/bridge/main.mjs', 'sidecars/bridge/sidecar.json'];
 
-// 两个平台采用相同的发布清单字段，摘要和大小从同一次流式读取获得。
+// 各平台使用同一种发布清单，摘要和大小从同一次流式读取获得。
 export async function releaseFileInfo(file) {
   return { name: path.basename(file), ...await fileDigest(file) };
 }
@@ -62,7 +62,7 @@ async function listFiles(root, directory, pattern) {
   return files;
 }
 
-// 构建和验收共享收录规则，Windows 随包提供可选的 Antigravity 插件。
+// 构建和验收共用收录规则。独立桌面版不打包其他系统的原生组件。
 async function releaseFiles(root, nativeExtension) {
   const folders = await Promise.all(runtimeFolders.map(([folder, pattern]) => listFiles(root, folder, pattern)));
   // 安装包必须包含完整立绘、角色头像、分层发型素材以及配置页使用的部件缩略图。
@@ -86,9 +86,10 @@ async function releaseFiles(root, nativeExtension) {
   return [
     ...folders.flat(),
     ...audioFiles.map((name) => path.join('assets/audio', name)),
+    ...(nativeExtension === null ? [] : ['dragongirl-native', 'dragongirl-startup']
+      .map((name) => path.join('native/bin', name + nativeExtension))),
     ...(nativeExtension === '.exe' ? antigravityFiles.map((name) =>
       path.join('integrations/antigravity/gemini-companion', name)) : []),
-    ...['dragongirl-native', 'dragongirl-startup'].map((name) => path.join('native/bin', name + nativeExtension)),
   ];
 }
 

@@ -5,6 +5,7 @@ import { characterById } from '../shared/characters.js';
 import { DEFAULT_DRAGON_EYE_COLOR, dragonHairstyle, dragonOutfit, parseDragonEyeColor } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { maroOutfit } from '../shared/maro-outfits.js';
+import { desktopCapabilities } from './platform.js';
 
 // 旧预设迁移为相近的自选色，让现有偏好在精简选项后仍可恢复。
 const LEGACY_DRAGON_EYE_COLORS = new Map([
@@ -83,7 +84,7 @@ function dictionary(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 // 规范化用户偏好；导入不执行路径、脚本、网络请求或任意命令。
-export function normalizeSettings(value = {}) {
+export function normalizeSettings(value = {}, { nativeDesktop = true, startupSupported = true } = {}) {
   const d = structuredClone(DEFAULT_SETTINGS),
     v = dictionary(value);
   for (const key of [
@@ -213,6 +214,9 @@ export function normalizeSettings(value = {}) {
         },
       ]),
   );
+  // 窗口跟随和自动启动独立裁剪，Linux 导入旧设置时仍可保留已选启动方式。
+  if (!nativeDesktop) Object.assign(d, { mode: 'desktop', multiplePets: false });
+  if (!startupSupported) Object.assign(d, { startupMode: 'manual', launchAtLogin: false });
   return d;
 }
 // 免打扰支持跨午夜，边界采用左闭右开区间。
@@ -231,15 +235,16 @@ export function isQuiet(settings, now = new Date()) {
 // 设置采用原子替换和串行写入，异常旧文件保留备份。
 export class SettingsStore {
   // 初始化设置路径与串行保存队列。
-  constructor(directory) {
+  constructor(directory, capabilities = desktopCapabilities()) {
     this.file = path.join(directory, 'settings.json');
-    this.value = normalizeSettings();
+    this.capabilities = capabilities;
+    this.value = normalizeSettings(undefined, capabilities);
     this.queue = Promise.resolve();
   }
   // 初次读取不修改原配置。
   async load() {
     try {
-      this.value = normalizeSettings(JSON.parse(await fs.readFile(this.file, 'utf8')));
+      this.value = normalizeSettings(JSON.parse(await fs.readFile(this.file, 'utf8')), this.capabilities);
     } catch (e) {
       if (e.code !== 'ENOENT')
         await fs.copyFile(this.file, this.file + '.recovered-' + Date.now()).catch(() => {});
@@ -248,12 +253,12 @@ export class SettingsStore {
   }
   // 普通设置提前复制，局部更新则在队列中读取最新值，防止拖动与表单保存互相覆盖。
   save(value) {
-    const snapshot = typeof value === 'function' ? null : normalizeSettings(value);
+    const snapshot = typeof value === 'function' ? null : normalizeSettings(value, this.capabilities);
     const operation = this.queue
       .catch(() => {})
       .then(async () => {
         const next = typeof value === 'function'
-          ? normalizeSettings(value(structuredClone(this.value))) : snapshot;
+          ? normalizeSettings(value(structuredClone(this.value)), this.capabilities) : snapshot;
         await fs.mkdir(path.dirname(this.file), { recursive: true });
         await fs.writeFile(this.file + '.tmp', JSON.stringify(next, null, 2), { mode: 0o600 });
         await fs.rename(this.file + '.tmp', this.file);

@@ -873,7 +873,7 @@ function fillSettings(settings) {
   updateSelect(
     '#selected-home',
     state.instances.map((i) => [i.home, instanceLabel(i, state.settings)]),
-    '自动跟随前台实例',
+    state.nativeDesktop ? '自动跟随前台实例' : '自动选择实例',
   );
   form.elements.selectedHome.value = draft.selectedHome;
   form.elements.scale.value = appearance?.scale || 1;
@@ -883,7 +883,7 @@ function fillSettings(settings) {
     ? '已获得窗口信息权限。'
     : '跟随异常时可检查权限，统计功能仍可使用。';
   if (activeTab === 'settings' && activeSettingsTab === 'sound') renderSoundSettings();
-  void refreshStartupStatus();
+  if (state.startupSupported) void refreshStartupStatus();
   renderInstanceSettings();
   renderPrices();
   syncSelects(form);
@@ -1050,6 +1050,11 @@ async function start() {
   $('#character-id').replaceChildren(...CHARACTERS.map(({ id, name }) => new Option(name, id)));
   enhanceSelects();
   state = await call('snapshot');
+  // 仅展示当前系统可执行的窗口跟随和启动选项。
+  for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
+  $('#startup-setting').hidden = !state.startupSupported;
+  if (state.startupSupported && !state.nativeDesktop)
+    $('#startup-description').textContent = '登录后等待 Codex CLI 或 ChatGPT 桌面版。龙娘会静默出现，并留在独立桌面。';
   // 共享侧栏读取实际运行版本，使五个页面上的显示一致。
   $('#app-version').textContent = `v${state.appVersion}`;
   bindAppUpdates(bridge, call);
