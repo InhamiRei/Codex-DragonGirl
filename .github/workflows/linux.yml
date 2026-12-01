@@ -35,7 +35,7 @@ jobs:
         run: npm run package:linux
       # CI 模拟 X11 桌面。AppImage 解包校验独立于宿主 FUSE 配置。
       - name: 验证两种安装包的窗口与统计
-        run: xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec npm run verify:linux'
+        run: npm run verify:linux -- --xvfb
       # 仅在一次性 CI 机器安装 Debian 包，用隔离 XDG 目录验收正常沙箱下的后台启动。
       - name: 验证已安装 Debian 成品的启动联动
         timeout-minutes: 4
