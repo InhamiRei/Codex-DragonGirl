@@ -6,6 +6,7 @@
   <a href="https://github.com/InhamiRei/Codex-DragonGirl/releases/latest"><img alt="下载最新版" src="https://img.shields.io/github/v/release/InhamiRei/Codex-DragonGirl?label=Release&color=8b72d9" /></a>
   <img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-587bd8" />
   <img alt="macOS 15+ Apple Silicon" src="https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-8272b8" />
+  <img alt="Linux x86-64" src="https://img.shields.io/badge/Linux-x86--64-617d71" />
   <img alt="作者 Hey、小怪兽" src="https://img.shields.io/badge/作者-Hey、小怪兽-b994e3" />
 </p>
 
@@ -49,16 +50,36 @@
 | 同上，偏好便携版 | `Codex-DragonGirl-<版本>-Windows-x64.zip` | 完整解压后双击文件夹内的 `DragonGirl.exe` |
 | macOS 15+，Apple Silicon | `Codex-DragonGirl-<版本>-macOS-arm64.dmg` | 把「Codex 龙娘.app」拖入 Applications |
 | 同上，偏好 ZIP | `Codex-DragonGirl-<版本>-macOS-arm64.zip` | 解压后打开 App，或移入 Applications |
+| Linux，Intel / AMD 64 位，X11 或 XWayland | `Codex-DragonGirl-<版本>-Linux-x64.deb` | 在 Ubuntu / Debian 系用 `apt` 安装 |
+| 同上，偏好便携版 | `Codex-DragonGirl-<版本>-Linux-x64.AppImage` | 添加执行权限后直接打开 |
 
 Windows 请保留解压后的整个文件夹，程序需要旁边的运行时文件。当前暂未提供 Windows ARM 原生版和 Intel Mac 版。
 
 安装包未作商业代码签名；macOS 包采用 ad-hoc 签名，尚未进行 Apple Developer ID 公证。首次打开可能需要系统确认，请从本仓库 Release 下载并核对附件中的 SHA-256。macOS 若拦截，可在「系统设置 → 隐私与安全性」中允许本应用。
+
+### Linux 命令行安装
+
+在安装包所在目录执行以下任一方式。
+
+```sh
+# Ubuntu / Debian 系
+sudo apt install ./Codex-DragonGirl-1.8.8-Linux-x64.deb
+
+# AppImage 便携版
+chmod +x ./Codex-DragonGirl-1.8.8-Linux-x64.AppImage
+./Codex-DragonGirl-1.8.8-Linux-x64.AppImage
+```
+
+Linux 首版支持独立桌面、角色互动、额度气泡、本机用量和任务提醒。额度查询使用已安装并登录的 Codex CLI。Wayland 会话使用 XWayland 运行龙娘。窗口跟随和自动启动功能目前适用于 Windows 和 macOS。托盘图标取决于桌面环境，重复打开龙娘可以呼出已有实例的管理窗口。
+
+### 更新
 
 从 **v1.7.0** 起，龙娘支持应用内更新。龙娘在启动时和运行期间每六小时检查 GitHub 最新正式版，打开管理窗口时也会刷新超过 15 分钟的检查结果。遇到临时网络错误时，约五分钟后自动重试。当前已是最新版时，管理窗口左上角只显示版本号。发现更高的正式版本后，版本旁会出现「有更新」，点击可以看发布说明并下载。下载时可关闭管理窗口，龙娘会在后台完成下载并核对 SHA-256。
 
 - **macOS** 下载完成后点「打开安装包」，退出龙娘，将新版拖入「应用程序」替换。
 - **Windows 安装版** 下载完成后点「重启并更新」，龙娘保存数据并退出，安装器完成后自动重新打开应用。
 - **Windows 便携版** 可以点「下载安装版」，下载完成后确认切换到安装版并重启。想继续使用便携版，可从窗口里的「GitHub 发布页」下载 ZIP。若该次发布只有 ZIP，更新窗口也可直接下载并打开压缩包。
+- **Linux** 点「前往发布页」下载新版。退出龙娘后，用 `apt` 安装新版 Debian 包，或替换原来的 AppImage。
 
 v1.6.7 及更早版本需要先手动安装一次 v1.7.0。设置和账本保存在独立用户目录，升级后会自动沿用。
 
@@ -115,6 +136,7 @@ Windows 跟随针对同一系统用户运行的 Codex / ChatGPT 桌面窗口。�
 | --- | --- |
 | Windows | `%APPDATA%\Codex DragonGirl\` |
 | macOS | `~/Library/Application Support/Codex DragonGirl/` |
+| Linux | `~/.config/Codex DragonGirl/`，已设置 `XDG_CONFIG_HOME` 时使用对应目录 |
 
 目录包含 `preferences.json`、`settings.json`、`usage.sqlite`、最近额度快照和本机角色 / 音效文件。导入片段的 WAV 与名称保存在 `sound-library/`，应用升级和原声修复都会保留。迁移到新电脑时，一并复制该文件夹和 `settings.json` 即可恢复片段及事件分配。索引只保存统计字段，不保存对话正文、回答或工具输出；发行包不包含作者的账户、会话和数据库。
 
@@ -128,6 +150,7 @@ Windows 跟随针对同一系统用户运行的 Codex / ChatGPT 桌面窗口。�
 
 ```sh
 npm ci
+# 仅 Windows 和 macOS 需要编译原生窗口桥
 npm run build:native
 npm start
 ```
@@ -145,6 +168,11 @@ npm run verify:project
 npm run test:windows
 npm run package:win
 npm run verify:windows
+
+# Linux x86-64：需要 X11 桌面，自动点击验收需要 xdotool
+npm run test:linux
+npm run package:linux
+npm run verify:linux
 
 # Apple Silicon macOS
 npm run test:desktop
@@ -169,13 +197,13 @@ npm run verify:package
 
 声音测试使用隔离目录中的原声音效；首次运行测试前需准备上述音效缓存。构建输出位于 `output/`，测试报告位于 `.artifacts/`，两者均不进入源码仓库。Windows Actions 验证原生窗口、统计和解压后的独立应用，并保留构建产物。
 
-发版用 `npm version <版本号> --no-git-tag-version` 同步应用与锁文件。侧栏读取实际运行的版本，打包核对包内元数据与 macOS 系统版本，成品验收再启动应用核对侧栏。把同一版本的 Windows Setup、便携 ZIP、macOS DMG 和 ZIP 上传到草稿 Release，再以 `v<版本号>` 标签发布为最新正式版。更新窗口按附件名匹配当前系统，读取 GitHub 提供的 SHA-256。Windows CI 构建和验证安装包，公开发布仍由维护者执行。
+发版用 `npm version <版本号> --no-git-tag-version` 同步应用与锁文件。侧栏读取实际运行的版本，打包核对包内元数据，成品验收再启动应用核对侧栏。把同一版本的 Windows Setup、便携 ZIP、macOS DMG 和 ZIP、Linux Debian 包和 AppImage 上传到草稿 Release，再以 `v<版本号>` 标签发布为最新正式版。Windows 和 Linux 的 CI 各自构建并验证安装包，公开发布由维护者执行。
 
 `verify:project` 串行检查语法、单元测试和当前系统的桌面功能，覆盖窗口跟随、启动、位置恢复、声音、气泡、视线、眨眼、开心、伤心、菜单和账号测智。性能回归检查重复推送不重建未变化的卡片、图表和托盘菜单，以及常驻气泡和账号运行状态的及时更新。汇总报告与各项日志位于 `.artifacts/project-audit/`，任意检查失败会返回非零退出码。
 
 ## 素材与致谢
 
-原声音效来自 [DeepSeek Balance Whale Widget](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget)，固定提交为 `5247dd6813d6e4430728f39ccc63d43cda046022`。九段原声随 Windows / macOS 应用附带，首次启动即可离线播放。
+原声音效来自 [DeepSeek Balance Whale Widget](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget)，固定提交为 `5247dd6813d6e4430728f39ccc63d43cda046022`。九段原声随应用附带，首次启动即可离线播放。
 
 | 原文件 | 界面名称 | 分组 |
 | --- | --- | --- |

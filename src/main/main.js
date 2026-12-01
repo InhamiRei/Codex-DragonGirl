@@ -22,6 +22,9 @@ const reportLaunch = createLaunchReporter(ROOT, process.env.DRAGONGIRL_LAUNCH_ST
 app.setName('Codex DragonGirl');
 // Windows 通知与托盘使用稳定的应用标识，避免被识别成通用 Electron。
 if (process.platform === 'win32') app.setAppUserModelId('com.inhamirei.dragongirl');
+// 角色拖拽、气泡定位和全局视线需要屏幕坐标，Linux 默认走 X11 或 XWayland。
+if (process.platform === 'linux' && !app.commandLine.hasSwitch('ozone-platform'))
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
 if (testMode && path.isAbsolute(process.env.DRAGONGIRL_DATA_DIR || ''))
   app.setPath('userData', process.env.DRAGONGIRL_DATA_DIR);
 

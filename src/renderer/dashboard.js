@@ -855,7 +855,7 @@ function fillSettings(settings) {
   updateSelect(
     '#selected-home',
     state.instances.map((i) => [i.home, instanceLabel(i, state.settings)]),
-    '自动跟随前台实例',
+    state.nativeDesktop ? '自动跟随前台实例' : '自动选择实例',
   );
   form.elements.selectedHome.value = draft.selectedHome;
   form.elements.scale.value = appearance?.scale || 1;
@@ -865,7 +865,7 @@ function fillSettings(settings) {
     ? '已获得窗口信息权限。'
     : '跟随异常时可检查权限，统计功能仍可使用。';
   if (activeTab === 'settings' && activeSettingsTab === 'sound') renderSoundSettings();
-  void refreshStartupStatus();
+  if (state.nativeDesktop) void refreshStartupStatus();
   renderInstanceSettings();
   renderPrices();
   syncSelects(form);
@@ -1030,8 +1030,10 @@ async function start() {
   $('#price-date').textContent = `内置费率核对于 ${PRICE_DATE}。`;
   // 偏好设置和角色切换菜单共用同一份内置角色列表。
   $('#character-id').replaceChildren(...CHARACTERS.map(({ id, name }) => new Option(name, id)));
-  enhanceSelects();
   state = await call('snapshot');
+  // 仅展示当前系统可执行的窗口跟随和启动选项。
+  for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
+  enhanceSelects();
   // 共享侧栏读取实际运行版本，使五个页面上的显示一致。
   $('#app-version').textContent = `v${state.appVersion}`;
   bindAppUpdates(bridge, call);

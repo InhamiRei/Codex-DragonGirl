@@ -121,7 +121,8 @@ test('关闭联动后拒绝迟到的自动启动请求', async (t) => {
 test('用户退出写入暂停，手动重开解除暂停，自动退出不暂停', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-startup-runtime-'));
   const app = { isPackaged: false, quit() {} };
-  const controller = new StartupController({ app, root: directory, directory, testMode: true, argv: ['--dg-startup=codex'] });
+  const controller = new StartupController({ app, root: directory, directory, testMode: true,
+    nativeDesktop: true, argv: ['--dg-startup=codex'] });
   t.after(async () => { await controller.stop(); await fs.rm(directory, { recursive: true, force: true }); });
   await writeStartupJson(path.join(directory, 'startup/config.json'), { revision: 'r', mode: 'codex' });
   await writeStartupJson(path.join(directory, 'startup/status.json'), { revision: 'r', updatedAt: Date.now(), hosts: ['10:100', '20:200'] });

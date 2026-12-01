@@ -568,9 +568,9 @@ export class Dashboard {
     if (command === 'test-delete') return this.tests.remove(value);
     if (command === 'test-retry') return this.tests.retry(value || {});
     if (command === 'test-export') return this.exportTest(value || {});
-    if (command === 'default-settings') return normalizeSettings();
+    if (command === 'default-settings') return normalizeSettings(undefined, this.monitor.nativeDesktop);
     if (command === 'startup-status') return this.startup?.snapshot() || { message: '' };
-    if (command === 'normalize-settings') return normalizeSettings(value);
+    if (command === 'normalize-settings') return normalizeSettings(value, this.monitor.nativeDesktop);
     // 配置页与原生角色菜单共用切换入口，预览以实际保存的角色为准。
     if (command === 'select-character') {
       if (!(await this.selectCharacter(value))) throw new Error('找不到要切换的内置角色');

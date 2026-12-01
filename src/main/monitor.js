@@ -12,7 +12,7 @@ import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR, readAccoun
 import { normalizeQuota, AlertTracker } from '../core/quota.js';
 import { dayKey, midnight, nextDay } from '../shared/time.js';
 import { digest } from '../core/usage-parser.js';
-import { nativeBridgePath } from '../core/platform.js';
+import { nativeBridgePath, supportsNativeDesktop } from '../core/platform.js';
 import { followProcess } from '../shared/follow-window.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const QUOTA_FRESH_MS = 120000;
@@ -28,8 +28,9 @@ export class Monitor extends EventEmitter {
     super();
     this.directory = directory;
     this.testMode = testMode;
+    this.nativeDesktop = supportsNativeDesktop();
     this.accountReader = accountReader;
-    this.settingsStore = new SettingsStore(directory);
+    this.settingsStore = new SettingsStore(directory, this.nativeDesktop);
     this.instances = [];
     this.processes = [];
     this.readings = new Map();
@@ -102,7 +103,7 @@ export class Monitor extends EventEmitter {
   }
   // Native 桥只发送几何与必要连接信息，stderr 不保存潜在进程环境。
   startNative() {
-    if (this.stopped || this.native) return;
+    if (this.stopped || this.native || !this.nativeDesktop) return;
     clearTimeout(this.nativeRetry);
     this.native = spawn(nativeBridgePath(ROOT), process.platform === 'win32' ? ['--owner', String(process.pid)] : [], {
       windowsHide: true,
@@ -207,12 +208,14 @@ export class Monitor extends EventEmitter {
   }
   // 手动刷新和定时发现共用一次目录读取，完成前不使用半更新的实例集合。
   async discoverInstances() {
+    // 成品桌面测试可以保留后台刷新路径，同时显式隔离真实用户目录。
+    const fixtureHome = (this.testMode || process.env.DRAGONGIRL_TEST === '1') && process.env.DRAGONGIRL_FIXTURE_HOME;
+    const userHome = fixtureHome || (this.testMode ? path.join(this.directory, 'empty-home') : undefined);
     const next = await discoverHomes(
       this.settings,
       this.processes,
-      this.testMode
-        ? process.env.DRAGONGIRL_FIXTURE_HOME || path.join(this.directory, 'empty-home')
-        : undefined,
+      userHome,
+      !userHome && process.platform === 'linux' ? process.env.CODEX_HOME : undefined,
     );
     if (this.stopped) return;
     const changed = next.map((i) => i.home).join('|') !== this.instances.map((i) => i.home).join('|');
@@ -645,6 +648,7 @@ export class Monitor extends EventEmitter {
     const now = Date.now();
     return {
       settings: this.settings,
+      nativeDesktop: this.nativeDesktop,
       instances: this.instances.map((i) => {
         const r = this.readings.get(i.id) || {},
           log = this.logs.get(i.id);
@@ -730,6 +734,7 @@ export class Monitor extends EventEmitter {
   }
   // 聚焦通过 PID 进行，不依据易变化的窗口标题。
   focus(id, previousPid) {
+    if (!this.nativeDesktop) return;
     const instance = this.instances.find((i) => i.id === id);
     const proc = instance && followProcess(this.processes, instance.home, previousPid);
     if (proc)
@@ -740,6 +745,7 @@ export class Monitor extends EventEmitter {
   }
   // 用刚获焦的气泡启动短命令，请求聚焦准确窗口句柄并限制等待时间。
   focusCompletedHost(pid, host, bubble) {
+    if (!this.nativeDesktop) return Promise.resolve(false);
     return new Promise((resolve) => {
       const bridge = spawn(nativeBridgePath(ROOT), ['--focus-from-bubble', String(pid), String(host), String(process.pid), bubble], {
         windowsHide: true, stdio: 'ignore', timeout: 1500,
@@ -750,6 +756,7 @@ export class Monitor extends EventEmitter {
   }
   // 权限只在用户点击入口时请求，后台统计无需此权限。
   requestPermission() {
+    if (!this.nativeDesktop) return;
     spawn(nativeBridgePath(ROOT), ['--permission'], { stdio: 'ignore', windowsHide: true }).on(
       'error',
       () => {},

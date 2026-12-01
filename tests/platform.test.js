@@ -5,7 +5,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { nativeBridgePath, accountEnvironment, cliCandidates } from '../src/core/platform.js';
+import { SettingsStore } from '../src/core/settings.js';
 import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, locateCodex, rpcError } from '../src/core/rpc.js';
+
+// Linux 菜单启动也能找到用户级 CLI，导入桌面联动设置后仍显示独立桌宠。
+test('Linux 查找用户级 Codex 并兼容旧窗口偏好', async (t) => {
+  assert.deepEqual(cliCandidates(undefined, 'linux', { HOME: '/home/test', PATH: ':/usr/bin:relative' }),
+    ['/usr/bin/codex', '/home/test/.local/bin/codex', '/usr/local/bin/codex']);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-linux-settings-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const old = { mode: 'follow', multiplePets: true, startupMode: 'codex', characterId: 'kanna' };
+  await fs.writeFile(path.join(directory, 'settings.json'), JSON.stringify(old));
+  const store = new SettingsStore(directory, false);
+  for (const settings of [await store.load(), await store.save(old)]) {
+    assert.equal(settings.mode, 'desktop');
+    assert.equal(settings.multiplePets, false);
+    assert.equal(settings.startupMode, 'manual');
+    assert.equal(settings.characterId, 'kanna');
+  }
+});
 
 // Windows 查询保留系统运行环境，同时拒绝 API 密钥及未授权的覆盖字段。
 test('账户环境仅传递运行时与网络白名单', () => {

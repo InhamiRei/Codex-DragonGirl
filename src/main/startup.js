@@ -4,12 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { StartupRegistration, readStartupJson, writeStartupJson } from '../core/startup-registration.js';
 import { freshStartupStatus, shouldStopWithHost, startupReason } from '../core/startup-policy.js';
 import { normalizeSettings } from '../core/settings.js';
+import { supportsNativeDesktop } from '../core/platform.js';
 
 // 主程序通过本地心跳与原生助手协作，退出始终走正常保存流程。
 export class StartupController {
   // 系统注册与运行时控制分离，桌面测试不会写入真实登录项。
-  constructor({ app, root, directory, testMode, argv = process.argv }) {
-    Object.assign(this, { app, directory, testMode });
+  constructor({ app, root, directory, testMode, nativeDesktop = supportsNativeDesktop(), argv = process.argv }) {
+    Object.assign(this, { app, directory, testMode, nativeDesktop });
     this.reason = startupReason(argv);
     this.requestedRevision = argv.find((arg) => arg.startsWith('--dg-startup-revision='))?.slice('--dg-startup-revision='.length);
     this.managed = this.reason === 'codex';
@@ -25,6 +26,8 @@ export class StartupController {
   // 先发布运行状态再启动助手，首次启用联动时不会另开一个管理窗口。
   async start(settings) {
     this.settings = settings;
+    // 独立桌面平台由用户手动启动，无需注册助手或定时写入心跳。
+    if (!this.nativeDesktop) return this.reason === 'manual';
     // 关闭联动或更新注册后迟到的启动请求直接结束，不能绕过用户刚保存的选择。
     if (this.reason !== 'manual') {
       this.config = await this.registration.current();
@@ -61,7 +64,7 @@ export class StartupController {
   async resume() {
     this.managed = false;
     this.absentSince = null;
-    await fs.rm(path.join(this.files, 'pause.json'), { force: true });
+    if (this.nativeDesktop) await fs.rm(path.join(this.files, 'pause.json'), { force: true });
   }
 
   // 用户从托盘打开管理页后可以继续使用账本，不因随后关闭 Codex 而被打断。
@@ -90,7 +93,7 @@ export class StartupController {
 
   // 系统注册成功后才保存偏好，失败时恢复原方式并把错误交给界面。
   save(value, persist) {
-    const next = normalizeSettings(value);
+    const next = normalizeSettings(value, this.nativeDesktop);
     this.queue = this.queue.catch(() => {}).then(async () => {
       const previous = this.settings;
       const changed = next.startupMode !== previous.startupMode;
@@ -140,6 +143,7 @@ export class StartupController {
 
   // 只移除属于本次运行的心跳，重复启动的退出不会干扰已有实例。
   async stop() {
+    if (!this.nativeDesktop) return;
     clearInterval(this.timer);
     while (this.ticking) await new Promise((resolve) => setTimeout(resolve, 20));
     const file = path.join(this.files, 'runtime.json');
@@ -149,6 +153,7 @@ export class StartupController {
 
   // 设置页显示可执行的恢复办法，过期心跳不显示为已连接。
   snapshot() {
+    if (!this.nativeDesktop) return { message: '需要时手动打开龙娘。' };
     if (this.error) return { message: this.error, error: true };
     if (!this.app.isPackaged && !this.testMode) return { message: '自动启动在安装包中生效，开发模式不注册登录项。' };
     if (this.settings?.startupMode === 'manual') return { message: '需要时手动打开龙娘。' };
