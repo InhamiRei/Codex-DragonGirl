@@ -7,6 +7,8 @@ import { normalizeSettings } from '../src/core/settings.js';
 import { startupReason, freshStartupStatus, shouldStopWithHost } from '../src/core/startup-policy.js';
 import { StartupRegistration, readStartupJson, writeStartupJson } from '../src/core/startup-registration.js';
 import { StartupController } from '../src/main/startup.js';
+import { linuxCodexHosts, linuxLaunchPath } from '../src/main/linux-startup.js';
+import { linuxAutostartEntry, LINUX_STARTUP_WATCH } from '../src/core/linux-autostart.js';
 
 // 迁移保留旧用户的选择，新联动必须经过明确保存才启用。
 test('启动设置迁移与显式选项保持一致', () => {
@@ -17,6 +19,70 @@ test('启动设置迁移与显式选项保持一致', () => {
   assert.equal(normalizeSettings({ startupMode: 'codex' }).launchAtLogin, false);
   assert.equal(startupReason(['app', '--dg-startup=codex']), 'codex');
   assert.equal(startupReason(['app']), 'manual');
+});
+
+// Linux 登录项只写指定的 XDG 目录，改为手动后撤掉本应用的入口。
+test('Linux 分别注册登录和 Codex 联动，启动失败可恢复上一项', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-xdg-autostart-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const executable = '/opt/Codex DragonGirl/dragongirl';
+  const calls = [];
+  let fail = false;
+  const registration = new StartupRegistration({ root: directory, directory, configHome: path.join(directory, '配置'),
+    platform: 'linux', executable, applicationVersion: 'test', launch: async (...args) => {
+      if (fail) throw new Error('无法启动测试助手');
+      calls.push(args);
+    } });
+  const login = await registration.configure('login');
+  const loginEntry = await fs.readFile(registration.autostart, 'utf8');
+  assert.ok(loginEntry.includes('Exec="' + executable + '" "--dg-startup=login"'));
+  assert.deepEqual(calls, []);
+  fail = true;
+  await assert.rejects(registration.configure('codex'), /自动启动设置未生效/);
+  assert.deepEqual(await registration.current(), login);
+  assert.equal(await fs.readFile(registration.autostart, 'utf8'), loginEntry);
+  fail = false;
+  const codex = await registration.configure('codex');
+  assert.deepEqual(calls, [[executable, [LINUX_STARTUP_WATCH, '--dg-startup-revision=' + codex.revision]]]);
+  assert.ok((await fs.readFile(registration.autostart, 'utf8')).includes(LINUX_STARTUP_WATCH));
+  await registration.configure('manual');
+  await assert.rejects(fs.access(registration.autostart), { code: 'ENOENT' });
+  const image = path.join(directory, '龙娘便携版.AppImage');
+  assert.equal(linuxLaunchPath(executable, image), image);
+  assert.equal(linuxLaunchPath(executable, 'relative.AppImage'), executable);
+});
+
+// 合法的空格和百分号保持原路径，换行无法伪造新的桌面项字段。
+test('Linux 桌面启动参数转义路径中的特殊字符', () => {
+  const entry = linuxAutostartEntry({ executable: '/opt/龙娘 % "测试"/dragongirl', mode: 'login', revision: 'r' });
+  assert.ok(entry.includes("Exec=\"/opt/龙娘 %% \\\\\"测试\\\\\"/dragongirl\" \"--dg-startup=login\""));
+  assert.throws(() => linuxAutostartEntry({ executable: '/tmp/坏\nExec=other', mode: 'login', revision: 'r' }), /控制字符/);
+});
+
+// 用隔离 proc 快照验证两个官方入口、子进程与复用 PID 的身份。
+test('Linux 只选择同一用户的 Codex 和 ChatGPT 根进程', { skip: process.platform === 'win32' }, async (t) => {
+  const proc = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-linux-proc-'));
+  t.after(() => fs.rm(proc, { recursive: true, force: true }));
+  const uid = (await fs.stat(proc)).uid;
+  for (const [pid, parent, executable, state] of [
+    [12, 1, '/usr/bin/codex', 'S'],
+    [13, 1, '/opt/ChatGPT/chatgpt', 'S'],
+    [14, 13, '/opt/ChatGPT/chatgpt', 'S'],
+    [15, 1, '/tmp/codex-x86_64-unknown-linux-musl', 'S'],
+    [16, 1, '/usr/bin/codex', 'Z'],
+    [17, 1, '/usr/bin/codex-other', 'S'],
+    [21, 20, '/usr/bin/node', 'S'],
+    [22, 21, '/usr/bin/codex', 'S'],
+  ]) {
+    const directory = path.join(proc, String(pid));
+    await fs.mkdir(directory);
+    await fs.symlink(executable, path.join(directory, 'exe'));
+    await fs.writeFile(path.join(directory, 'stat'),
+      [pid, '(主进程 (测试))', state, parent, ...Array(17).fill(0), pid * 100].join(' '));
+  }
+  assert.deepEqual(await linuxCodexHosts(proc, uid), ['12:1200', '13:1300', '15:1500', '22:2200']);
+  assert.deepEqual(await linuxCodexHosts(proc, uid, 20), ['12:1200', '13:1300', '15:1500']);
+  assert.deepEqual(await linuxCodexHosts(proc, uid + 1), []);
 });
 
 // 过期、错误修订、坏快照都不允许触发退出，最小化不等于进程退出。
@@ -121,7 +187,8 @@ test('关闭联动后拒绝迟到的自动启动请求', async (t) => {
 test('用户退出写入暂停，手动重开解除暂停，自动退出不暂停', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-startup-runtime-'));
   const app = { isPackaged: false, quit() {} };
-  const controller = new StartupController({ app, root: directory, directory, testMode: true, argv: ['--dg-startup=codex'] });
+  const controller = new StartupController({ app, root: directory, directory, testMode: true,
+    platform: 'darwin', argv: ['--dg-startup=codex'] });
   t.after(async () => { await controller.stop(); await fs.rm(directory, { recursive: true, force: true }); });
   await writeStartupJson(path.join(directory, 'startup/config.json'), { revision: 'r', mode: 'codex' });
   await writeStartupJson(path.join(directory, 'startup/status.json'), { revision: 'r', updatedAt: Date.now(), hosts: ['10:100', '20:200'] });

@@ -195,6 +195,7 @@ try {
     });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
   }
+  await dashboard.locator('#companion-chooser button').first().waitFor({ state: 'attached' });
   await dashboard.getByRole('button', { name: '陪伴配置', exact: true }).click();
   assert.deepEqual(await menuLabels(), ['祈祷式编程']);
 

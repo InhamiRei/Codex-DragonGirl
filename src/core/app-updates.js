@@ -37,6 +37,8 @@ export function selectUpdate(data, current, platform, arch) {
   const version = tag.replace(/^v/, '');
   const release = { version, page: `${releases}/tag/${tag}`, notes: String(data.body || '').slice(0, 24000),
     published: data.published_at || '', asset: null };
+  // Linux 各安装格式由发布页手动升级，避免将 Debian 包交给 AppImage 用户。
+  if (platform === 'linux' && arch === 'x64') return { ...release, manual: true };
   const assets = Array.isArray(data.assets) ? data.assets : [];
   const formats = platform === 'darwin' && arch === 'arm64' ? [['dmg', 'macOS-arm64.dmg']]
     : platform === 'win32' && arch === 'x64' ? [['setup', 'Windows-x64-Setup.exe'], ['zip', 'Windows-x64.zip']] : [];

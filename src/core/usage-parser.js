@@ -43,10 +43,25 @@ export function parserState() {
     issues: 0,
   };
 }
-// 继承记录按子会话起始序号识别，旧格式还可通过父会话标识和创建时间判断。
+// Codex 为进行中的父轮次补写中断边界时，只带开始时间，不写结束时间、耗时或错误。
+function isForkInterruption(p) {
+  return p.type === 'turn_aborted' && p.reason === 'interrupted'
+    && p.completed_at == null && p.duration_ms == null && p.error == null;
+}
+// 用子代理起始序号、会话创建时间和轮次原始时间识别继承记录。
 export function isInheritedEvent(event, state, timestamp = Date.parse(event?.timestamp)) {
-  return (state.boundary !== null && Number(event?.ordinal) < state.boundary) ||
-    (!!state.parent && timestamp < state.started);
+  if (state.boundary !== null && Number(event?.ordinal) < state.boundary) return true;
+  if (!state.parent) return false;
+  if (timestamp < state.started) return true;
+  if (state.source !== '主任务' || event?.type !== 'event_msg') return false;
+  const p = event?.payload;
+  if (p?.type !== 'task_started' && p?.type !== 'task_complete' && p?.type !== 'turn_aborted') return false;
+  // 旧式分支会重写日志外层时间，协议内部的时间仍是父轮次的原始 Unix 秒数。
+  const occurredAt = p.completed_at ?? p.started_at;
+  if (!Number.isSafeInteger(occurredAt) || occurredAt <= 0) return false;
+  const createdAt = Math.floor(state.started / 1000);
+  // 同秒的真实停止带结束时间，只有补写的中断边界可在同秒认定为继承。
+  return occurredAt < createdAt || (occurredAt === createdAt && isForkInterruption(p));
 }
 // 合法时间戳外的记录不参加日统计，避免被误放到今天。
 export function parseUsageEvent(event, state, homeId) {
@@ -54,7 +69,10 @@ export function parseUsageEvent(event, state, homeId) {
     timestamp = Date.parse(event?.timestamp),
     kind = event?.type;
   if (kind === 'session_meta') {
-    state.thread = String(p.id || p.thread_id || p.session_id || '');
+    const thread = String(p.id || p.thread_id || p.session_id || '');
+    // 旧式分支会在自己的首行后复制父会话元数据，账本需要保留分支的身份和创建时间。
+    if (state.thread && state.parent && thread !== state.thread) return {};
+    state.thread = thread;
     state.session = String(p.session_id || state.thread);
     state.parent = String(p.parent_thread_id || p.forked_from_id || '');
     state.account = p.creator_account_id ? digest(p.creator_account_id) : '';
@@ -81,12 +99,19 @@ export function parseUsageEvent(event, state, homeId) {
   const inherited = isInheritedEvent(event, state, timestamp);
   if (Number.isFinite(timestamp) && !inherited) state.lastAt = Math.max(state.lastAt || 0, timestamp);
   if (p.type === 'task_started') {
-    state.turn = String(p.turn_id || '');
-    if (!inherited) state.status = 'working';
+    if (!inherited) {
+      state.turn = String(p.turn_id || '');
+      state.status = 'working';
+    }
     return {};
   }
   if (TASK_END_EVENTS.includes(p.type)) {
-    if (inherited) return {};
+    if (inherited) {
+      // 同秒复制的开始记录可能先标记为运行中，补写边界只撤销同一父轮次的状态。
+      if (state.parent && state.source === '主任务' && state.status === 'working'
+        && p.turn_id && p.turn_id === state.turn && isForkInterruption(p)) state.status = 'unknown';
+      return {};
+    }
     state.status =
       p.type === 'task_complete' ? 'complete' : p.type === 'turn_aborted' ? 'cancelled' : 'error';
     return {
@@ -147,26 +172,47 @@ export function parseUsageEvent(event, state, homeId) {
     },
   };
 }
-// 费用是明示价格下的 API 等价估算，未知模型保留 null。
-export function estimateCost(row, prices = {}) {
-  const builtin = Object.hasOwn(BUILTIN_PRICES, row.model) ? BUILTIN_PRICES[row.model] : null;
-  const price = Object.hasOwn(prices, row.model) ? { ...builtin, ...prices[row.model] } : builtin;
-  if (!price) return null;
-  if (price.effective && row.time < Date.parse(price.effective)) return null;
+// 用同一条计价路径生成金额与缺价原因，确保账本明细能解释汇总金额。
+export function priceUsage(row, prices = {}) {
+  const history = Object.hasOwn(BUILTIN_PRICES, row.model) ? BUILTIN_PRICES[row.model] : null;
+  const custom = Object.hasOwn(prices, row.model) ? prices[row.model] : null;
+  if (!history && !custom) {
+    if (row.model === 'codex-auto-review') return { amount: null, reason: 'auto-review' };
+    if (!row.model || row.model === '未知模型') return { amount: null, reason: 'missing-model' };
+    return { amount: null, reason: 'missing-price' };
+  }
+  // 选择请求发生时的历史费率。指定了生效日期的用户费率仍只覆盖生效后的用量。
+  const builtin = history?.find((rate) =>
+    row.time >= Date.parse(rate.effective) && (!rate.until || row.time < Date.parse(rate.until)),
+  );
+  const price = custom ? { ...(builtin || history?.at(-1)), ...custom } : builtin;
+  if (!price || (custom?.effective && row.time < Date.parse(custom.effective))) {
+    return { amount: null, reason: 'price-period' };
+  }
+  const long = price.longThreshold && row.input_tokens > price.longThreshold;
+  const fast = row.tier === 'priority' || row.tier === 'fast';
+  // 已知档位按各自上线日期核对，自定义快速倍率可以覆盖内置规则。
+  const tierFrom = row.tier === 'ultrafast'
+    ? price.ultrafastFrom
+    : fast && custom?.fast === undefined
+      ? (long && price.fastLongFrom) || price.fastFrom
+      : undefined;
+  if (tierFrom && row.time < tierFrom) return { amount: null, reason: 'tier-price' };
   // 按用量发生的时间计算极速优惠，过期后查看历史仍使用当时的倍率。
   const promotion = price.ultrafastPromotion;
   const ultrafast = promotion && row.time < promotion.endsAt ? promotion.multiplier : price.ultrafast;
+  // 默认选择和缺失记录允许按标准档估算，明确记录的其他档位需要适用费率。
+  const standard = !row.tier || ['unknown', 'auto', 'default', 'standard'].includes(row.tier);
   const multiplier =
     row.tier === 'ultrafast'
       ? ultrafast
-      : ['priority', 'fast'].includes(row.tier)
+      : fast
         ? price.fast
         : row.tier === 'flex'
           ? price.flex
-          : 1;
-  if (multiplier === undefined) return null;
-  const long = price.longThreshold && row.input_tokens > price.longThreshold;
-  return (
+          : standard ? 1 : undefined;
+  if (multiplier === undefined) return { amount: null, reason: 'tier-price' };
+  const amount =
     ((Math.max(0, row.input_tokens - row.cached_input_tokens - row.cache_write_input_tokens) *
       price.input *
       (long ? 2 : 1) +
@@ -174,6 +220,10 @@ export function estimateCost(row, prices = {}) {
       row.cache_write_input_tokens * (price.cacheWrite || price.input) * (long ? 2 : 1) +
       row.output_tokens * price.output * (long ? 1.5 : 1)) /
       1e6) *
-    (multiplier ?? 1)
-  );
+    (multiplier ?? 1);
+  return { amount, reason: null };
+}
+// 保留直接查询金额的接口，无法估算时返回 null。
+export function estimateCost(row, prices = {}) {
+  return priceUsage(row, prices).amount;
 }

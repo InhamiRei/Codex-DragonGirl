@@ -89,7 +89,8 @@ export class Companion {
     this.lastCharacterVisibility = null;
     this.character = null;
     this.visible = true;
-    this.loopingSignature = null;
+    // 角色以独立桌面状态初始化，首次确认同一模式时保留用户已经开始的手势。
+    this.followMode = false;
     this.suppressedByFollow = initiallySuppressed;
     this.bubbleVisible = false;
     this.dialogueCounts = new Map();
@@ -109,6 +110,7 @@ export class Companion {
       horizontal: 'left',
       tailX: 152,
     };
+    this.loopingSignature = null;
     this.stopping = false;
   }
 

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Monitor } from '../src/main/monitor.js';
 import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE } from '../src/core/rpc.js';
 import { normalizeSettings } from '../src/core/settings.js';
+import { supportsNativeDesktop } from '../src/core/platform.js';
 
 // 可控的完成信号让并发测试无需依赖网络速度或固定等待时间。
 function gate() {
@@ -17,7 +18,7 @@ function gate() {
 }
 
 // 让系统真实返回 ENOENT，覆盖没有 exit 事件的启动失败；旧桥的迟到快照不能恢复旧窗口。
-test('窗口桥启动失败只失效一次并安排重连，迟到的快照不会复活宿主', async (t) => {
+test('窗口桥启动失败只失效一次并安排重连，迟到的快照不会复活宿主', { skip: !supportsNativeDesktop() }, async (t) => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-bridge-missing-'));
   t.after(() => fs.rm(folder, { recursive: true, force: true }));
   const monitor = new Monitor(folder, { testMode: true });

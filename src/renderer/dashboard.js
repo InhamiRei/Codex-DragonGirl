@@ -6,6 +6,7 @@ import { SoundEngine } from './audio.js';
 import { dayKey, midnight, nextDay, formatterForZone } from '../shared/time.js';
 import { activityCalendar, activityLevel } from '../shared/activity.js';
 import { CHARACTERS } from '../shared/characters.js';
+import { PRICE_DATE } from '../shared/pricing.js';
 import { AccountTestsView } from './account-tests.js';
 import { CompanionConfigView } from './companion-config.js';
 import { bindAppUpdates } from './app-updates.js';
@@ -84,6 +85,16 @@ function money(value) {
   const amount = value * (cny ? state.settings.exchangeRate : 1);
   const format = Math.abs(amount) >= 10000 ? compactMoney : standardMoney;
   return `${format.format(amount)} ${cny ? '元' : '美元'}`;
+}
+// 覆盖率以 Tokens 为分母，空账本与尚未读完的账本分别提示。
+function pricingCoverage(data) {
+  if (!data) return '正在读取本机记录';
+  if (!data.total) return '当前没有用量';
+  const coverage = Math.round(data.coverage * 100);
+  // 有用量缺失或仅覆盖极小一部分时，避免百分比四舍五入成 100% 或 0%。
+  const displayed = coverage === 100 && data.pricedTokens < data.total ? '>99'
+    : coverage === 0 && data.pricedTokens > 0 ? '<1' : coverage;
+  return `定价覆盖 ${displayed}%`;
 }
 // 绝对日期和倒计时同时展示，不把计时器结束当作后台已恢复额度。
 function resetText(time) {
@@ -545,7 +556,7 @@ function renderOverview() {
       today?.input ? `${Math.round((today.cached / today.input) * 100)}%` : '—',
       '缓存读取 / 全部输入',
     ],
-    ['今日参考费用', money(today?.cost), `定价覆盖 ${Math.round((today?.coverage || 0) * 100)}%`],
+    ['今日 API 参考费用', today?.total ? money(today.cost) : '—', pricingCoverage(today)],
   ]);
   renderAccounts(instances);
   chart($('#overview-chart'), state.summary?.daily, 14);
@@ -725,8 +736,9 @@ function renderReport() {
       `输出 ${compact(report.output)} · 缓存 ${compact(report.cached)}`,
     ],
     ['推理 Tokens', compact(report.reasoning), '包含在输出中，不重复累加'],
-    ['参考费用', money(report.cost), `定价覆盖 ${Math.round(report.coverage * 100)}%`],
+    ['API 参考费用', report.total ? money(report.cost) : '—', pricingCoverage(report)],
   ]);
+  renderPricingDetails();
   renderActivity();
   const models = $('#model-bars');
   models.replaceChildren();
@@ -744,6 +756,32 @@ function renderReport() {
     models.append(row);
   }
   renderThreads();
+}
+// 缺价明细沿用账本筛选，并保留完整模型名、Token 数和用量日期。
+function renderPricingDetails() {
+  const descriptions = {
+    'auto-review': '自动审核缺少适用的 API 单价',
+    'missing-model': '日志未记录模型',
+    'missing-price': '缺少模型单价',
+    'price-period': '该日期缺少适用价格',
+    'tier-price': '该运行速度缺少适用价格',
+  };
+  const details = $('#pricing-details');
+  details.hidden = !report.unpriced.length;
+  const rows = document.createDocumentFragment();
+  for (const entry of report.unpriced) {
+    const row = node('tr');
+    const model = node('td', '', entry.model || '未知模型');
+    model.title = model.textContent;
+    row.append(
+      model,
+      node('td', '', descriptions[entry.reason]),
+      node('td', 'numeric', entry.tokens.toLocaleString('zh-CN')),
+      node('td', '', entry.firstDay === entry.lastDay ? entry.firstDay : `${entry.firstDay} 至 ${entry.lastDay}`),
+    );
+    rows.append(row);
+  }
+  $('#pricing-rows').replaceChildren(rows);
 }
 // 搜索只展示项目名与会话标识，账本从不存储提示词或模型回答。
 function renderThreads() {
@@ -769,6 +807,10 @@ function renderThreads() {
       name = node('td', '', `${t.parent ? '↳ ' : ''}${t.project.split('/').pop() || '未记录项目'}`);
     name.title = t.project;
     name.append(node('small', 'thread-sub', t.thread.slice(0, 18)));
+    // 同一会话可能同时有已估算与未估算的请求，金额只代表已覆盖部分。
+    const cost = node('td', '', t.pricedTokens ? t.cost.toFixed(4) : '未定价');
+    if (t.pricedTokens > 0 && t.pricedTokens < t.tokens)
+      cost.append(node('small', 'thread-sub', '部分估算'));
     row.append(
       name,
       node(
@@ -782,7 +824,7 @@ function renderThreads() {
       node('td', '', t.source),
       node('td', '', compact(t.tokens)),
       node('td', '', compact(subtree(t, threadChildren))),
-      node('td', '', t.pricedTokens ? t.cost.toFixed(4) : '未定价'),
+      cost,
       node('td', '', new Date(t.lastAt).toLocaleDateString('zh-CN')),
     );
     body.append(row);
@@ -814,7 +856,7 @@ function fillSettings(settings) {
   updateSelect(
     '#selected-home',
     state.instances.map((i) => [i.home, instanceLabel(i, state.settings)]),
-    '自动跟随前台实例',
+    state.nativeDesktop ? '自动跟随前台实例' : '自动选择实例',
   );
   form.elements.selectedHome.value = draft.selectedHome;
   form.elements.scale.value = appearance?.scale || 1;
@@ -824,7 +866,7 @@ function fillSettings(settings) {
     ? '已获得窗口信息权限。'
     : '跟随异常时可检查权限，统计功能仍可使用。';
   if (activeTab === 'settings' && activeSettingsTab === 'sound') renderSoundSettings();
-  void refreshStartupStatus();
+  if (state.startupSupported) void refreshStartupStatus();
   renderInstanceSettings();
   renderPrices();
   syncSelects(form);
@@ -985,10 +1027,17 @@ function action(id, callback) {
 }
 // 初始化事件只注册一次，后续实时推送不重建导航监听。
 async function start() {
+  // 价格核对日期取自内置价目表，随规则更新自动反映到偏好设置。
+  $('#price-date').textContent = `内置费率核对于 ${PRICE_DATE}。`;
   // 偏好设置和角色切换菜单共用同一份内置角色列表。
   $('#character-id').replaceChildren(...CHARACTERS.map(({ id, name }) => new Option(name, id)));
   enhanceSelects();
   state = await call('snapshot');
+  // 仅展示当前系统可执行的窗口跟随和启动选项。
+  for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
+  $('#startup-setting').hidden = !state.startupSupported;
+  if (state.startupSupported && !state.nativeDesktop)
+    $('#startup-description').textContent = '登录后等待 Codex CLI 或 ChatGPT 桌面版。龙娘会静默出现，并留在独立桌面。';
   // 共享侧栏读取实际运行版本，使五个页面上的显示一致。
   $('#app-version').textContent = `v${state.appVersion}`;
   bindAppUpdates(bridge, call);

@@ -8,10 +8,14 @@ export function homeId(home) {
   return createHash('sha256').update(home).digest('hex').slice(0, 20);
 }
 // 自动发现默认、Cockpit 注册表、Cockpit 目录和用户手动添加的任意数量实例。
-export async function discoverHomes(settings, processes = [], userHome = os.homedir()) {
+export async function discoverHomes(settings, processes = [], userHome = os.homedir(), configuredHome) {
+  const defaultHome = path.join(userHome, '.codex');
   const candidates = new Map([
-    [path.join(userHome, '.codex'), { name: '默认 Codex', origin: '默认目录' }],
+    [defaultHome, { name: '默认 Codex', origin: '默认目录' }],
   ]);
+  // 图形会话显式指定的 Codex 目录也可读取，默认目录仍保留供切换。
+  if (typeof configuredHome === 'string' && path.isAbsolute(configuredHome) && configuredHome !== defaultHome)
+    candidates.set(configuredHome, { name: '当前 Codex', origin: '环境变量' });
   const cockpit = path.join(userHome, '.cockpit_tools');
   try {
     const registry = JSON.parse(await fs.readFile(path.join(cockpit, 'codex_instances.json'), 'utf8'));

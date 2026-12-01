@@ -234,6 +234,22 @@
                 </div>
               </div>
             </article>
+            <article id="pricing-details" class="panel" hidden>
+              <div class="panel-heading"><h2>未估算用量</h2></div>
+              <div class="table-scroll">
+                <table aria-label="未估算用量明细">
+                  <thead>
+                    <tr>
+                      <th scope="col">模型</th>
+                      <th scope="col">原因</th>
+                      <th scope="col" class="numeric">Tokens</th>
+                      <th scope="col">用量日期</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pricing-rows"></tbody>
+                </table>
+              </div>
+            </article>
           </section>
           <section id="account-tests" class="view" hidden>
             <div class="test-toolbar">
@@ -298,7 +314,7 @@
                       <p>调整龙娘的显示方式、大小与交互。</p>
                     </div>
                   </div>
-                  <div class="setting-row">
+                  <div class="setting-row" data-native-desktop>
                     <div class="setting-copy">
                       <label for="display-mode">显示方式</label>
                       <p>跟随应用窗口，或固定在桌面上。</p>
@@ -321,7 +337,7 @@
                       </select>
                     </div>
                   </div>
-                  <div class="setting-row">
+                  <div class="setting-row" data-native-desktop>
                     <div class="setting-copy">
                       <label for="multiple-pets">多实例角色</label>
                       <p>为每个运行实例显示一只龙娘。</p>
@@ -475,10 +491,10 @@
                       />
                     </div>
                   </div>
-                  <div class="setting-row">
+                  <div class="setting-row" id="startup-setting">
                     <div class="setting-copy">
                       <label for="startup-mode">启动方式</label>
-                      <p>随 Codex 启动时自动出现，完全退出 Codex 后收起；自动启动不弹管理窗口。</p>
+                      <p id="startup-description">随 Codex 启动时自动出现，完全退出 Codex 后收起；自动启动不弹管理窗口。</p>
                       <p id="startup-status" role="status"></p>
                     </div>
                     <div class="setting-control">
@@ -508,7 +524,7 @@
                       ><button type="button" id="reset-character">使用内置角色</button>
                     </div>
                   </div>
-                  <div class="setting-row">
+                  <div class="setting-row" data-native-desktop>
                     <div class="setting-copy">
                       <span class="setting-label">窗口权限</span>
                       <p id="permission-status">窗口跟随需要读取应用窗口信息。</p>
@@ -881,8 +897,8 @@
                   </div>
                   <div id="price-list"></div>
                   <p class="panel-note">
-                    未设置的模型沿用内置价格；未知价格保持空缺。内置价格核对日期为 2026 年 10 月 28
-                    日，参考费用不等于订阅账单。
+                    内置费率按用量发生日期匹配，缺少费率的用量保留待估算。
+                    <span id="price-date"></span>
                   </p>
                 </article>
               </section>
