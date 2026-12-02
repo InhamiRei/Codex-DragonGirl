@@ -4,8 +4,8 @@ import { dragonOutfit } from '../shared/dragon-gear.js';
 
 // 圈出耳尖、呆毛和发梢的局部动作范围，支点藏在发束接合处。
 const PATCHES = [
-  { x: 0, y: 605, width: 190, height: 240, vertical: true, drive: 0, weight: earWeight, left: true },
-  { x: 1175, y: 691, width: 155, height: 225, vertical: true, drive: 0, weight: earWeight, left: false },
+  { x: 0, y: 605, width: 190, height: 240, vertical: true, drive: 0, weight: leftEarWeight },
+  { x: 1106, y: 700, width: 224, height: 234, vertical: true, drive: 0, weight: rightEarWeight },
   { x: 558, y: 0, width: 376, height: 224, drive: 1, weight: cowlickWeight },
   { x: 0, y: 858, width: 148, height: 182, drive: 2, weight: lockWeight, left: true, pivot: [105, 914] },
   { x: 1218, y: 934, width: 112, height: 162, drive: 3, weight: lockWeight, left: false, pivot: [1254, 1002] },
@@ -21,6 +21,8 @@ const REBOUND_DURATION = 950;
 const EAR_TAP_CYCLE = 240;
 const EAR_TAP_AMPLITUDES = [34, 28];
 const HEART_EAR_OFFSET = 43;
+// 每个逻辑像素至少保留两份采样，避免低像素密度下先缩图再变形抹淡细线。
+const MIN_MOTION_SCALE = 2;
 const MAX_COWLICK_SHIFT = 22;
 // 双耳和呆毛按位移判断是否归零，发尖按旋转角判断。
 const SHIFT_MINIMUMS = [0.01, 0.01, 0.00015, 0.00015];
@@ -40,11 +42,20 @@ function earTapOffset(age, from) {
   return carry - EAR_TAP_AMPLITUDES[cycle] * Math.sin(phase * Math.PI * 2) * Math.sin(phase * Math.PI) ** 2;
 }
 
-// 越靠近耳尖越灵活，贴近耳根或超出耳区时保持原图轮廓。
-function earWeight(x, y, left) {
-  const tip = left ? (181 - x) / 176 : (x - 1180) / 150;
-  const centerY = left ? 734 - x * 0.04 : 820 - (EYE_ARTWORK.width - x) * 0.29;
+// 左耳沿短耳根逐渐抬起，上下逐步接回原画。
+function leftEarWeight(x, y) {
+  const tip = (181 - x) / 176;
+  const centerY = 734 - x * 0.04;
   return smooth(tip) * (1 - smooth((Math.abs(y - centerY) - 35) / 53));
+}
+
+// 右耳下缘较长，沿耳根到耳尖按直线分配位移，保留描线原有的弧度。
+function rightEarWeight(x, y) {
+  const fromRoot = x - 1110;
+  const tilt = Math.max(0, Math.min(1, fromRoot / 215));
+  // 耳线上下留出完整的取样范围，在头饰和下方发束里逐渐接回原画。
+  const upper = 750 + fromRoot * 0.11;
+  return tilt * smooth((y - upper + 45) / 45) * smooth((934 - y) / 64);
 }
 
 // 给角和发根留出固定边界，呆毛尖只在两个角之间小幅横摆。
@@ -210,8 +221,9 @@ export class DragonMotion {
     }
     this.enabled = true;
     this.pressed = pressed;
-    // 表情按原生像素合成，待机按同一显示矩形取整，交接时底图对齐到相同的像素网格。
-    const scale = Math.min(window.devicePixelRatio, imageWidth / model.rect.width, imageHeight / model.rect.height);
+    // 先在较密的像素网格上移动耳尖和发梢，再由窗口缩回显示尺寸。表情沿用原生像素。
+    const scale = Math.min(Math.max(MIN_MOTION_SCALE, window.devicePixelRatio),
+      imageWidth / model.rect.width, imageHeight / model.rect.height);
     const width = nativeResolution ? imageWidth : Math.max(2, Math.round(model.rect.width * scale));
     const height = nativeResolution ? imageHeight : Math.max(2, Math.round(model.rect.height * scale));
     if (image !== this.image || width !== this.width || height !== this.height) {

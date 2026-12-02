@@ -65,11 +65,11 @@ Windows 请保留解压后的整个文件夹，程序需要旁边的运行时文
 
 ```sh
 # Ubuntu / Debian 系
-sudo apt install ./Codex-DragonGirl-1.8.9-Linux-x64.deb
+sudo apt install ./Codex-DragonGirl-1.8.10-Linux-x64.deb
 
 # AppImage 便携版
-chmod +x ./Codex-DragonGirl-1.8.9-Linux-x64.AppImage
-./Codex-DragonGirl-1.8.9-Linux-x64.AppImage
+chmod +x ./Codex-DragonGirl-1.8.10-Linux-x64.AppImage
+./Codex-DragonGirl-1.8.10-Linux-x64.AppImage
 ```
 
 Linux 支持独立桌面、角色互动、额度气泡、本机用量和任务提醒。额度查询使用已安装并登录的 Codex CLI。Wayland 会话使用 XWayland 运行龙娘。窗口跟随适用于 Windows 和 macOS。托盘图标取决于桌面环境，重复打开龙娘可以呼出已有实例的管理窗口。
@@ -199,9 +199,11 @@ npm run package:mac
 npm run verify:package
 ```
 
-声音测试使用隔离目录中的原声音效；首次运行测试前需准备上述音效缓存。构建输出位于 `output/`，测试报告位于 `.artifacts/`，两者均不进入源码仓库。Windows Actions 验证原生窗口、统计和解压后的独立应用，并保留构建产物。
+声音测试使用隔离目录中的原声音效，首次运行测试前需准备上述音效缓存。本机构建输出位于 `output/`，测试报告位于 `.artifacts/`。
 
-发版用 `npm version <版本号> --no-git-tag-version` 同步应用与锁文件。侧栏读取实际运行的版本，打包核对包内元数据，成品验收再启动应用核对侧栏。把同一版本的 Windows Setup、便携 ZIP、macOS DMG 和 ZIP、Linux Debian 包和 AppImage 上传到草稿 Release，再以 `v<版本号>` 标签发布为最新正式版。Windows 和 Linux 的 CI 各自构建并验证安装包，公开发布由维护者执行。
+发版用 `npm version <版本号> --no-git-tag-version` 同步应用与锁文件。在 GitHub Actions 运行「三端发布包」，或推送 `codex/release-v*` 打包分支。工作流从同一个提交并行构建 Windows x64、Linux x64 和 Apple 芯片版 macOS。macOS CI 校验 DMG、ZIP、签名、架构和内容，完整桌面交互可在本机用 `npm run verify:package` 验收。
+
+下载通过版本和 SHA-256 校验的 `Release` 产物，将其中的 6 个安装包上传到草稿 Release，再由维护者以 `v<版本号>` 标签发布。构建清单与验收报告保存在 Actions 的平台产物里。
 
 `verify:project` 串行检查语法、单元测试和当前系统的桌面功能，覆盖窗口跟随、启动、位置恢复、声音、气泡、视线、眨眼、开心、伤心、菜单和账号测智。性能回归检查重复推送不重建未变化的卡片、图表和托盘菜单，以及常驻气泡和账号运行状态的及时更新。汇总报告与各项日志位于 `.artifacts/project-audit/`，任意检查失败会返回非零退出码。
 
