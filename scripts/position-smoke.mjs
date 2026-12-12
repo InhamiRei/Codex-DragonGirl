@@ -115,6 +115,11 @@ async function verifyDashboardWindow() {
   assert.equal(result.same, true);
   assert.ok(result.minimum[0] <= result.area.width && result.minimum[1] <= result.area.height);
   assert.ok(result.bounds.width <= result.area.width && result.bounds.height <= result.area.height);
+  if (process.platform === 'win32') {
+    const { bounds: b, area: a } = result;
+    assert.ok(b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height,
+      '缩放后窗口边框超出工作区 ' + JSON.stringify({ bounds: b, area: a }));
+  }
   // 用实际渲染的按钮验证窄窗底部仍能保存；只看原生窗口的宽高会漏掉内容裁切。
   const smallPage = application.windows().find(view => !view.isClosed() && view.url().endsWith('/dashboard.html'));
   await smallPage.locator('.main-nav [data-tab="settings"]').click();
@@ -131,6 +136,31 @@ async function verifyDashboardWindow() {
     const win = globalThis.__dragonGirlApp.dashboard.window;
     return win.isVisible() && !win.isMinimized();
   }), '从托盘再次打开后管理窗口仍在最小化');
+}
+
+// 加载尚未结束时关闭并连点重开，不能误报启动失败，也不能把重开请求交给即将销毁的窗口。
+async function verifyInterruptedOpen() {
+  const result = await application.evaluate(async ({ BrowserWindow }) => {
+    const { dashboard } = globalThis.__dragonGirlApp;
+    const previous = dashboard.window;
+    const closed = new Promise(resolve => previous.once('closed', resolve));
+    previous.close();
+    await closed;
+    const loading = dashboard.open();
+    const first = dashboard.window;
+    first.close();
+    await Promise.all([loading, dashboard.open(), dashboard.open()]);
+    const current = dashboard.window;
+    const visible = current?.isVisible();
+    current.once('close', event => event.preventDefault());
+    current.close();
+    await dashboard.open();
+    return {
+      closed: first.isDestroyed(), visible, reused: dashboard.window === current && current.isVisible(),
+      count: BrowserWindow.getAllWindows().filter(win => win.webContents.getURL().endsWith('/dashboard.html')).length,
+    };
+  });
+  assert.deepEqual(result, { closed: true, visible: true, reused: true, count: 1 });
 }
 
 // 只终止隔离测试窗口的渲染器，必须回到同一个原生窗口，并保留用户选择的显隐状态。
@@ -222,11 +252,12 @@ try {
   assert.deepEqual(await offset(), { x: 1, y: 1 });
   await verifySharedHome();
   await verifyDashboardWindow();
+  await verifyInterruptedOpen();
   await verifyRendererRecovery();
   await fs.mkdir(path.join(root, '.artifacts'), { recursive: true });
   const report = { passed: true, checks: ['旧偏好草稿不覆盖新位置', '重启恢复跟随锚点与真实摆放', '拖动后立即退出仍保存', '重启后九段内置音效可用且没有下载',
     '跟随拖动保留独立桌面位置、慢保存期间不跳回、菜单重置可重启恢复', '同账户多进程切走前台后跟随原宿主',
-    '小屏管理页、连点托盘及最小化后重新打开', '角色、气泡和管理页渲染器异常后原窗恢复，保留主动隐藏'] };
+    '小屏管理页、连点托盘及最小化后重新打开', '管理页加载中关闭并立即重开、取消关闭', '角色、气泡和管理页渲染器异常后原窗恢复，保留主动隐藏'] };
   await fs.writeFile(path.join(root, '.artifacts/position-report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {

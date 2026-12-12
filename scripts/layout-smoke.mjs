@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { languageFor, languageOptions } from '../src/core/locales.js';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-layout-'));
 const binary = process.env.DRAGONGIRL_TEST_BINARY;
 const screenshots = process.env.DRAGONGIRL_LAYOUT_SCREENSHOTS;

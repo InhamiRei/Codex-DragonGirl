@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron } from 'playwright';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-snow-'));
 const artifacts = path.join(root, '.artifacts/snow-settings');
 const binary = process.env.DRAGONGIRL_TEST_EXECUTABLE;
@@ -117,17 +117,45 @@ async function cycle(count) {
     document.querySelector('.sidebar-snow').hidden && !window.snowAudit.timers, mounts + count);
 }
 
-// 检查禁用后和隐藏期间的实际动画回调数。
+// 窗口可见时，检查禁用动效后没有新的动画回调。
 async function assertStopped() {
-  // 由测试进程轮询，后台页面自身的计时器可能已被系统节流。
-  const deadline = Date.now() + 5000;
-  while (await page.evaluate(() => window.snowAudit.timers > 0)) {
-    assert.ok(Date.now() < deadline, '飘雪计时器未停止');
-    await delay(50);
-  }
+  await page.waitForFunction(() => window.snowAudit.timers === 0, null, { timeout: 5000 });
   const first = await page.evaluate(() => window.snowAudit.frames);
   await delay(1200);
   assert.equal(await page.evaluate(() => window.snowAudit.frames), first);
+}
+
+// Windows 可能挂起整个隐藏页面，等它回答再 show 会互相等待。
+// 在应用处理完可见性消息后记录帧数，由测试进程恢复窗口，再读取结果。
+async function verifyVisibility(minimize) {
+  await page.evaluate(() => {
+    const states = window.snowVisibility = {};
+    window.stopVisibilityAudit = window.dragonGirl.onDashboardVisibility(visible => {
+      const { frames, timers } = window.snowAudit;
+      if (!visible) states.hidden ??= { frames, timers };
+      else if (states.hidden) states.restored ??= { frames, timers };
+    });
+  });
+  await app.evaluate((_, minimize) => {
+    const win = globalThis.__dragonGirlApp.dashboard.window;
+    if (minimize) win.minimize(); else win.hide();
+  }, minimize);
+  await delay(1200);
+  const hidden = await app.evaluate((_, minimize) => {
+    const win = globalThis.__dragonGirlApp.dashboard.window;
+    const stopped = minimize ? win.isMinimized() : !win.isVisible();
+    if (minimize) win.restore(); else win.show();
+    return stopped;
+  }, minimize);
+  assert.ok(hidden, '管理窗口未隐藏或最小化');
+  await page.waitForFunction(() => !document.hidden && window.snowAudit.timers === 1 &&
+    window.snowAudit.frames > window.snowVisibility.restored?.frames, null, { timeout: 5000 });
+  const states = await page.evaluate(() => {
+    window.stopVisibilityAudit();
+    return window.snowVisibility;
+  });
+  assert.equal(states.hidden.timers, 0);
+  assert.equal(states.restored.frames, states.hidden.frames, '窗口不可见期间仍在绘制飘雪');
 }
 
 // 记录相邻两帧的真实绘制参数，核对切档只改变位移，同一批雪花的半径和数量保持一致。
@@ -248,15 +276,10 @@ try {
 
   await save(true, 'fast', 'crystals');
   // Playwright 会模拟前台焦点，恢复原生可见性后再验证真实的隐藏窗口。
-  await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-  await app.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.hide());
-  await assertStopped();
-  await app.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.show());
-  await page.waitForFunction(() => !document.hidden && window.snowAudit.timers === 1);
-  await app.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.minimize());
-  await assertStopped();
-  await app.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.restore());
   await page.waitForFunction(() => window.snowAudit.timers === 1);
+  await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await verifyVisibility(false);
+  await verifyVisibility(true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.waitForFunction(() => window.snowAudit.timers === 0);
   await assertStopped();

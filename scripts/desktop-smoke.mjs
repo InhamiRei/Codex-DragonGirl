@@ -8,7 +8,7 @@ import { BUBBLE_FRAME, BUBBLE_SIZE } from '../src/shared/geometry.js';
 import { dialogueLine } from '../src/shared/dialogue.js';
 import { quotaDisplayWindows } from '../src/shared/presentation.js';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'dragongirl-desktop-'));
 const artifacts = path.join(root, '.artifacts');
 await fs.mkdir(artifacts, { recursive: true });

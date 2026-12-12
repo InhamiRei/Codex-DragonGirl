@@ -10,7 +10,7 @@ import { RELEASE_DATES } from '../src/shared/release-dates.js';
 import { DASHBOARD_THEMES } from '../src/shared/dashboard-theme.js';
 import { readReleaseVersion } from './release-payload.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const version = await readReleaseVersion(root);
 const [[previousVersion, previousDate]] = RELEASE_DATES;
 const previousTag = 'v' + previousVersion;

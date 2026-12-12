@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dialogueLine } from '../src/shared/dialogue.js';
 import { dayKey, midnight } from '../src/shared/time.js';
-const root = fileURLToPath(new URL('../', import.meta.url)),
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url))),
   temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-app-')),
   user = path.join(temp, 'user'),
   data = path.join(temp, 'data');
@@ -134,6 +134,19 @@ async function verifySettingsActionColumn(width) {
   }
 }
 
+// setSize 调整的是含原生边框的外框，页面视口需与实际内容区比较。
+async function resizeDashboard(size) {
+  const { outer, content } = await application.evaluate((_, size) => {
+    const window = globalThis.__dragonGirlApp.dashboard.window;
+    window.setSize(...size);
+    return { outer: window.getSize(), content: window.getContentSize() };
+  }, size);
+  assert.ok(outer.every((value, i) => Math.abs(value - size[i]) < 4), '管理窗口未调整到验收尺寸');
+  await until(() => page.evaluate(([width, height]) => innerWidth === width && innerHeight === height, content),
+    '管理页视口与原生窗口内容区不一致');
+  return content;
+}
+
 // 在宽窄窗口中检查导航、设置行与弹层，覆盖用户反馈的对齐和定位问题。
 async function verifyLayout() {
   await page.locator('.main-nav [data-tab="settings"]').click();
@@ -142,14 +155,7 @@ async function verifyLayout() {
     [1160, 820],
     [1440, 900],
   ]) {
-    await application.evaluate(
-      (_, size) => globalThis.__dragonGirlApp.dashboard.window.setSize(...size),
-      size,
-    );
-    await until(
-      () => page.evaluate((width) => Math.abs(window.innerWidth - width) < 4, size[0]),
-      '窗口没有调整到验收尺寸',
-    );
+    await resizeDashboard(size);
     await verifySettingsActionColumn(size[0]);
     await page.locator('[data-settings-tab="appearance"]').click();
     const geometry = await page.evaluate(() => {
@@ -306,22 +312,18 @@ async function verifyAccountHeader() {
 async function verifyAccountHeaderWidths() {
   const first = page.locator('.account').first().locator('.reset-credits'), tooltip = page.locator('#chart-tooltip');
   for (const size of [[880, 660], [1160, 820], [1440, 900]]) {
-    await application.evaluate((_, size) => {
-      const window = globalThis.__dragonGirlApp.dashboard.window;
-      window.setSize(...size);
-      window.focus();
-    }, size);
-    await until(() => page.evaluate((width) => Math.abs(innerWidth - width) < 4, size[0]), '账户卡片窗口未调整');
+    const [width, height] = await resizeDashboard(size);
+    await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.focus());
     await page.evaluate(() => { document.getElementById('content-scroll').scrollTop = 0; });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('.account-head, .account-meta')].some((element) => element.scrollWidth > element.clientWidth + 1)), false, '账户卡片顶部信息出现横向溢出');
-    await page.mouse.move(size[0] - 20, 40);
+    await page.mouse.move(width - 20, 40);
     await hoverHint(first, '调整窗口后重置卡悬停未显示详情');
     const bounds = await tooltip.boundingBox();
-    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size[0] && bounds.y + bounds.height <= size[1], '重置卡提示超出窗口');
+    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height, '重置卡提示超出窗口');
     if (size[0] === 880)
       await page.screenshot({ animations: 'disabled', path: path.join(root, '.artifacts/accounts-header-narrow.png') });
-    await page.mouse.move(size[0] - 20, 40);
+    await page.mouse.move(width - 20, 40);
   }
   await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.setSize(1160, 820));
 }
@@ -347,13 +349,18 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 `, { mode: 0o755 });
   for (const [index, home] of homes.entries())
     await fs.writeFile(path.join(home, 'fixture.json'), JSON.stringify({ fail: index === 3 }));
-  await application.evaluate((_, appPath) => {
+  await application.evaluate((_, { appPath, node, executable }) => {
     const m = globalThis.__dragonGirlApp.monitor;
     clearInterval(m.scanTimer);
+    // Windows 不执行脚本首行的解释器声明。显式运行临时脚本，避免回退到机器上的 CLI。
+    if (node) {
+      const read = m.accountReader;
+      m.accountReader = (home, options) => read(home, { ...options, executable: node, prefixArgs: [executable] });
+    }
     m.processes = m.instances.map((i) => ({ home: i.home, pid: 9000, appPath, windows: [] }));
     const limited = m.instances.at(-1);
     m.readings.set(limited.id, { ...m.readings.get(limited.id), error: '查询被限流，稍后自动重试', attemptedAt: Date.now(), retryMs: 300000 });
-  }, fixtureApp);
+  }, { appPath: fixtureApp, node: process.platform === 'win32' ? process.execPath : null, executable });
   // 新增四十个会话，其中最后一个位于第三页，用于验证跨页搜索和尾页边界。
   for (let index = 0; index < 40; index++) {
     const timestamp = new Date(Date.UTC(2026, 0, 1 + index * 7, 2)).toISOString();
@@ -412,8 +419,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   assert.match(await page.locator('#activity-summary').textContent(), /按周累计/);
   await page.locator('[data-activity-mode="daily"]').click();
   for (const size of [[880, 660], [1160, 820], [1440, 900]]) {
-    await application.evaluate((_, size) => globalThis.__dragonGirlApp.dashboard.window.setSize(...size), size);
-    await until(() => page.evaluate((width) => Math.abs(innerWidth - width) < 4, size[0]), '账本验收窗口未调整');
+    await resizeDashboard(size);
     assert.equal(await page.evaluate(() => {
       const el = document.getElementById('content-scroll');
       return el.scrollWidth > el.clientWidth + 1;
@@ -1356,8 +1362,7 @@ async function verifyDashboard() {
         .then((n) => n === 5),
     '全部会话筛选未恢复',
   );
-  await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.setSize(880, 660));
-  await until(() => page.evaluate(() => Math.abs(innerWidth - 880) < 4), '窄窗口未就绪');
+  await resizeDashboard([880, 660]);
   assert.equal(
     await page.evaluate(() =>
       [...document.querySelectorAll('#usage-metrics .metric-value')].some(
@@ -1367,8 +1372,7 @@ async function verifyDashboard() {
     false,
     '窄窗口中的指标文字溢出',
   );
-  await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.setSize(1160, 820));
-  await until(() => page.evaluate(() => Math.abs(innerWidth - 1160) < 4), '默认窗口未恢复');
+  await resizeDashboard([1160, 820]);
   await page.screenshot({ animations: 'disabled', path: path.join(root, '.artifacts/usage.png') });
   await verifyUsageRefresh();
   await page.locator('.main-nav [data-tab="settings"]').click();

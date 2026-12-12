@@ -970,7 +970,7 @@ export class Companion {
     if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
     const key = JSON.stringify([locale, this.instanceName, !!this.delegate, this.visible, this.state.scale,
       this.state.snapEnabled, this.state.speechEnabled, this.shortcutRegistered,
-      this.appearance.asset, this.appearance.settings?.expressionsEnabled]);
+      this.appearance.asset, this.appearance.settings?.expressionsEnabled, this.appearance.settings?.motion]);
     if (key === this.menuKey) return;
     this.tray.setContextMenu(this.buildMenu());
     this.menuKey = key;

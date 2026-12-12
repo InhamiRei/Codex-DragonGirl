@@ -101,6 +101,7 @@
     "ui.standard": "Standard",
     "ui.fast": "Fast",
     "ui.flex": "Flex",
+    "ui.batch": "Batch",
     "ui.ultra-fast": "Ultra-fast",
     "ui.unrecorded": "Unrecorded",
     "ui.date-range": "Date range",

@@ -735,6 +735,10 @@ export class Monitor extends EventEmitter {
         instances: this.instances.map(({ id, home }) => ({ id, home })),
         settings: this.settings,
       });
+      // 已在读取的目录使用旧设置，不能让它代替本次保存后的发现。
+      if (this.discoveryPromise && ['manualHomes', 'hiddenHomes', 'aliases'].some(
+        key => !isDeepStrictEqual(previous[key], saved[key]),
+      )) await this.discoveryPromise;
       await this.discover();
     }
     this.publish();

@@ -172,11 +172,20 @@ export function parseUsageEvent(event, state, homeId) {
     },
   };
 }
+// 日志可能用不同名称记录相同速度。未记录档位只在估价时按标准档处理。
+const FAST_TIERS = ['priority', 'fast'];
+const STANDARD_TIERS = ['default', 'auto', 'standard'];
+export function matchingTiers(tier) {
+  if (FAST_TIERS.includes(tier)) return FAST_TIERS;
+  if (STANDARD_TIERS.includes(tier)) return STANDARD_TIERS;
+  return [tier];
+}
+
 // 用同一条计价路径生成金额与缺价原因，确保账本明细能解释汇总金额。
 export function priceUsage(row, prices = {}) {
   const history = Object.hasOwn(BUILTIN_PRICES, row.model) ? BUILTIN_PRICES[row.model] : null;
-  const custom = Object.hasOwn(prices, row.model) ? prices[row.model] : null;
-  if (!history && !custom) {
+  const configured = Object.hasOwn(prices, row.model) ? prices[row.model] : null;
+  if (!history && !configured) {
     if (row.model === 'codex-auto-review') return { amount: null, reason: 'auto-review' };
     if (!row.model || row.model === '未知模型') return { amount: null, reason: 'missing-model' };
     return { amount: null, reason: 'missing-price' };
@@ -185,12 +194,11 @@ export function priceUsage(row, prices = {}) {
   const builtin = history?.find((rate) =>
     row.time >= Date.parse(rate.effective) && (!rate.until || row.time < Date.parse(rate.until)),
   );
+  const custom = configured?.effective && row.time < Date.parse(configured.effective) ? null : configured;
   const price = custom ? { ...(builtin || history?.at(-1)), ...custom } : builtin;
-  if (!price || (custom?.effective && row.time < Date.parse(custom.effective))) {
-    return { amount: null, reason: 'price-period' };
-  }
+  if (!price) return { amount: null, reason: 'price-period' };
   const long = price.longThreshold && row.input_tokens > price.longThreshold;
-  const fast = row.tier === 'priority' || row.tier === 'fast';
+  const fast = FAST_TIERS.includes(row.tier);
   // 已知档位按各自上线日期核对，自定义快速倍率可以覆盖内置规则。
   const tierFrom = row.tier === 'ultrafast'
     ? price.ultrafastFrom
@@ -202,7 +210,7 @@ export function priceUsage(row, prices = {}) {
   const promotion = price.ultrafastPromotion;
   const ultrafast = promotion && row.time < promotion.endsAt ? promotion.multiplier : price.ultrafast;
   // 默认选择和缺失记录允许按标准档估算，明确记录的其他档位需要适用费率。
-  const standard = !row.tier || ['unknown', 'auto', 'default', 'standard'].includes(row.tier);
+  const standard = !row.tier || row.tier === 'unknown' || STANDARD_TIERS.includes(row.tier);
   // Batch 和 Flex 各自匹配费率，避免把批处理的折扣套到 Flex 请求上。
   const discounted = row.tier === 'batch' || row.tier === 'flex';
   const multiplier =
@@ -219,7 +227,7 @@ export function priceUsage(row, prices = {}) {
       price.input *
       (long ? 2 : 1) +
       row.cached_input_tokens * price.cached * (long ? 2 : 1) +
-      row.cache_write_input_tokens * (price.cacheWrite || price.input) * (long ? 2 : 1) +
+      row.cache_write_input_tokens * (price.cacheWrite ?? price.input) * (long ? 2 : 1) +
       row.output_tokens * price.output * (long ? 1.5 : 1)) /
       1e6) *
     (multiplier ?? 1);

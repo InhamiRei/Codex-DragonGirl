@@ -101,6 +101,7 @@
     "ui.standard": "標準",
     "ui.fast": "快速",
     "ui.flex": "彈性",
+    "ui.batch": "批次處理",
     "ui.ultra-fast": "極速",
     "ui.unrecorded": "未記錄",
     "ui.date-range": "日期範圍",

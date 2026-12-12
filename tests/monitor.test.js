@@ -10,6 +10,30 @@ import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE } from '../src/core/rpc.js';
 import { normalizeSettings } from '../src/core/settings.js';
 import { supportsNativeDesktop } from '../src/core/platform.js';
 
+test('添加目录撞上旧的实例发现时，保存完成前用最新配置再发现一次', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-discovery-'));
+  const monitor = new Monitor(folder, { testMode: true });
+  t.after(async () => {
+    clearInterval(monitor.scanTimer);
+    clearTimeout(monitor.publishTimer);
+    await fs.rm(folder, { recursive: true, force: true });
+  });
+  monitor.settings = normalizeSettings();
+  monitor.worker = { postMessage() {} };
+  const calls = [];
+  const gate = Promise.withResolvers();
+  monitor.discoverInstances = async () => {
+    calls.push(monitor.settings.manualHomes);
+    await gate.promise;
+  };
+  const pending = monitor.discover();
+  const saving = monitor.saveSettings({ ...monitor.settings, manualHomes: [folder] });
+  await monitor.settingsStore.flush();
+  gate.resolve();
+  await Promise.all([pending, saving]);
+  assert.deepEqual(calls, [[], [folder]]);
+});
+
 // 单独保存主题只更新配置与快照，账本和实例发现继续按原来的调度运行。
 test('保存管理窗口主题不重扫账本或发现实例', async (t) => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-monitor-theme-'));

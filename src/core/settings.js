@@ -227,7 +227,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
           input: p.input,
           cached: p.cached,
           output: p.output,
-          cacheWrite: number(p.cacheWrite, 0, 0, 1e6),
+          cacheWrite: number(p.cacheWrite, p.input, 0, 1e6),
           fast: number(p.fast, 1, 0, 100),
           flex: number(p.flex, 1, 0, 100),
           source: '用户设置',

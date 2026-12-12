@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { createZstdDecompress } from 'node:zlib';
 import { readLogLines } from './log-lines.js';
-import { parserState, parseUsageEvent, priceUsage } from './usage-parser.js';
+import { matchingTiers, parserState, parseUsageEvent, priceUsage } from './usage-parser.js';
 
 const READ_CHUNK_BYTES = 256 * 1024;
 
@@ -194,17 +194,30 @@ export class Ledger {
   // 以请求明细覆盖同轮累计快照；两种格式同时存在时不重复入账。
   rows(filter = {}) {
     const clauses = [
-        `NOT (e.kind='delta' AND EXISTS(SELECT 1 FROM events r WHERE r.thread=e.thread AND r.account=e.account AND (
-      (r.kind='canonical' AND r.turn=e.turn AND (e.turn<>'' OR e.time>=(SELECT MIN(c.time)-1000 FROM events c WHERE c.thread=e.thread AND c.account=e.account AND c.kind='canonical')))
-      OR (r.kind='request' AND ABS(r.time-e.time)<1000 AND r.total_tokens=e.total_tokens AND r.input_tokens=e.input_tokens AND r.output_tokens=e.output_tokens)
-    )))`,
+        // 与日志事件主键保持一致，缺少账号标识时按目录隔离，不能让另一目录的请求吞掉本目录增量。
+        `NOT (e.kind='delta' AND EXISTS(
+          SELECT 1 FROM events r WHERE r.thread=e.thread AND r.account=e.account
+          AND (e.account<>'' OR r.home=e.home) AND (
+            (r.kind='canonical' AND r.turn=e.turn AND (e.turn<>'' OR e.time>=(
+              SELECT MIN(c.time)-1000 FROM events c WHERE c.thread=e.thread AND c.account=e.account
+              AND (e.account<>'' OR c.home=e.home) AND c.kind='canonical'
+            )))
+            OR (r.kind='request' AND ABS(r.time-e.time)<1000 AND r.total_tokens=e.total_tokens
+              AND r.input_tokens=e.input_tokens AND r.output_tokens=e.output_tokens)
+          )
+        ))`,
       ],
       args = [];
-    for (const key of ['home', 'account', 'model', 'project', 'thread', 'source', 'tier'])
+    for (const key of ['home', 'account', 'model', 'project', 'thread', 'source'])
       if (filter[key]) {
         clauses.push(`e.${key}=?`);
         args.push(filter[key]);
       }
+    if (filter.tier) {
+      const tiers = matchingTiers(filter.tier);
+      clauses.push(`e.tier IN (${tiers.map(() => '?').join(',')})`);
+      args.push(...tiers);
+    }
     if (Number.isFinite(filter.from)) {
       clauses.push('e.time>=?');
       args.push(filter.from);

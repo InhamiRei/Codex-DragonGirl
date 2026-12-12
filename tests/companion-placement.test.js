@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { MARO_ASSET } from '../src/shared/characters.js';
+import { t as translate } from '../src/shared/i18n.js';
 
 // 模拟系统事件和窗口边界，运行真实的角色跟随逻辑，不打开桌面窗口。
 const electron = 'data:text/javascript,' + encodeURIComponent(`
@@ -33,7 +35,26 @@ const hook = registerHooks({
 let Companion;
 try { ({ Companion } = await import('../src/main/companion.js')); }
 finally { hook.deregister(); }
-const { screen, powerMonitor } = await import(electron);
+const { screen, powerMonitor, Menu } = await import(electron);
+
+test('Maro 托盘动作随动态效果开关更新，重复快照不重建菜单', (t) => {
+  const pet = new Companion('tray-test', { appearance: { asset: MARO_ASSET, settings: {} } });
+  const menus = [];
+  pet.state = { scale: 1 };
+  pet.tray = { isDestroyed: () => false, setContextMenu: (items) => menus.push(items) };
+  Menu.buildFromTemplate = (items) => items;
+  t.after(() => {
+    delete Menu.buildFromTemplate;
+    Companion.registry.delete(pet);
+  });
+  for (const motion of [true, true, false, false, true]) {
+    pet.appearance.settings.motion = motion;
+    pet.updateMenu();
+  }
+  const hairEnabled = menus.map(items => items.find(item => item.label === translate('companion.actions'))
+    .submenu.find(item => item.label === translate('companion.brush-hair')).enabled);
+  assert.deepEqual(hairEnabled, [true, false, true]);
+});
 
 // 记录原生窗口收到的几何与可见性，便于检查两份宿主快照之间的状态。
 function mockWindow(initialBounds) {

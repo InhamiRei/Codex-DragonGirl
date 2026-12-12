@@ -101,6 +101,7 @@
     "ui.standard": "표준",
     "ui.fast": "빠름",
     "ui.flex": "Flex",
+    "ui.batch": "배치",
     "ui.ultra-fast": "초고속",
     "ui.unrecorded": "기록 없음",
     "ui.date-range": "날짜 범위",
