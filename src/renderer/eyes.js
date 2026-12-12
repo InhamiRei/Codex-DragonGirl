@@ -27,6 +27,46 @@ function faceEdgeAt(edge, y) {
   return start + (y - top) * (end - start) / (bottom - top);
 }
 
+// 独立缓存白衣睁眼视线，固定像素和透明度只写一次。保留原来的双精度权重。
+function prepareOpenGaze({ context, width, height, source, foreground, pixels }) {
+  const image = context.createImageData(width, height);
+  const weights = new Float64Array(width * height);
+  for (const { index, gazeWeight } of pixels) {
+    if (foreground && !gazeWeight) continue;
+    weights[index / 4] = gazeWeight;
+    for (let channel = 0; channel < 3; channel++) image.data[index + channel] = source[index + channel];
+    image.data[index + 3] = 255;
+  }
+  return { image, weights };
+}
+
+function paintOpenGaze(patch, dx, dy) {
+  const { source, width, height, foreground } = patch;
+  const { weights, image } = patch.openGaze ??= prepareOpenGaze(patch);
+  const target = image.data;
+  const stride = width * 4;
+  for (let y = 0, pos = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, pos++) {
+      const w = weights[pos];
+      if (w === 0) continue;
+      const sx = Math.max(0, Math.min(width - 1, x - dx * w));
+      const sy = Math.max(0, Math.min(height - 1, y - dy * w));
+      const ix = Math.min(width - 2, Math.floor(sx)), fx = sx - ix;
+      const iy = Math.min(height - 2, Math.floor(sy)), fy = sy - iy;
+      const at = iy * width + ix;
+      const top = at * 4, bottom = top + stride, index = pos * 4;
+      const contribution = foreground ? (foreground[at] >= 0.5 ? 0 : 1 - foreground[pos]) : 1;
+      for (let c = 0; c < 3; c++) {
+        const value = (source[top + c] * (1 - fx) + source[top + 4 + c] * fx) * (1 - fy)
+          + (source[bottom + c] * (1 - fx) + source[bottom + 4 + c] * fx) * fy;
+        const original = source[index + c];
+        target[index + c] = original + (value - original) * contribution;
+      }
+    }
+  }
+  patch.context.putImageData(image, 0, 0);
+}
+
 // 按角色标定绘制视线与眨眼，支持整眼联动和固定眼眶的小幅虹膜活动。
 export class EyeTracker {
   // 两块小画布跟随角色共同缩放和翻转，所有输入仍由原来的透明命中图处理。
@@ -336,6 +376,11 @@ export class EyeTracker {
       canvas.hidden = gazeCovered || preview
         || (Math.hypot(this.current.x, this.current.y) < 0.002 && blink === 0 && amount === 0);
       if (canvas.hidden) continue;
+      if (patch.fittedBlink && !this.gazeMask && blink === 0 && amount === 0) {
+        paintOpenGaze(patch, this.current.x * this.artwork.travel.x * scaleX,
+          this.current.y * this.artwork.travel.y * scaleY);
+        continue;
+      }
       // 眼皮在上层单独播放。若瞳孔朝向未变，可直接显示上次绘好的眼区。
       if (this.gazeOnly) {
         if (patch.paintedGaze?.x === this.current.x && patch.paintedGaze.y === this.current.y) continue;

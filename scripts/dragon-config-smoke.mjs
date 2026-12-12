@@ -995,9 +995,26 @@ try {
     const { monitor } = globalThis.__dragonGirlApp;
     globalThis.__scanTimerBeforeEyeSave = monitor.scanTimer;
   });
-  await colorInput.dispatchEvent('change');
+  // 桌宠变色和配置页解除忙碌并不保证后台快照已送达。先订阅，避免漏掉保存推送。
+  const eyeSave = await dashboard.evaluateHandle((color) => {
+    const state = { received: false };
+    state.unsubscribe = window.dragonGirl.onMonitor(({ settings }) => {
+      if (settings.dragonEyeId === 'custom' && settings.dragonEyeColor === color) state.received = true;
+    });
+    return state;
+  }, custom);
+  try {
+    await colorInput.dispatchEvent('change');
+    await dashboard.waitForFunction((state) => state.received, eyeSave);
+  } finally {
+    await eyeSave.evaluate((state) => state.unsubscribe());
+    await eyeSave.dispose();
+  }
   await pet.locator(tinted).waitFor({ state: 'visible' });
   await idleOptions.waitFor({ state: 'visible' });
+  await dashboard.locator(customPreview).waitFor({ state: 'visible' });
+  assert.equal(await preset.getAttribute('aria-pressed'), 'false');
+  assert.equal(await colorInput.inputValue(), custom);
   assert.equal(await toast.isHidden(), true);
   assert.equal(await application.evaluate(() => globalThis.__dragonGirlApp.monitor.scanTimer
     === globalThis.__scanTimerBeforeEyeSave), true);
