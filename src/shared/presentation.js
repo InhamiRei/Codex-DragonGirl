@@ -1,4 +1,14 @@
-import { t } from './i18n.js';
+import { locale, t } from './i18n.js';
+
+const tokenFormats = new Map();
+
+// 仪表盘和测试记录统一按界面语言缩写用量。只格式化最终数值，原始记录和导出保持整数。
+export function compactTokens(value) {
+  if (!tokenFormats.has(locale))
+    tokenFormats.set(locale, new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 }));
+  return tokenFormats.get(locale).format(value ?? 0);
+}
+
 // 套餐使用官方客户端原名；未知标识原样显示，避免自行翻译或猜测档位。
 export function planLabel(value) {
   const labels = {

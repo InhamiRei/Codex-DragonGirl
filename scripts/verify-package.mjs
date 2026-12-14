@@ -30,7 +30,7 @@ const archiveChecks = [
 function verifyDesktop(exe) {
   const env = { ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe };
   for (const script of [
-    'app-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
+    'app-smoke.mjs', 'account-activity-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
     'update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs',
     'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs', 'account-tests-smoke.mjs',
     'performance-smoke.mjs', 'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs',
@@ -40,6 +40,7 @@ function verifyDesktop(exe) {
     '脱离工程目录启动',
     '主题切换、保存重启和 macOS 原生按钮安全区',
     '五实例完整界面测试',
+    '官方日用量、本机补缺、账户切换与热力图和折线图',
     '原生启动助手完整性与静默联动入口',
     '位置保存与重启恢复、内置音效离线可用',
     '三分钟音效导入、波形裁剪与播放、修复及升级后保留音效分配',

@@ -232,9 +232,11 @@ export class Ledger {
       .all(...args);
   }
   // 聚合与导出复用同一过滤结果，避免图表和明细口径不一致。
-  report(filter = {}, settings = {}) {
+  report(filter = {}, settings = {}, includeActivity = false) {
     const rows = this.rows(filter),
       daily = {},
+      // 仅账本页需要逐账户补缺。旧日志保留来源目录，用于识别独立的 API Key 用量。
+      activity = includeActivity && { accounts: Object.create(null), unassigned: Object.create(null) },
       // 模型名来自日志，不能把 constructor、__proto__ 等名称当成对象原型成员。
       models = Object.create(null),
       homes = {},
@@ -277,6 +279,12 @@ export class Ledger {
         unpriced.set(key, entry);
       }
       daily[day] = (daily[day] || 0) + r.total_tokens;
+      // 在原有去重和时区处理之后分组，避免重复扫描数据库或向窗口传递逐条请求。
+      if (activity) {
+        const group = r.account ? activity.accounts : activity.unassigned;
+        const days = group[r.account || r.home] ??= {};
+        days[day] = (days[day] || 0) + r.total_tokens;
+      }
       models[r.model] = (models[r.model] || 0) + r.total_tokens;
       homes[r.home] = (homes[r.home] || 0) + r.total_tokens;
       const id = `${r.home}:${r.thread}`;
@@ -313,6 +321,7 @@ export class Ledger {
       unpriced: [...unpriced.values()].sort((a, b) => b.tokens - a.tokens),
       requests: rows.length,
       daily,
+      ...(activity && { activity }),
       models,
       homes,
       threads: Object.values(threads).sort((a, b) => b.lastAt - a.lastAt),

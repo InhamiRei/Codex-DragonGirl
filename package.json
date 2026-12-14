@@ -2,7 +2,7 @@
   "name": "codex-dragongirl",
   "productName": "Codex DragonGirl",
   "desktopName": "dragongirl.desktop",
-  "version": "1.9.10",
+  "version": "1.9.11",
   "author": "Hey、小怪兽",
   "homepage": "https://github.com/InhamiRei/Codex-DragonGirl",
   "repository": {
@@ -31,6 +31,7 @@
     "test:windows": "node scripts/windows-smoke.mjs",
     "verify:windows": "node scripts/verify-windows-package.mjs",
     "test:app": "node scripts/app-smoke.mjs",
+    "test:account-activity": "node scripts/account-activity-smoke.mjs",
     "test:audio-library": "node scripts/audio-library-smoke.mjs",
     "test:startup": "node scripts/startup-smoke.mjs",
     "test:position": "node scripts/position-smoke.mjs",

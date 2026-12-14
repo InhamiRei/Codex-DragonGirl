@@ -27,6 +27,8 @@ else suite.push(
 
 // 五种 API 来源都在测试目录使用模拟数据，涵盖 Linux 和 Windows 的管理窗口。
 suite.push(['api-usage', ['scripts/app-smoke.mjs', '--api-sources-only']]);
+// 官方账户活动使用隔离账户和日记录，核对日期缺口、零值、自动补缺和两种图表。
+suite.push(['account-activity', ['scripts/account-activity-smoke.mjs']]);
 // 四角色画风也适用于 Linux 独立桌面，不依赖原生跟随桥。
 suite.push(['art-styles', ['scripts/art-styles-smoke.mjs']]);
 // 各平台验收主题切换、六语运行和长文本排版，原生隐藏和最小化另由飘雪专项覆盖。

@@ -123,11 +123,12 @@ async function handle(m) {
     if (m.id) parentPort.postMessage({ id: m.id, result: { at: lastScan, errors: ledgerScanErrors } });
   }
   else if (m.type === 'report') {
-    const key = JSON.stringify(m.filter || {});
+    // 总览和账本可以使用相同的筛选，缓存需区分是否附带逐账户日用量。
+    const key = JSON.stringify([m.filter || {}, m.includeActivity === true]);
     if (!reports.has(key)) {
       // 缓存数量有界，保留总览、今日和近期筛选，不能随用户反复筛选无限增长。
       if (reports.size >= 4) reports.delete(reports.keys().next().value);
-      reports.set(key, ledger.report(m.filter, settings));
+      reports.set(key, ledger.report(m.filter, settings, m.includeActivity === true));
     }
     parentPort.postMessage({ id: m.id, result: reports.get(key) });
   }

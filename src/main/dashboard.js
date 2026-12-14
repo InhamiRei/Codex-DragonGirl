@@ -755,7 +755,9 @@ export class Dashboard {
       languages: languageOptions(),
     };
     if (command === 'refresh') return this.monitor.refreshAll();
-    if (command === 'report') return this.monitor.request('report', { filter: value || {} });
+    // 官方查询与本机账本分开读取，合并仅用于窗口展示，导出和预算保留本机原始统计。
+    if (command === 'account-activity') return this.monitor.readDailyActivity(value);
+    if (command === 'report') return this.monitor.request('report', { filter: value || {}, includeActivity: true });
     if (command === 'focus') {
       this.monitor.focus(value, this.primary.followPID);
       return true;

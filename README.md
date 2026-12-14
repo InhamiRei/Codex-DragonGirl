@@ -42,6 +42,7 @@ DragonGirl is a desktop companion and a **dashboard for Codex quotas and local u
 - **Quota bubble.** A ten-segment battery shows the remaining quota and reset time, with today's Tokens below. When a weekly quota is exhausted, the 5-hour window in the same bucket shows 0% until the weekly limit resets. Pro accounts that report only a weekly quota can show an optional **Unlimited** 5-hour row whose progress follows the weekly quota. Reset times use the reporting time zone, and background updates preserve the reading position.
 - **Dialogue and sounds.** Tap once for usage, again for dialogue, and a third time to close. You can also click the open bubble for the last two steps. DragonGirl has 50 everyday lines, and Maro, Kokkoro, and Kanna each have 24. Each companion has 10 additional task lines. Assign sounds and volume per event, set quiet hours, or add your own audio clips.
 - **Accounts, local ledger, and tests.** Discover default and Cockpit instance folders or add a folder manually. Shared-account quotas are marked. The ledger includes date, instance, project, model, source, and speed filters, a model breakdown, a yearly heatmap, session details, and CSV or JSON export. Account tests compare the same prompt across accounts and support shared models, reasoning effort, concurrency, cancellation, previews, and local history.
+- **Token activity.** The ledger opens with a yearly heatmap. Choose the line chart to see the latest 30 days. Scroll horizontally or drag to see earlier dates. The summary covers the selected year.
 - **Task and budget alerts.** Task notifications read session logs independently of the ledger. The default check interval is 2 seconds, adjustable from 2–60 seconds in **System Settings → Sound**. Optional subagent completion alerts are shown individually and give main tasks priority. Low quota, token budget, and estimated-cost alerts are also available.
 - **Reset tracker.** See public Codex reset statistics, a calendar, and announcements. Use **Refresh** to check for new posts and **System Settings → Sound** to enable Tibo alerts. [Data from Codex Resets](https://codex-resets.com/)
 - **Local data.** Settings and statistics stay on this device. You can import or export settings, back up the ledger, and rebuild the index.
@@ -67,11 +68,11 @@ Run one of these from the download directory. Substitute the version you downloa
 
 ```sh
 # Ubuntu / Debian
-sudo apt install ./Codex-DragonGirl-1.9.10-Linux-x64.deb
+sudo apt install ./Codex-DragonGirl-1.9.11-Linux-x64.deb
 
 # Portable AppImage
-chmod +x ./Codex-DragonGirl-1.9.10-Linux-x64.AppImage
-./Codex-DragonGirl-1.9.10-Linux-x64.AppImage
+chmod +x ./Codex-DragonGirl-1.9.11-Linux-x64.AppImage
+./Codex-DragonGirl-1.9.11-Linux-x64.AppImage
 ```
 
 Linux supports standalone desktop mode, character interactions, quota bubbles, local usage, and task alerts. Quota checks use an installed Codex CLI that is already signed in. On Wayland, run the app through XWayland. Window following is available on Windows and macOS. Tray availability depends on your desktop environment, and launching the app again opens the existing manager.
@@ -146,6 +147,8 @@ In System Settings → Statistics → Ledger time zone, follow the system or sea
 
 - **Account quotas** come from the official account interface and preserve the returned buckets, window lengths, reset times, and reset credits. Unknown, offline, stale, and actual zero values are shown separately.
 - **Local usage** comes from logs and Zstandard archives in `sessions/` and `archived_sessions/`. Request records and changes in legacy totals are supported. Cached and reasoning tokens are not counted twice.
+- **Total tokens** uses `account/usage/read` through the signed-in Codex CLI when you open the ledger. Shared accounts count once. Results stay in memory. For each account and date, reported usage takes precedence, including an explicit zero. Local records fill gaps until a report arrives, so the total can change in either direction.
+- **Dates and details.** Reported dates stay as supplied. Local dates use the ledger time zone. Dedicated API key folders use local records. Older records with no account are included only on days with no reported usage. Instance, project, model, speed and source filters use local data, as do token breakdowns, costs, sessions, exports, budgets and the bubble. The line connects recorded points without adding usage for missing dates.
 - **Estimated API costs** use rates for the date of usage. The official bill determines actual charges. The ledger lists unpriced usage with model, reason, date, and token count. Add prices in System Settings when you have applicable rates.
 - **Task alerts** come from observed log events. A manual refresh waits for account queries and incremental indexing. Folders sharing an account do not add independent quota.
 

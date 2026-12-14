@@ -1,6 +1,6 @@
 import { diagnosticText, locale, t } from '../shared/i18n.js';
 import { pelicanPrompt, EFFORT_LABELS, extractTestHtml } from '../shared/account-tests.js';
-import { instanceLabel, planLabel, windowLabel } from '../shared/presentation.js';
+import { compactTokens, instanceLabel, planLabel, windowLabel } from '../shared/presentation.js';
 import { syncSelects } from './select.js';
 import { TestPreview } from './test-preview.js';
 
@@ -22,7 +22,7 @@ function element(tag, className, text) {
 
 // 耗时和用量使用一致的紧凑排版，未返回的数据保持未知。
 function metrics(duration, tokens) {
-  return [t('account-tests.sec', { 0: Number.isFinite(duration) ? (duration / 1000).toFixed(1) : '—' }), `${Number.isFinite(tokens) ? tokens.toLocaleString(locale) : '—'} ${t('ui.tokens')}`];
+  return [t('account-tests.sec', { 0: Number.isFinite(duration) ? (duration / 1000).toFixed(1) : '—' }), `${Number.isFinite(tokens) ? compactTokens(tokens) : '—'} ${t('ui.tokens')}`];
 }
 
 // 运行中的时间按开始时刻持续更新，结束后保留服务记录的真实耗时。

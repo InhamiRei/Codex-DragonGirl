@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dialogueLine } from '../src/shared/dialogue.js';
 import { dayKey, midnight } from '../src/shared/time.js';
+import { digest } from '../src/core/usage-parser.js';
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url))),
   temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-app-')),
   user = path.join(temp, 'user'),
@@ -443,7 +444,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   await page.locator('#refresh').click();
   await until(() => page.locator('#refresh').isDisabled(), '刷新按钮没有进入等待状态');
-  await until(() => page.locator('#refresh-status').textContent().then((text) => /3 个账户已更新，1 个失败，1 个限流/.test(text)), '刷新未呈现真实成功、失败和限流数量');
+  await until(() => page.locator('#refresh-status').textContent().then((text) => /3 个实例已更新，1 个失败，1 个限流/.test(text)), '刷新未呈现真实成功、失败和限流数量');
   await until(() => page.locator('#refresh').isEnabled(), '刷新完成后按钮未恢复');
   // API Key 实例可刷新账号信息，卡片和气泡只显示额度接口未提供数据的说明。
   await page.locator('.main-nav [data-tab="overview"]').click();
@@ -508,6 +509,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   await page.locator('#toggle-filter').click();
   await page.evaluate(() => { document.getElementById('toast').hidden = true; });
   await page.locator('.activity-panel').scrollIntoViewIfNeeded();
+  // 此处核对刚写入的本机 JSONL，官方汇总和账户去重由独立验收覆盖。
   const cell = page.locator('.activity-cell[data-day="2026-01-01"]');
   // 后台刷新可能替换节点，重新定位并实际悬停后验证当前提示。
   await until(async () => {
@@ -516,11 +518,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }, '热力图悬停未显示提示');
   assert.match(await page.locator('#chart-tooltip').textContent(), /2026-01-01\n100 Tokens/);
   await page.screenshot({ animations: 'disabled', path: path.join(root, '.artifacts/usage-heatmap.png') });
-  await page.locator('[data-activity-mode="weekly"]').click();
-  assert.equal(await page.locator('.activity-week').count(), 53);
-  await page.locator('[data-activity-mode="cumulative"]').click();
-  assert.match(await page.locator('#activity-summary').textContent(), /按周累计/);
-  await page.locator('[data-activity-mode="daily"]').click();
+  const summary = await page.locator('#activity-summary').textContent();
+  await page.locator('[data-activity-mode="line"]').click();
+  await page.locator('.activity-line .activity-stroke').waitFor({ state: 'attached' });
+  assert.equal(await page.locator('#activity-summary').textContent(), summary);
+  await page.locator('[data-activity-mode="heatmap"]').click();
   for (const size of [[880, 660], [1160, 820], [1440, 900]]) {
     await resizeDashboard(size);
     assert.equal(await page.evaluate(() => {
@@ -597,7 +599,7 @@ async function verifyApiUsageSources() {
   const dialog = page.locator('#api-usage-dialog');
   const scenarios = [
     ['sub2api', { url: 'https://sub2.example.test/v1', secret: 'fixture-relay' }, /余额.*12\.25/s],
-    ['openai', { projectId: 'proj_fixture', secret: 'sk-admin-fixture' }, /实际支出.*2\.35.*Tokens.*1,200/s],
+    ['openai', { projectId: 'proj_fixture', secret: 'sk-admin-fixture' }, /实际支出.*2\.35.*Tokens.*1200/s],
     ['new-api', { url: 'https://new.example.test', userId: '123', secret: 'fixture-user' }, /余额.*1\.50/s],
     ['custom', { url: `${customOrigin}/metrics`, auth: 'header', authName: 'X-Key', secret: 'fixture-custom',
       balance: 'billing.current', limit: 'billing.ceiling', unit: 'CNY' }, /余额.*6\.87.*上限.*10\.00/s],
@@ -983,13 +985,18 @@ async function verifyDashboard() {
   );
   assert.equal(await page.locator('.account').count(), 5);
   // 假官方读数仅用于 UI 验证，生产采集器仍走真实只读 RPC。
-  await application.evaluate(() => {
+  await application.evaluate((_, identities) => {
     const m = globalThis.__dragonGirlApp.monitor;
     const plans = ['prolite', 'plus', 'pro', 'promax', 'codex_future'];
+    // 用与五个日志目录一致的账户标识模拟官方日统计，绝不查询本机真实 CLI。
+    m.activityReader = async home => ({
+      accountId: 'account-' + m.instances.findIndex(item => item.home === home),
+      buckets: [{ startDate: '2026-10-28', tokens: 1500 }],
+    });
     for (const [n, i] of m.instances.entries())
       m.readings.set(i.id, {
         account: { type: 'chatgpt', planType: plans[n] },
-        identity: `test-${n}`,
+        identity: identities[n],
         quota: {
           capturedAt: Date.now(),
           source: '验收夹具',
@@ -1020,7 +1027,7 @@ async function verifyDashboard() {
         },
       });
     m.publish();
-  });
+  }, homes.map((_, index) => digest('account-' + index)));
   await until(
     () =>
       page
@@ -1747,7 +1754,7 @@ async function verifyDashboard() {
           '刷新成功、失败和限流反馈与真实增量扫描',
           '筛选默认收起且草稿不提前生效',
           '45 个会话分页与跨页搜索',
-          'Token 热力图日期悬停与周累计',
+          'Token 热力图日期悬停与折线图切换',
           '主动对话轮换与完成提示保持',
         ],
         errors,

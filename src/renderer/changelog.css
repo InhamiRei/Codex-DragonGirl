@@ -126,7 +126,7 @@
   min-width: 0;
 }
 .release-current .release-copy {
-  max-width: calc(100% - clamp(128px, 24%, 205px));
+  max-width: calc(100% - clamp(156px, 31%, 237px));
 }
 .release-notes {
   color: var(--text-body);

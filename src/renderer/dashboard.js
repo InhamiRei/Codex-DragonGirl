@@ -6,11 +6,13 @@ import { bindSidebarSnow } from './sidebar-snow.js';
 import { eventAudioId } from '../shared/audio-library.js';
 import { SoundLibraryView } from './sound-library.js';
 import { enhanceSelects, syncSelects, closeSelects, destroySelects } from './select.js';
-import { planLabel, instanceLabel, modelLabel, originLabel, quotaAvailableWindows, usageSourceLabel, windowLabel } from '../shared/presentation.js';
+import { compactTokens as compact, planLabel, instanceLabel, modelLabel, originLabel, quotaAvailableWindows, usageSourceLabel, windowLabel } from '../shared/presentation.js';
 import { SoundEngine } from './audio.js';
 import { dayKey, midnight, formatterForZone, resolveTimeZone, SYSTEM_TIMEZONE } from '../shared/time.js';
 import { ledgerQuery, projectName, projectOptions, rangeDays } from '../shared/ledger-filter.js';
-import { activityCalendar, activityLevel } from '../shared/activity.js';
+import { activityCalendar } from '../shared/activity.js';
+import { activityLineAnchor, renderActivityLine, renderHeatmap } from './activity-chart.js';
+import { AccountActivityView } from './account-activity.js';
 import { CHARACTERS } from '../shared/characters.js';
 import { COMPANION_SWITCHES, DEFAULT_STATE } from '../shared/state.js';
 import { PRICE_DATE } from '../shared/pricing.js';
@@ -36,14 +38,15 @@ let state,
   reportLoading = false,
   reportRequest = 0,
   threadPage = 1,
-  activityMode = 'daily',
+  activityMode = 'heatmap',
   activityYear,
+  activityScope,
   refreshing = false,
   tooltipTarget;
 const THREAD_PAGE_SIZE = 20;
 const accountCards = new Map();
 let accountTests, companionConfig, soundLibrary, changelog, resetTracker, paintUpdate, apiUsageEditor;
-let sidebarSnow, dashboardVisible;
+let sidebarSnow, dashboardVisible, activityView;
 let indexedReport, threadChildren;
 const $ = (selector) => document.querySelector(selector);
 const names = {
@@ -81,7 +84,7 @@ function toast(message) {
 // 复用各处既定的数字精度与日期格式，后台刷新时直接格式化最新数值。
 const moneyPrecision = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 const resetFields = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-let compactNumber, standardMoney, compactMoney, resetClock, creditExpiry, activityDate, readingClock, readingDate;
+let standardMoney, compactMoney, resetClock, creditExpiry, activityDate, readingClock, readingDate;
 
 // 自动模式跟随主进程检测到的系统时区，设置表单保留原始偏好。
 function reportingZone(preference = state.settings.timezone) {
@@ -119,7 +122,6 @@ function updateSystemZone() {
 
 // 格式器随已选语言更新，定时刷新额度时复用同一组实例。
 function applyFormats() {
-  compactNumber = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 });
   standardMoney = new Intl.NumberFormat(locale, moneyPrecision);
   compactMoney = new Intl.NumberFormat(locale, { ...moneyPrecision, notation: 'compact' });
   resetClock = formatterForZone(locale, resetFields);
@@ -130,10 +132,6 @@ function applyFormats() {
   activityDate = formatterForZone(locale, { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
-// 统计数字保留两位小数的紧凑写法。
-function compact(n) {
-  return compactNumber.format(n || 0);
-}
 // 金额明确保留未知状态，人民币只按用户设置的参考汇率换算。
 function money(value) {
   if (value === null || value === undefined) return t('dashboard.unpriced');
@@ -186,7 +184,7 @@ function resetCreditText(credits, stale) {
 }
 const pageTitles = {
   overview: ['ui.account-overview', 'ui.view-quota-and-usage-for-each-instance'],
-  usage: ['ui.usage-ledger', 'dashboard.view-local-usage-by-date-instance-and'],
+  usage: ['ui.usage-ledger', 'activity.subtitle'],
   'account-tests': ['ui.account-tests', 'dashboard.compare-answers-from-multiple-accounts-using-the'],
   'dragon-config': ['ui.companion-setup', 'dashboard.switch-companions-and-customize-their-appearance'],
   'reset-tracker': ['resets.title', 'resets.subtitle'],
@@ -201,6 +199,8 @@ function renderPageHeader() {
   $('#subtitle').hidden = !subtitle;
   $('#subtitle').textContent = subtitle ? t(subtitle) : '';
   $('#toggle-filter').hidden = activeTab !== 'usage';
+  $('#activity-scope').hidden = activeTab !== 'usage';
+  $('#connection').hidden = activeTab === 'usage';
   const history = activeTab === 'changelog';
   const hideUsageStatus = history || activeTab === 'dragon-config' || activeTab === 'reset-tracker';
   $('.header-actions').hidden = hideUsageStatus;
@@ -227,6 +227,7 @@ function switchTab(tab) {
   }
   $('#settings-save-bar').hidden = tab !== 'settings';
   renderPageHeader();
+  activityView.sync(state, filter, tab === 'usage' && dashboardVisible);
   if (tab === 'overview') renderOverview();
   if (tab === 'usage') void loadReport();
   if (tab === 'account-tests') void accountTests.open().catch(() => {});
@@ -296,7 +297,7 @@ function metrics(target, items) {
     }),
   );
 }
-// 简洁柱图提供原始数值提示，可在无图形库的离线安装包中使用。
+// 简洁柱图提供每日用量提示，可在无图形库的离线安装包中使用。
 function chart(target, daily, limit = 30) {
   const entries = Object.entries(daily || {})
       .sort(([a], [b]) => a.localeCompare(b))
@@ -314,7 +315,7 @@ function chart(target, daily, limit = 30) {
     const column = node('div', 'chart-col'),
       bar = node('div', 'chart-bar');
     bar.style.height = `${Math.max(2, (value / max) * 105)}px`;
-    chartHint(bar, `${day}\n${Number(value).toLocaleString(locale)} ${t('ui.tokens')}`);
+    chartHint(bar, `${day}\n${compact(value)} ${t('ui.tokens')}`);
     column.append(bar, node('span', 'chart-label', entries.length > 15 ? day.slice(8) : day.slice(5)));
     target.append(column);
   }
@@ -375,74 +376,41 @@ function syncAccountTooltip(badge) {
   }
   hideChartTooltip();
 }
-// 全宽年度热力图按自然日补齐空格，周汇总与累计模式使用相同一份账本数据。
+// 同一份按日数据同时驱动总量、热力图和折线图，切换图表只替换绘制方式。
 function renderActivity() {
   const target = $('#usage-chart');
-  // 账本请求可能在切回总览后才返回，只收起即将被替换的图表格子的提示。
   if (target.contains(tooltipTarget)) hideChartTooltip();
   const today = dayKey(Date.now(), reportingZone());
-  const years = [...new Set([today.slice(0, 4), ...Object.keys(report.daily).map((day) => day.slice(0, 4))])].sort().reverse();
-  if (!years.includes(String(activityYear))) activityYear = Number(years[0]);
+  const bounds = filter.range ? rangeDays(filter.range, today) : filter;
+  // 切换账户期间不把上一份本机报告拼到新账户上。
+  const data = report?.filter?.account === (activityView.account || undefined) ? report : null;
+  const view = activityView.display(data, bounds);
+  renderLedgerMetrics(view, data);
+  const dates = Object.keys(view.daily);
+  const years = [...new Set(dates.map(day => day.slice(0, 4)))].sort().reverse();
+  if (!years.length) years.push((bounds.fromDay || bounds.toDay || today).slice(0, 4));
+  // 本机与官方可能跨年且返回顺序不同。自动选择始终跟随最新年份，只有手动选择才固定。
+  const year = years.includes(String(activityYear)) ? activityYear : Number(years[0]);
   const select = $('#activity-year');
-  select.replaceChildren(...years.map((year) => new Option(t('dashboard.label', { 0: year }), year)));
-  select.value = String(activityYear);
+  select.replaceChildren(...years.map(year => new Option(t('dashboard.label', { 0: year }), year)));
+  select.value = String(year);
   syncSelects(select.parentElement);
-  const weeks = activityCalendar(report.daily, activityYear, today);
-  const days = weeks.flatMap((week) => week.days);
-  const max = Math.max(0, ...days.map((day) => day.value));
+  // 以服务返回的日期为准，跨时区时不截掉官方最新一天。
+  const lastDay = view.latest > today ? view.latest : today;
+  const weeks = activityCalendar(view.daily, year, lastDay, bounds);
+  const days = weeks.flatMap(week => week.days);
+  // 同一筛选的后台刷新保持历史阅读位置，换年、换账户或主动筛选时回到最新日期。
+  const scope = JSON.stringify([year, activityView.account, filter]);
+  const anchor = scope === activityScope ? activityLineAnchor(target) : undefined;
+  activityScope = scope;
   target.replaceChildren();
   target.dataset.mode = activityMode;
-  target.style.setProperty('--weeks', weeks.length);
-  const months = node('div', 'activity-months');
-  const monthFormat = new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' });
-  let lastMonth, monthLabel;
-  // 月份文字占用到下个月开始前的全部周列，和上方热力图保持对齐。
-  for (const [index, week] of weeks.entries()) {
-    const day = week.days.find((day) => day.inYear);
-    const month = day?.day.slice(5, 7);
-    if (month && month !== lastMonth) {
-      const column = index + 1;
-      if (monthLabel) monthLabel.style.gridColumnEnd = column;
-      monthLabel = node('span', '', monthFormat.format(Date.UTC(2000, Number(month) - 1)));
-      monthLabel.style.gridColumn = `${column} / -1`;
-      months.append(monthLabel);
-      lastMonth = month;
-    }
-  }
-  if (activityMode === 'daily') {
-    const grid = node('div', 'activity-days');
-    for (const day of days) {
-      const cell = node('div', 'activity-cell');
-      cell.dataset.day = day.day;
-      cell.dataset.level = activityLevel(day.value, max);
-      // 只隐藏跨年的对齐格；本年未来日期保留占位，区别于过去真实的零用量。
-      if (!day.inYear) cell.classList.add('unavailable');
-      else if (!day.available) {
-        cell.classList.add('future');
-        chartHint(cell, t('dashboard.upcoming', { 0: day.day }));
-      } else chartHint(cell, `${day.day}\n${day.value.toLocaleString(locale)} ${t('ui.tokens')}${day.value ? '' : t('dashboard.no-usage-recorded')}`);
-      grid.append(cell);
-    }
-    target.append(grid);
-  } else {
-    const grid = node('div', 'activity-weeks');
-    const maxValue = Math.max(1, ...weeks.map((week) => activityMode === 'weekly' ? week.value : week.cumulative));
-    for (const week of weeks) {
-      const value = activityMode === 'weekly' ? week.value : week.cumulative;
-      const column = node('div', 'activity-week');
-      const bar = node('div', 'activity-week-bar');
-      bar.style.height = `${Math.max(2, value / maxValue * 128)}px`;
-      if (!week.from) column.classList.add('unavailable');
-      else chartHint(column, t('dashboard.to-tokens', { 0: week.from, 1: week.to, 2: activityMode === 'weekly' ? t('dashboard.this-week') : t('dashboard.year-to-date'), 3: value.toLocaleString(locale) }));
-      column.append(bar);
-      grid.append(column);
-    }
-    target.append(grid);
-  }
-  target.append(months);
-  const total = weeks.at(-1)?.cumulative || 0;
-  $('#activity-summary').textContent = t('dashboard.tokens-active-days', { 0: activityYear, 1: total.toLocaleString(locale), 2: days.filter((day) => day.value > 0).length, 3: activityMode === 'cumulative' ? t('dashboard.cumulative-by-week') : '' });
-  $('.activity-legend').hidden = activityMode !== 'daily';
+  if (activityMode === 'heatmap') renderHeatmap(target, weeks, days, chartHint);
+  else renderActivityLine(target, days, chartHint, anchor);
+  $('#activity-summary').textContent = t('dashboard.tokens-active-days', {
+    0: year, 1: compact(weeks.at(-1).cumulative), 2: days.filter(day => day.value > 0).length,
+  });
+  $('.activity-legend').hidden = activityMode !== 'heatmap';
 }
 // 明确标注用量来源、官方报表月份和读取时间，旧读数与当前查询错误可同时查看。
 function apiUsageCard(source) {
@@ -455,7 +423,7 @@ function apiUsageCard(source) {
     for (const item of reading.metrics) {
       const metric = apiMetricLabel(item);
       const row = node('div', '');
-      row.append(node('dt', '', metric.name), node('dd', '', metric.value));
+      row.append(node('dt', '', metric.name), node('dd', '', item.kind === 'tokens' ? compact(item.value) : metric.value));
       values.append(row);
     }
     // 查询时间与重置时间跟随账本时区，缓存额外写明日期，报表月份仍由来源决定。
@@ -745,6 +713,7 @@ function receive(next, refreshInstances = false) {
   renderMonitorStatus();
   if (activeTab === 'overview') renderOverview();
   renderRefresh();
+  activityView?.sync(state, filter, activeTab === 'usage' && dashboardVisible);
   accountTests?.updateAccounts();
   if (activeTab === 'dragon-config') companionConfig.update(state.settings);
   resetTracker?.setTimezone(reportingZone());
@@ -769,7 +738,7 @@ function receive(next, refreshInstances = false) {
 }
 // 数据版本与显示偏好共同决定账本是否需要更新，空闲索引不重建热力图。
 function reportKey(today = dayKey(Date.now(), reportingZone())) {
-  return JSON.stringify([state.dataRevision ?? state.indexedAt, reportingZone(), filter,
+  return JSON.stringify([state.dataRevision ?? state.indexedAt, reportingZone(), filter, activityView?.account,
     state.settings.currency, state.settings.exchangeRate, state.settings.prices,
     today]);
 }
@@ -812,7 +781,10 @@ async function refreshAccounts() {
     const result = await call('refresh');
     receive(await call('snapshot'));
     state.refreshState = result;
-    if (activeTab === 'usage') await loadReport();
+    if (activeTab === 'usage') {
+      activityView.update(true);
+      await loadReport();
+    }
     toast(refreshText(result));
   } finally {
     refreshing = false;
@@ -828,9 +800,26 @@ function resetFilters(home = '') {
   for (const button of document.querySelectorAll('[data-range]'))
     button.classList.toggle('selected', button.dataset.range === 'all');
   filter = home ? { home } : {};
+  activityView.account = '';
+  activityView.home = undefined;
   threadPage = 1;
   activityYear = undefined;
   updateFilterButton();
+}
+
+// 主动换账户时解除已应用的实例限制，保留日期、模型等筛选及未提交的草稿。
+function switchLedgerAccount() {
+  if (filter.home) {
+    if ($('#filter-home').value === filter.home) {
+      $('#filter-home').value = '';
+      syncSelects($('#filter-panel'));
+    }
+    delete filter.home;
+    updateFilterButton();
+  }
+  threadPage = 1;
+  activityYear = undefined;
+  void loadReport();
 }
 
 // 快捷范围使用本轮查询的同一天，避免跨午夜时起止日期错位。
@@ -857,6 +846,7 @@ function currentFilter() {
 // 查询只在必要时执行，失败后保留上次完整结果。
 async function loadReport() {
   if (!state) return;
+  activityView.sync(state, filter, activeTab === 'usage' && dashboardVisible);
   const request = ++reportRequest;
   const zone = reportingZone();
   const today = dayKey(Date.now(), zone);
@@ -871,6 +861,8 @@ async function loadReport() {
   $('#export-csv').disabled = $('#export-json').disabled = true;
   try {
     const query = ledgerQuery(filter, zone, today);
+    // 单账户按已核实的身份筛选本机记录，导出和分页沿用这份查询。
+    if (activityView.account) query.account = activityView.account;
     const next = await call('report', query);
     if (request !== reportRequest) return;
     // 跨日或切换时区期间的旧结果不能短暂覆盖当前页面。
@@ -906,19 +898,26 @@ function subtree(thread, children) {
   }
   return total;
 }
-// 账本模型分布、图表与表格都来自同一次筛选后的聚合。
+// 总量与活动图采用同一来源，输入、输出、缓存、推理和估价只使用本机可核对的明细。
+function renderLedgerMetrics(view, data) {
+  const dash = '—';
+  metrics($('#usage-metrics'), [
+    [t('activity.tokens'), view.total == null ? dash : compact(view.total), view.note],
+    [t('dashboard.input-tokens'), data ? compact(data.input) : dash,
+      data ? t('activity.output', { output: compact(data.output) }) : dash],
+    [t('dashboard.cache-hit-rate'), data?.input ? Math.round(data.cached / data.input * 100) + '%' : dash,
+      data ? t('activity.details', { cached: compact(data.cached), reasoning: compact(data.reasoning) }) : dash],
+    [t('dashboard.estimated-api-cost'), data?.total ? money(data.cost) : dash, data ? pricingCoverage(data) : dash],
+  ]);
+  const cards = $('#usage-metrics').children;
+  cards[0].title = view.title;
+  for (const card of [cards[1], cards[2], cards[3]]) card.title = t('activity.local');
+  if (data) cards[1].title += ' · ' + t('dashboard.requests-incremental-records', { 0: data.requests.toLocaleString(locale) });
+}
+
+// 账本模型分布和会话明细来自同一次本机查询。
 function renderReport() {
   if (!report) return;
-  metrics($('#usage-metrics'), [
-    [t('dashboard.local-tokens'), compact(report.total), t('dashboard.requests-incremental-records', { 0: report.requests.toLocaleString(locale) })],
-    [
-      t('dashboard.input-tokens'),
-      compact(report.input),
-      t('dashboard.output-cached', { 0: compact(report.output), 1: compact(report.cached) }),
-    ],
-    [t('dashboard.reasoning-tokens'), compact(report.reasoning), t('dashboard.included-in-output')],
-    [t('dashboard.estimated-api-cost'), report.total ? money(report.cost) : '—', pricingCoverage(report)],
-  ]);
   renderPricingDetails();
   renderActivity();
   const models = $('#model-bars');
@@ -938,7 +937,7 @@ function renderReport() {
   }
   renderThreads();
 }
-// 缺价明细沿用账本筛选，并保留完整模型名、Token 数和用量日期。
+// 缺价明细沿用账本筛选和紧凑用量格式，保留完整模型名和用量日期。
 function renderPricingDetails() {
   const descriptions = {
     'auto-review': t('dashboard.no-api-price-for-auto-review'),
@@ -957,7 +956,7 @@ function renderPricingDetails() {
     row.append(
       model,
       node('td', '', descriptions[entry.reason]),
-      node('td', 'numeric', entry.tokens.toLocaleString(locale)),
+      node('td', 'numeric', compact(entry.tokens)),
       node('td', '', entry.firstDay === entry.lastDay ? entry.firstDay : t('dashboard.to', { 0: entry.firstDay, 1: entry.lastDay })),
     );
     rows.append(row);
@@ -1291,6 +1290,7 @@ async function start() {
   const stopVisibility = bridge.onDashboardVisibility(visible => {
     dashboardVisible = visible;
     if (state) applySnowSettings(state.settings);
+    activityView?.sync(state, filter, activeTab === 'usage' && visible);
   });
   // 管理窗口关闭或重载时解除原生和画布订阅并释放像素缓冲。
   window.addEventListener('pagehide', () => {
@@ -1318,6 +1318,7 @@ async function start() {
   $('#interface-theme').value = state.settings.dashboardTheme;
   renderLanguage();
   enhanceSelects();
+  activityView = new AccountActivityView(bridge.command, renderActivity, switchLedgerAccount);
   apiUsageEditor = new ApiUsageEditor($('#api-usage-dialog'), bridge.command, toast);
   // 仅展示当前系统可执行的窗口跟随和启动选项。
   for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
@@ -1424,7 +1425,7 @@ async function start() {
     });
   $('#activity-year').addEventListener('change', () => {
     activityYear = Number($('#activity-year').value);
-    if (report) renderActivity();
+    renderActivity();
   });
   for (const button of document.querySelectorAll('[data-activity-mode]'))
     button.addEventListener('click', () => {
@@ -1433,7 +1434,7 @@ async function start() {
         mode.classList.toggle('selected', mode === button);
         mode.setAttribute('aria-pressed', String(mode === button));
       }
-      if (report) renderActivity();
+      renderActivity();
     });
   // 滚动和缩放只重新定位已打开的重置卡详情，手动收起的提示不会被重新打开。
   const syncVisibleTooltip = () => {

@@ -47,6 +47,8 @@ try {
     // 两份成品的代码已逐文件核对，主题生命周期在解包后的 Debian 成品验收一次。
     ['theme-smoke.mjs', []],
     ['app-smoke.mjs', ['--reset-tracker-only']],
+    // 用同一份隔离账本在成品中核对跨账户合计、热力图与折线图。
+    ['account-activity-smoke.mjs', ['--ledger-only']],
   ];
   const env = { ...process.env, DRAGONGIRL_TEST_EXECUTABLE: debExecutable };
   for (const [script, scriptArgs] of cases) {

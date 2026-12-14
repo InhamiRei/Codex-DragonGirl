@@ -10,7 +10,8 @@ import { SettingsStore, isQuiet } from '../core/settings.js';
 import { discoverHomes, publicInstance } from '../core/instances.js';
 import { readRecentQuota } from '../core/log-snapshot.js';
 import { instanceLabel } from '../shared/presentation.js';
-import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR, readAccount, rpcError } from '../core/rpc.js';
+import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR, readAccount, readAccountActivity, rpcError } from '../core/rpc.js';
+import { normalizeDailyActivity } from '../core/account-activity.js';
 import { normalizeQuota, AlertTracker } from '../core/quota.js';
 import { dayKey, midnight, nextDay, resolveTimeZone, systemTimeZone } from '../shared/time.js';
 import { digest } from '../core/usage-parser.js';
@@ -42,13 +43,16 @@ function canUseQuotaLog(reading) {
 // 多实例采集调度器：原生窗口、官方额度、历史索引彼此独立，任一路失败不阻塞其他数据。
 export class Monitor extends EventEmitter {
   // 初始化独立数据仓库、请求队列和通知状态。
-  constructor(directory, { testMode = false, accountReader = readAccount, apiUsage = null } = {}) {
+  constructor(directory, { testMode = false, accountReader = readAccount, activityReader = readAccountActivity, apiUsage = null } = {}) {
     super();
     this.directory = directory;
     this.testMode = testMode;
     this.capabilities = desktopCapabilities();
     this.nativeDesktop = this.capabilities.nativeDesktop;
     this.accountReader = accountReader;
+    // 官方日用量按需读取，独立于后台额度轮询和落盘的账户快照。
+    this.activityReader = activityReader;
+    this.activityRequests = new Map();
     this.apiUsage = apiUsage;
     apiUsage?.on('update', () => this.publish());
     this.settingsStore = new SettingsStore(directory, this.capabilities);
@@ -404,6 +408,48 @@ export class Monitor extends EventEmitter {
       if (targets.length) this.publish();
     }
     return result;
+  }
+  // 同一官方账户只发起一轮按日查询；只允许使用已经发现的目录，结果不写入账户缓存。
+  async readDailyActivity({ id, identity } = {}) {
+    const instance = this.instances.find(item => item.id === id);
+    const reading = this.readings.get(id);
+    // 登录信息尚未读完时两边身份可能同时为空，不能把两个空值当成同一账户。
+    if (!instance || this.stopped || !identity || reading?.identity !== identity)
+      return { error: 'activity.changed' };
+    if (reading.quotaUnavailable || reading.account?.type === 'apiKey' || reading.quota?.gatewayUsage)
+      return { error: 'activity.unavailable' };
+    const pending = this.activityRequests.get(identity);
+    if (pending) return pending;
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    const request = this.fetchDailyActivity(instance, identity, controller.signal);
+    this.activityRequests.set(identity, request);
+    try {
+      return await request;
+    } finally {
+      this.controllers.delete(controller);
+      this.activityRequests.delete(identity);
+    }
+  }
+  // 调用完成时同时核对实时登录、发起查询时的账户和最新快照，迟到数据不能跨账户展示。
+  async fetchDailyActivity(instance, identity, signal) {
+    const runtime = this.processes.find(p => p.home === instance.home) || instance.processes[0];
+    try {
+      const { accountId, buckets } = await this.activityReader(instance.home, {
+        appPath: runtime?.appPath, networkEnv: runtime?.networkEnv || {}, signal,
+      });
+      const current = this.readings.get(instance.id);
+      const actual = typeof accountId === 'string' && accountId ? digest(accountId) : null;
+      if (this.stopped || !this.instances.some(item => item.id === instance.id) ||
+          current?.identity !== identity || identity !== actual || current?.quotaUnavailable ||
+          current?.account?.type === 'apiKey' || current?.quota?.gatewayUsage ||
+          current?.error === defaultText('diagnostic.login'))
+        return { error: 'activity.changed' };
+      return { daily: normalizeDailyActivity(buckets), fetchedAt: Date.now() };
+    } catch (error) {
+      const diagnostic = rpcError(error);
+      return { error: diagnostic === defaultText('diagnostic.rate-limit') ? 'activity.rate-limit' : diagnostic };
+    }
   }
   // 外部 API 只查询当前发现且启用了来源的目录，独立于本机 CLI 验证。
   refreshApiUsage(force = false) {

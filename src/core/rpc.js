@@ -93,10 +93,21 @@ export function rpcError(error) {
   if (/method not found|-32601/i.test(message)) return RPC_MESSAGES.unsupported;
   return GENERIC_RPC_ERROR;
 }
-// 每次查询只读取账户，凭据刷新交给 Codex；退出时仅结束本应用启动的查询子进程。
-export async function readAccount(
+// 常规额度轮询沿用原有请求，不依赖账本页面或按日活动接口。
+export function readAccount(home, options) {
+  return queryAccount(home, options, false);
+}
+
+// 仅在打开官方活动或手动更新时单独查询，旧版 CLI 不支持时不影响额度轮询。
+export function readAccountActivity(home, options) {
+  return queryAccount(home, options, true);
+}
+
+// 两种只读查询共用握手、超时和退出清理，各自使用独立进程和请求编号。
+async function queryAccount(
   home,
   { appPath, networkEnv = {}, timeout = 15000, signal, executable, prefixArgs = [], details = false } = {},
+  activity,
 ) {
   if (signal?.aborted) throw new Error('查询已取消');
   const cli = executable || (await locateCodex(appPath, { signal }));
@@ -128,17 +139,22 @@ export async function readAccount(
         if (child.exitCode === null) child.kill('SIGKILL');
       }, 1500);
       killer.unref();
-      error
-        ? reject(error)
-        : resolve({
-            account: replies[2]?.result?.account || null,
-            quota: replies[3]?.result || null,
-            quotaUnavailable,
-            errors: {
-              quota: !quotaUnavailable && replies[3]?.error ? rpcError(replies[3].error) : null,
-            },
-            cli,
-          });
+      if (error) return reject(error);
+      // 同一 CLI 会话的额度响应只用于核对账户归属，不影响现有额度轮询，也不读取邮箱。
+      if (activity) {
+        const failure = replies[5]?.error || replies[3]?.error;
+        if (failure) return reject(new Error(rpcError(failure)));
+        return resolve({ accountId: replies[3]?.result?.accountId, buckets: replies[5]?.result?.dailyUsageBuckets });
+      }
+      resolve({
+        account: replies[2]?.result?.account || null,
+        quota: replies[3]?.result || null,
+        quotaUnavailable,
+        errors: {
+          quota: !quotaUnavailable && replies[3]?.error ? rpcError(replies[3].error) : null,
+        },
+        cli,
+      });
     };
     const cancel = () => finish(new Error('查询已取消'));
     const timer = setTimeout(() => finish(new Error('Codex query timeout')), timeout);
@@ -170,6 +186,7 @@ export async function readAccount(
         } catch {
           continue;
         }
+        if (!m || m.method) continue;
         if (m.id === 1 && !initialized) {
           if (m.error) {
             finish(new Error(rpcError(m.error)));
@@ -177,7 +194,8 @@ export async function readAccount(
           }
           initialized = true;
           send({ method: 'initialized', params: {} });
-          send({ id: 2, method: 'account/read', params: { refreshToken: false } });
+          if (activity) send({ id: 5, method: 'account/usage/read' });
+          else send({ id: 2, method: 'account/read', params: { refreshToken: false } });
           send({
             id: 3,
             method: 'account/rateLimits/read',
@@ -185,6 +203,7 @@ export async function readAccount(
           });
         }
         if (m.id === 2) replies[2] = m;
+        if (activity && m.id === 5) replies[5] = m;
         if (m.id === quotaRequestId) {
           // 自行认证的站点与未登录的官方账号可能收到同一错误，等账号响应后再区分。
           quotaUnavailable = m.error?.code === -32600 && m.error.data?.reason === 'usageUnavailable';
@@ -194,6 +213,10 @@ export async function readAccount(
             quotaRequestId = 4;
             send({ id: quotaRequestId, method: 'account/rateLimits/read', params: null });
           } else replies[3] = m;
+        }
+        if (activity) {
+          if (replies[5] && replies[3]) return finish();
+          continue;
         }
         if (replies[2] && replies[3]) {
           // 账号查询本身失败时保留诊断，不能用额度接口的不可用状态掩盖登录过期。
