@@ -66,11 +66,11 @@ Run one of these from the download directory. Substitute the version you downloa
 
 ```sh
 # Ubuntu / Debian
-sudo apt install ./Codex-DragonGirl-1.9.7-Linux-x64.deb
+sudo apt install ./Codex-DragonGirl-1.9.8-Linux-x64.deb
 
 # Portable AppImage
-chmod +x ./Codex-DragonGirl-1.9.7-Linux-x64.AppImage
-./Codex-DragonGirl-1.9.7-Linux-x64.AppImage
+chmod +x ./Codex-DragonGirl-1.9.8-Linux-x64.AppImage
+./Codex-DragonGirl-1.9.8-Linux-x64.AppImage
 ```
 
 Linux supports standalone desktop mode, character interactions, quota bubbles, local usage, and task alerts. Quota checks use an installed Codex CLI that is already signed in. On Wayland, run the app through XWayland. Window following is available on Windows and macOS. Tray availability depends on your desktop environment, and launching the app again opens the existing manager.
