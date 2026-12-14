@@ -4,8 +4,11 @@ const tokenFormats = new Map();
 
 // 仪表盘和测试记录统一按界面语言缩写用量。只格式化最终数值，原始记录和导出保持整数。
 export function compactTokens(value) {
-  if (!tokenFormats.has(locale))
-    tokenFormats.set(locale, new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 }));
+  if (!tokenFormats.has(locale)) {
+    // 香港地区默认使用 K/M/B。仅用量采用繁体中文的萬、億，日期和货币沿用用户地区。
+    const units = locale === 'zh-HK' ? 'zh-Hant' : locale;
+    tokenFormats.set(locale, new Intl.NumberFormat(units, { notation: 'compact', maximumFractionDigits: 2 }));
+  }
   return tokenFormats.get(locale).format(value ?? 0);
 }
 

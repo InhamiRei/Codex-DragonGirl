@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Ledger } from '../src/core/ledger.js';
 import { compactTokens } from '../src/shared/presentation.js';
+import { defaultCatalog, useLanguage } from '../src/shared/i18n.js';
 import { activityAccounts, activityCalendar, activityLevel, localActivityOnly, mergeActivity } from '../src/shared/activity.js';
 
 // 同一登录的多个目录只取一份，API Key、网关和无法确认身份的目录不参与合计。
@@ -85,6 +86,24 @@ test('账本大数缩写为万、亿，缺报、筛选范围外和零值互不�
   assert.equal(days.find(d => d.day === '2026-01-01').inRange, false);
   assert.equal(days.find(d => d.day === '2026-01-02').recorded, true);
   assert.equal(days.find(d => d.day === '2026-01-03').recorded, false);
+});
+
+// 连续切换六种语言再切回中文，避免地区默认单位或格式缓存改变界面约定。
+test('六语用量缩写与各自界面一致，香港繁中使用萬和億', () => {
+  try {
+    for (const [locale, small, large] of [
+      ['zh-CN', '1.05万', '382.66亿'], ['en-US', '10.5K', '38.27B'],
+      ['zh-HK', '1.05萬', '382.66億'], ['zh-TW', '1.05萬', '382.66億'],
+      ['ja-JP', '1.05万', '382.66億'], ['ko-KR', '1.05만', '382.66억'],
+      ['zh-CN', '1.05万', '382.66亿'],
+    ]) {
+      useLanguage({ locale, catalog: defaultCatalog });
+      assert.equal(compactTokens(10500), small);
+      assert.equal(compactTokens(38266371719), large);
+    }
+  } finally {
+    useLanguage();
+  }
 });
 
 // 跨年周只纳入当前年，未来日期不冒充零用量，累计值不重复计算周内记录。
