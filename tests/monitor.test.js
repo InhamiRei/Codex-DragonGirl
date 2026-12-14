@@ -279,6 +279,92 @@ test('宿主恢复后立即重查找不到 CLI 的账号', async (t) => {
   assert.equal(monitor.readings.get('limited').retryMs, 240000);
 });
 
+// 切换登录方式后避免沿用之前的账户额度，恢复订阅登录时重新显示实时数据。
+test('额度不可查询不算刷新失败，也不会显示旧账号的日志额度', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-monitor-quota-unavailable-'));
+  const subscription = {
+    account: { type: 'chatgpt', planType: 'plus' },
+    quota: { accountId: 'subscription-account', rateLimits: { primary: { usedPercent: 25, windowDurationMins: 300 } } },
+    errors: { quota: null },
+  };
+  let response = subscription;
+  const monitor = new Monitor(directory, { testMode: true, accountReader: async () => response });
+  t.after(async () => { clearTimeout(monitor.publishTimer); await fs.rm(directory, { recursive: true, force: true }); });
+  monitor.settings = normalizeSettings();
+  const instance = { id: 'test', home: directory, processes: [] };
+  monitor.instances = [instance];
+
+  assert.equal(await monitor.refreshOne(instance, false), true);
+  const { quota, identity } = monitor.snapshot().instances[0];
+  monitor.logs.set(instance.id, { quota, account: identity });
+
+  response = { account: { type: 'apiKey' }, quota: null, quotaUnavailable: true, errors: { quota: null } };
+  assert.equal(await monitor.refreshOne(instance, false), true);
+  const unavailable = monitor.snapshot().instances[0];
+  assert.equal(unavailable.account.type, 'apiKey');
+  assert.equal(unavailable.quotaUnavailable, true);
+  assert.equal(unavailable.error, null);
+  assert.equal(unavailable.identity, null);
+  assert.equal(unavailable.quota, null);
+
+  response = subscription;
+  assert.equal(await monitor.refreshOne(instance, false), true);
+  const recovered = monitor.snapshot().instances[0];
+  assert.equal(recovered.quotaUnavailable, false);
+  assert.equal(recovered.identity, identity);
+  assert.equal(recovered.quota.buckets[0].windows[0].remaining, 75);
+
+  // 切换 Key 后服务商返回真正的认证错误时，也不能重新显示旧订阅或会话额度。
+  response = { account: { type: 'apiKey' }, quota: null, errors: { quota: '登录状态失效，请在对应 Codex 实例重新登录' } };
+  assert.equal(await monitor.refreshOne(instance, false), false);
+  monitor.logs.set(instance.id, { quota, account: identity });
+  const denied = monitor.snapshot().instances[0];
+  assert.equal(denied.identity, null);
+  assert.equal(denied.quota, null);
+  assert.equal(denied.error, response.errors.quota);
+
+  // 即使登录方式没变化，认证明确失败后也要撤掉上一份读数，不能把新日志当作登录恢复。
+  response = subscription;
+  await monitor.refreshOne(instance, false);
+  response = { ...subscription, quota: null, errors: { quota: denied.error } };
+  await monitor.refreshOne(instance, false);
+  monitor.logs.set(instance.id, { quota, account: identity });
+  assert.equal(monitor.snapshot().instances[0].quota, null);
+  assert.equal(monitor.snapshot().instances[0].identity, null);
+});
+
+// 手动刷新不将账户查询成功当成外部报表成功，部分结果和失败都应提示用户。
+test('手动刷新单独统计外部 API 来源的错误和部分数据', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-refresh-api-'));
+  const monitor = new Monitor(directory, { testMode: true });
+  t.after(async () => {
+    clearTimeout(monitor.publishTimer);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  monitor.settings = normalizeSettings();
+  monitor.instances = ['a', 'b', 'c'].map((id) => ({ id }));
+  const started = gate(), finished = gate();
+  monitor.apiUsage = {
+    // 模拟报表慢于账号回复，验证手动刷新确实等待了两路查询。
+    refresh: async (ids, force) => {
+      started.resolve({ ids, force });
+      await finished.promise;
+    },
+    snapshot: (id) => ({ a: { error: 'permissions' }, b: { reading: { partial: true } } })[id],
+  };
+  monitor.discover = async () => {};
+  monitor.request = async () => ({ errors: 0 });
+  monitor.refreshOne = async () => true;
+  const result = monitor.refreshAll();
+  assert.deepEqual(await started.promise, { ids: ['a', 'b', 'c'], force: true });
+  assert.equal(monitor.refreshState.accountsPending, true);
+  finished.resolve();
+  const done = await result;
+  assert.equal(done.success, 3);
+  assert.equal(done.failed, 0);
+  assert.equal(done.apiIssues, 2);
+});
+
 // 意外退出必须结束已发出的查询，并拒绝后续查询，刷新按钮不能永久挂起。
 test('统计进程退出同时拒绝当前和后续请求', async (t) => {
   const monitor = new Monitor(os.tmpdir(), { testMode: true });

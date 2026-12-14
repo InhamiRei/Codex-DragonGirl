@@ -760,6 +760,8 @@ try {
     };
   });
   const wavePage = await releasePrayerWave();
+  // 震荡波使用独立窗口，系统减少动态效果时也要按桌宠开关播放到结束。
+  await wavePage.emulateMedia({ reducedMotion: 'reduce' });
   const wave = await until(() => application.evaluate(() => {
     const c = globalThis.__dragonGirlApp.companion;
     const window = c.prayerWave?.window;

@@ -2,7 +2,6 @@ import { PRAYER_WAVE_MS, prayerWaveReach } from '../shared/prayer-wave.js';
 
 const canvas = document.querySelector('canvas');
 const ink = canvas.getContext('2d');
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const TAU = Math.PI * 2;
 const BURST_MS = 400;
 
@@ -95,7 +94,7 @@ function drawWave(x, y, reach, progress, elapsed) {
   }
 }
 
-// 动画结束或系统要求减少动态效果时，立即通知主进程收起特效窗口。
+// 主进程按动画反馈和动态表情开关管理窗口，播放结束时通知它收起特效。
 function finish() {
   cancelAnimationFrame(frame);
   frame = 0;
@@ -107,7 +106,7 @@ function draw(now) {
   startedAt ??= now;
   const elapsed = now - startedAt;
   const progress = elapsed / PRAYER_WAVE_MS;
-  if (progress >= 1 || reducedMotion.matches) { finish(); return; }
+  if (progress >= 1) { finish(); return; }
   const width = Math.max(1, innerWidth), height = Math.max(1, innerHeight);
   const reach = prayerWaveReach(width, height, origin);
   prepareCanvas(width, height);
@@ -118,7 +117,7 @@ function draw(now) {
 
 // 重定位只更新波心，不重播动画；本页没有接收键盘或鼠标的控件。
 window.dragonGirl.onPrayerWave((point) => {
-  if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y) || !ink || reducedMotion.matches) {
+  if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y) || !ink) {
     finish();
     return;
   }

@@ -2,6 +2,7 @@ import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dialogueLine } from '../src/shared/dialogue.js';
@@ -81,7 +82,7 @@ const env = {
   DRAGONGIRL_FIXTURE_HOME: user,
 };
 delete env.ELECTRON_RUN_AS_NODE;
-let application, page;
+let application, page, apiFixtureServer;
 let processExit = null, stderrTail = '';
 const errors = [];
 // 等待明确状态条件，失败时报告最接近用户观察的现象。
@@ -392,7 +393,7 @@ async function verifyAccountHeaderWidths() {
 }
 
 // 用可控的只读 RPC 子进程和新增日志验证按钮真刷新，所有数据都在隔离目录。
-async function verifyUsageRefresh() {
+async function verifyUsageRefresh({ quotaOnly = false } = {}) {
   const fixtureApp = path.join(temp, 'Fixture.app');
   const executable = path.join(fixtureApp, 'Contents/Resources/codex');
   await fs.mkdir(path.dirname(executable), { recursive: true });
@@ -406,12 +407,17 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (!m.id) return;
   fs.appendFileSync(path.join(process.env.CODEX_HOME, 'rpc-calls.log'), m.method + '\\n');
   if (m.method === 'account/rateLimits/read') fs.writeFileSync(path.join(process.env.CODEX_HOME, 'quota-params.json'), JSON.stringify(m.params));
-  const result = m.method === 'initialize' ? {} : m.method === 'account/read' ? { account: { type: 'chatgpt', planType: 'prolite' } } : { rateLimits: { primary: { usedPercent: 25, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 3600 } }, rateLimitResetCredits: { availableCount: 2, credits: m.params.excludeResetCreditDetails ? null : [{ status: 'available', expiresAt: 1900000000 }, { status: 'available', expiresAt: null }, { status: 'used', expiresAt: 1800000000 }] } };
-  setTimeout(() => console.log(JSON.stringify(m.method === 'account/rateLimits/read' && fixture.fail ? { id: m.id, error: { message: 'connection timeout' } } : { id: m.id, result })), m.id === 3 ? 450 : 0);
+  const account = fixture.apiKey ? { type: 'apiKey' } : { type: 'chatgpt', planType: fixture.planType };
+  const result = m.method === 'initialize' ? {} : m.method === 'account/read' ? { account } : { rateLimits: { primary: { usedPercent: 25, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 3600 } }, rateLimitResetCredits: { availableCount: 2, credits: m.params?.excludeResetCreditDetails ? null : [{ status: 'available', expiresAt: 1900000000 }, { status: 'available', expiresAt: null }, { status: 'used', expiresAt: 1800000000 }] } };
+  // 同时模拟 API Key 的订阅额度不可用与另一实例的真实连接超时。
+  const error = fixture.apiKey ? { code: -32600, message: 'chatgpt authentication required to read rate limits' }
+    : fixture.fail ? { message: 'connection timeout' } : null;
+  setTimeout(() => console.log(JSON.stringify(m.method === 'account/rateLimits/read' && error ? { id: m.id, error } : { id: m.id, result })), m.id === 3 ? 450 : 0);
 });
 `, { mode: 0o755 });
   for (const [index, home] of homes.entries())
-    await fs.writeFile(path.join(home, 'fixture.json'), JSON.stringify({ fail: index === 3 }));
+    await fs.writeFile(path.join(home, 'fixture.json'), JSON.stringify({ apiKey: index === 2, fail: index === 3,
+      planType: index === 1 ? 'plus' : 'prolite' }));
   await application.evaluate((_, { appPath, node, executable }) => {
     const m = globalThis.__dragonGirlApp.monitor;
     clearInterval(m.scanTimer);
@@ -425,7 +431,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     m.readings.set(limited.id, { ...m.readings.get(limited.id), error: '查询被限流，稍后自动重试', attemptedAt: Date.now(), retryMs: 300000 });
   }, { appPath: fixtureApp, node: process.platform === 'win32' ? process.execPath : null, executable });
   // 新增四十个会话，其中最后一个位于第三页，用于验证跨页搜索和尾页边界。
-  for (let index = 0; index < 40; index++) {
+  for (let index = 0; !quotaOnly && index < 40; index++) {
     const timestamp = new Date(Date.UTC(2026, 0, 1 + index * 7, 2)).toISOString();
     const payload = { id: `paged-thread-${index}`, cwd: `/example/paged-project-${index}` };
     const rows = [
@@ -439,6 +445,40 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   await until(() => page.locator('#refresh').isDisabled(), '刷新按钮没有进入等待状态');
   await until(() => page.locator('#refresh-status').textContent().then((text) => /3 个账户已更新，1 个失败，1 个限流/.test(text)), '刷新未呈现真实成功、失败和限流数量');
   await until(() => page.locator('#refresh').isEnabled(), '刷新完成后按钮未恢复');
+  // API Key 实例可刷新账号信息，卡片和气泡只显示额度接口未提供数据的说明。
+  await page.locator('.main-nav [data-tab="overview"]').click();
+  const apiKeyCard = page.locator('.account').filter({ has: page.getByText('API Key', { exact: true }) });
+  assert.match(await apiKeyCard.locator('.account-note').textContent(), /未提供订阅额度.*API 用量设置/);
+  assert.equal(await apiKeyCard.locator('.error-note').count(), 0);
+  assert.doesNotMatch(await apiKeyCard.locator('.account-footer').textContent(), /等待连接/);
+  assert.equal(await apiKeyCard.locator('[data-account-action="focus"]').textContent(), '定位窗口');
+  assert.equal(await apiKeyCard.locator('[data-account-action="api-usage"]').count(), 1);
+  // ChatGPT 套餐额度刷新成功后，卡片仍通过定位按钮操作，无需展示 API 配置。
+  for (const label of ['Pro 100', 'Plus']) {
+    const card = page.locator('.account').filter({ has: page.getByText(label, { exact: true }) }).first();
+    await card.locator('.quota-value').waitFor({ state: 'visible' });
+    assert.equal(await card.locator('[data-account-action="api-usage"]').count(), 0);
+    assert.equal(await card.locator('[data-account-action="focus"]').textContent(), '定位窗口');
+  }
+  await until(() => application.evaluate(() => {
+    const dashboard = globalThis.__dragonGirlApp.dashboard;
+    const instance = dashboard.latest.instances.find(({ account }) => account?.type === 'apiKey');
+    return !!instance && dashboard.bubbleFor({ instanceId: instance.id }).text.includes('当前实例未提供账户额度');
+  }), '气泡未收到 API Key 额度不可查状态');
+  if (quotaOnly) {
+    // 中转站自行完成认证时没有账户对象，也应看到配置入口，且不应要求重新登录。
+    await application.evaluate(() => {
+      const monitor = globalThis.__dragonGirlApp.monitor;
+      const id = monitor.instances.find((instance) => monitor.readings.get(instance.id)?.account?.type === 'apiKey').id;
+      monitor.readings.set(id, { ...monitor.readings.get(id), account: null });
+      monitor.publish();
+    });
+    const provider = page.locator('.account').filter({ has: page.getByText('外部服务商', { exact: true }) });
+    await provider.locator('[data-account-action="api-usage"]').waitFor();
+    assert.equal(await provider.locator('.error-note').count(), 0);
+    return;
+  }
+  await page.locator('.main-nav [data-tab="usage"]').click();
   await until(() => page.locator('#row-count').textContent().then((text) => text.includes('共 45 个会话')), '刷新没有索引新增会话');
   assert.equal(await page.locator('#thread-rows tr').count(), 20);
   const firstPage = await page.locator('#thread-rows .thread-sub').allTextContents();
@@ -509,6 +549,144 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     { expiresAt: 1900000000000, expiryKnown: true },
     { expiresAt: null, expiryKnown: true },
   ] });
+}
+
+// 用五个实例走真实对话框和 IPC，外部接口与系统密钥库使用隔离的本地夹具。
+async function verifyApiUsageSources() {
+  await until(() => page.locator('.account').count().then((count) => count === homes.length), '实例卡片尚未完成渲染');
+  assert.equal(await page.locator('.account [data-account-action="api-usage"]').count(), 0);
+  // 通用 HTTP 查询通过实际 Electron 网络栈访问回环地址，连通性与响应流也一并验证。
+  apiFixtureServer = createServer((request, response) => {
+    if (request.url === '/metrics' && request.headers['x-key'] === 'fixture-custom') {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ billing: { current: 6.87, ceiling: 10 } }));
+    } else if (request.url === '/site/api/usage/token/' && request.method === 'GET'
+      && request.headers.authorization === 'Bearer sk-fixture-key' && !request.headers['new-api-user']) {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ code: true, data: { object: 'token_usage', unlimited_quota: false,
+        total_granted: 50000, total_used: 12500, total_available: 37500, user_quota: { total_available: 90000 } } }));
+    } else response.writeHead(403).end();
+  });
+  await new Promise((resolve, reject) => {
+    apiFixtureServer.once('error', reject);
+    apiFixtureServer.listen(0, '127.0.0.1', resolve);
+  });
+  const customOrigin = `http://127.0.0.1:${apiFixtureServer.address().port}`;
+  await application.evaluate(({ net }, localOrigin) => {
+    const { apiUsage, instances, readings } = globalThis.__dragonGirlApp.monitor;
+    // 前四条模拟未识别登录方式，第五条模拟由 Codex 识别出的 API Key。
+    readings.set(instances[4].id, { account: { type: 'apiKey' }, quotaUnavailable: true, quota: null });
+    apiUsage.seal = async (value) => Buffer.from(value).toString('base64');
+    apiUsage.unseal = async (value) => Buffer.from(value, 'base64').toString('utf8');
+    // 断言授权只发往对应的模拟来源，测试不会查询生产账户。
+    apiUsage.fetch = (value, request) => {
+      const url = new URL(value);
+      const auth = request.headers.Authorization;
+      if (url.hostname === 'sub2.example.test' && url.pathname === '/v1/usage' && auth === 'Bearer fixture-relay')
+        return Response.json({ balance: 12.25, unit: 'USD' });
+      if (url.hostname === 'api.openai.com' && auth === 'Bearer sk-admin-fixture' && url.searchParams.get('project_ids') === 'proj_fixture') {
+        if (url.pathname === '/v1/organization/costs') return Response.json({ data: [{ results: [{ amount: { value: 2.35, currency: 'usd' } }] }] });
+        if (url.pathname === '/v1/organization/usage/completions') return Response.json({ data: [{ results: [{ input_tokens: 1000, output_tokens: 200, num_model_requests: 5 }] }] });
+      }
+      if (url.hostname === 'new.example.test' && url.pathname === '/api/user/self' && auth === 'Bearer fixture-user' && request.headers['New-Api-User'] === '123')
+        return Response.json({ success: true, data: { quota: 750000, used_quota: 100000 } });
+      if (url.origin === localOrigin) return net.fetch(value, request);
+      return new Response(null, { status: 403 });
+    };
+  }, customOrigin);
+  const dialog = page.locator('#api-usage-dialog');
+  const scenarios = [
+    ['sub2api', { url: 'https://sub2.example.test/v1', secret: 'fixture-relay' }, /余额.*12\.25/s],
+    ['openai', { projectId: 'proj_fixture', secret: 'sk-admin-fixture' }, /实际支出.*2\.35.*Tokens.*1,200/s],
+    ['new-api', { url: 'https://new.example.test', userId: '123', secret: 'fixture-user' }, /余额.*1\.50/s],
+    ['custom', { url: `${customOrigin}/metrics`, auth: 'header', authName: 'X-Key', secret: 'fixture-custom',
+      balance: 'billing.current', limit: 'billing.ceiling', unit: 'CNY' }, /余额.*6\.87.*上限.*10\.00/s],
+    ['new-api-key', { url: `${customOrigin}/site/v1/`, secret: 'sk-fixture-key' },
+      /Key · 剩余额度.*37,500 点.*Key · 已用.*12,500 点.*Key · 上限.*50,000 点.*账户 · 余额.*90,000 点/s],
+  ];
+  for (const [index, [type, config, expected]] of scenarios.entries()) {
+    const account = page.locator('.account').nth(index);
+    // 登录方式尚未识别时，仍可从实例设置自愿接入查询来源。
+    await page.locator('.main-nav [data-tab="settings"]').click();
+    await page.locator('[data-settings-tab="instances"]').click();
+    const configure = page.locator('#settings-api-configure');
+    if (index === 0) assert.equal(await configure.isDisabled(), true);
+    await choose('#settings-api-instance', { index: index + 1 });
+    assert.equal(await page.locator('#dirty-hint').getAttribute('data-dirty'), 'false');
+    await configure.click();
+    await dialog.locator('#api-usage-save').waitFor({ state: 'visible' });
+    await until(() => dialog.locator('#api-usage-save').isEnabled(), 'API 配置表单未开放');
+    if (index === 0) {
+      // 核对弹层在模态对话框之内，选中态、鼠标命中及 Escape 都沿用已有下拉框。
+      assert.equal(await account.locator('[data-account-action="focus"]').textContent(), '查看账本');
+      const trigger = dialog.locator('[data-select="api-usage-type"]');
+      const list = dialog.locator('#api-usage-type-list');
+      await trigger.click();
+      await list.waitFor({ state: 'visible' });
+      await list.locator('[role="option"][aria-selected="true"] .option-tick').waitFor({ state: 'visible' });
+      const preview = process.env.DRAGONGIRL_API_SELECT_PREVIEW;
+      if (preview) await dialog.screenshot({ path: preview, animations: 'disabled' });
+      await trigger.press('Escape');
+      assert.equal(await list.isVisible(), false);
+      assert.equal(await dialog.isVisible(), true);
+    }
+    await choose('#api-usage-type', type);
+    if (type === 'new-api-key') {
+      // 只有调用 Key 的用户不需要账户令牌和用户 ID，首次权限不足时可以留在原地修正。
+      assert.equal(await dialog.locator('[name="userId"]').isVisible(), false);
+      await dialog.locator('[name="url"]').fill(config.url);
+      await dialog.locator('#api-usage-save').click();
+      await dialog.locator('#api-usage-message').filter({ hasText: '请填写当前来源的查询凭据' }).waitFor();
+      assert.equal(await dialog.locator('#api-usage-message').textContent(), '请填写当前来源的查询凭据');
+      await dialog.locator('[name="secret"]').fill('sk-invalid-fixture');
+      await dialog.locator('#api-usage-save').click();
+      await dialog.locator('#api-usage-message').filter({ hasText: /设置已保存.*权限不足/ }).waitFor();
+      assert.equal(await dialog.locator('[name="secret"]').inputValue(), '');
+      assert.equal(await dialog.locator('#api-usage-saved-credential').isVisible(), true);
+    }
+    if (type === 'custom') {
+      await choose('#api-usage-method', 'POST');
+      assert.equal(await dialog.locator('[name="body"]').isVisible(), true);
+      await choose('#api-usage-method', 'GET');
+      assert.equal(await dialog.locator('[name="body"]').isVisible(), false);
+    }
+    for (const [key, value] of Object.entries(config)) {
+      const control = dialog.locator(`[name="${key}"]`);
+      if (key === 'auth') await choose('#api-usage-auth', value);
+      else await control.fill(value);
+    }
+    await dialog.locator('#api-usage-save').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.locator('.main-nav [data-tab="overview"]').click();
+    await until(async () => expected.test(await account.locator('.account-api-summary').textContent()), `${type} 用量未出现在对应账号卡片`);
+    assert.equal(await account.locator('[data-account-action="api-usage"]').count(), 1);
+    assert.equal(await account.locator('.error-note').count(), 0, '独立 API 已读取时不能额外报告暂未连接');
+    if (type === 'new-api-key' && process.env.DRAGONGIRL_API_PREVIEW)
+      await account.screenshot({ path: process.env.DRAGONGIRL_API_PREVIEW, animations: 'disabled' });
+  }
+
+  // 确认气泡读取同一实例的 API 用量，重新编辑时只显示凭据已保存。
+  await until(() => application.evaluate(() => {
+    const { dashboard } = globalThis.__dragonGirlApp;
+    const instance = dashboard.latest.instances.find(({ apiUsage }) => apiUsage?.type === 'sub2api');
+    return !!instance && dashboard.bubbleFor({ instanceId: instance.id }).usage?.quotaNote.includes('12.25');
+  }), '气泡未显示中转站余额');
+  // 重新编辑已保存的非默认来源时，下拉框应同步显示恢复的表单值。
+  await page.locator('.account').nth(1).locator('[data-account-action="api-usage"]').click();
+  await until(() => dialog.locator('[data-select="api-usage-type"] .select-value').textContent()
+    .then((text) => text === 'OpenAI 官方 API'), '已保存的查询来源未同步到下拉框');
+  await dialog.locator('#api-usage-close').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const account = page.locator('.account').first();
+  await account.locator('[data-account-action="api-usage"]').click();
+  await until(() => dialog.locator('#api-usage-saved-credential').isVisible(), '重新打开时没有显示凭据保存状态');
+  assert.equal(await dialog.locator('[name="secret"]').inputValue(), '');
+  const encrypted = await fs.readFile(path.join(data, 'api-usage-sources.json'), 'utf8');
+  assert.doesNotMatch(encrypted, /fixture-relay|sk-admin-fixture|fixture-user|fixture-custom|sk-fixture-key/);
+  await dialog.locator('#api-usage-remove').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await account.locator('.account-api-summary').waitFor({ state: 'detached' });
+  assert.equal(await account.locator('[data-account-action="api-usage"]').count(), 0);
 }
 
 try {
@@ -759,6 +937,21 @@ async function verifyDashboard() {
   // 侧栏必须显示运行包的版本，源码运行与解压后的发行包都走真实 IPC 验收。
   const version = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).version;
   await until(async () => await page.locator('.brand #app-version').textContent() === `v${version}`, '侧栏版本号未显示或与安装包不符');
+  if (process.argv.includes('--api-sources-only')) {
+    await verifyApiUsageSources();
+    assert.deepEqual(errors, []);
+    console.log('API 用量来源验收通过：Sub2API、New API 调用 Key 和账户、通用查询、OpenAI 报表及凭据保护。');
+    return;
+  }
+  // 定向验收使用同一份刷新夹具，只需打开本次改动涉及的总览和账本。
+  if (process.argv.includes('--api-quota-only')) {
+    await until(() => page.locator('.account').count().then((count) => count === homes.length), '实例卡片尚未完成渲染');
+    await page.locator('.main-nav [data-tab="usage"]').click();
+    await verifyUsageRefresh({ quotaOnly: true });
+    assert.deepEqual(errors, []);
+    console.log('API Key 额度验收通过：账号刷新、总览提示与气泡用量。');
+    return;
+  }
   if (!process.argv.includes('--reset-tooltip-only')) await verifyResetTracker();
   if (process.argv.includes('--reset-tracker-only')) {
     assert.deepEqual(errors, []);
@@ -1587,5 +1780,6 @@ try {
   throw error;
 } finally {
   await application?.close().catch(() => {});
+  if (apiFixtureServer?.listening) await new Promise((resolve) => apiFixtureServer.close(resolve));
   await fs.rm(temp, { recursive: true, force: true });
 }

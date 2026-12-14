@@ -120,10 +120,10 @@ export class DragonFaces {
   }
 
   // 把眼纹、发际线、动作和底图合成一张画面，最后统一缩放。
-  paint(image, motion, name, amount, elapsed, rect, animate) {
+  paint(image, motion, name, amount, elapsed, rect) {
     const { canvas } = this;
     // 酱瓶退场后只在淡出、身体局部动作或画布尺寸变化时重画完整爱心。
-    const time = !animate || name === 'white-eyes' ? 0
+    const time = name === 'white-eyes' ? 0
       : name === 'omurice' ? Math.min(elapsed, OMURICE_BOTTLE_EXIT) : elapsed;
     const width = Math.max(1, Math.round(rect.width * window.devicePixelRatio));
     const height = Math.max(1, Math.round(rect.height * window.devicePixelRatio));
@@ -131,12 +131,11 @@ export class DragonFaces {
     const revision = moving ? motion.revision : null;
     const resized = canvas.width !== width || canvas.height !== height;
     if (!canvas.hidden && !resized && this.image === image && this.name === name && this.amount === amount && this.time === time
-      && this.motionRevision === revision && this.animate === animate) return;
+      && this.motionRevision === revision) return;
     this.image = image;
     this.name = name;
     this.amount = amount;
     this.time = time;
-    this.animate = animate;
     this.motionRevision = revision;
     const context = this.context ??= canvas.getContext('2d');
     const composite = this.composite ??= new OffscreenCanvas(EYE_ARTWORK.width, EYE_ARTWORK.height);
@@ -162,7 +161,7 @@ export class DragonFaces {
       if (name === 'spiral-eyes') this.paintSpirals(time, amount);
     }
     compositeContext.drawImage(eyeCanvas, x, y, faceWidth, faceHeight, x, y, faceWidth, faceHeight);
-    if (name === 'omurice') this.omurice.paint(compositeContext, time, amount, animate);
+    if (name === 'omurice') this.omurice.paint(compositeContext, time, amount);
     // 用高质量滤镜一次缩放整张合成图，防止小尺寸画布插值导致发丝锯齿。
     if (resized) {
       canvas.width = width;
@@ -261,7 +260,7 @@ export class DragonFaces {
 
   // 耳尖和发梢变化时刷新表情画布，姿态未变时直接复用上一帧。
   updateMotion(image, motion, rect) {
-    if (!this.canvas.hidden) this.paint(image, motion, this.name, this.amount, this.time, rect, this.animate);
+    if (!this.canvas.hidden) this.paint(image, motion, this.name, this.amount, this.time, rect);
   }
 
   // 表情结束后立即把画面交回普通原画与视线画布。

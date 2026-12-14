@@ -26,10 +26,9 @@ function smooth(value) {
 }
 
 // 计算透明度和收耳进度；有静止区间时返回下一次需要更新的时刻。
-export function dragonFaceFrame(name, elapsed, from, reducedMotion = false) {
+export function dragonFaceFrame(name, elapsed, from) {
   const { duration, fade, holdAfter } = DRAGON_PREVIEWS[name];
   if (elapsed >= duration) return { amount: 0, hop: 0, finished: true };
-  if (reducedMotion) return { amount: 1, hop: 0, holdUntil: duration, finished: false };
   const fadeStart = duration - fade;
   const amount = elapsed < fadeStart ? from.amount + (1 - from.amount) * smooth(elapsed / DRAGON_FACE_ENTER)
     : 1 - smooth((elapsed - fadeStart) / fade);

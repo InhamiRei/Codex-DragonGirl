@@ -624,6 +624,69 @@ test('RPC 只使用指定 home，并且只查询账户和额度', async (t) => {
   ]);
 });
 
+// 区分额度接口未开放与真正的认证失败，同时避免对明确不可用的接口重复请求。
+test('API Key 和自定义供应商的额度未开放时保留账号信息，真实认证错误继续报告', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-rpc-quota-unavailable-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'fixture.cjs');
+  const calls = path.join(dir, 'quota-calls');
+  await fs.writeFile(script, `
+const fs = require('node:fs');
+const { error, account, accountFirst, loginFailure } = JSON.parse(process.argv[2]);
+let accountId;
+// 模拟两种响应顺序，自定义供应商的额度判定不能依赖哪条消息先到。
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { method, id } = JSON.parse(line);
+  if (!id) return;
+  if (method === 'account/read') {
+    if (loginFailure) console.log(JSON.stringify({ id, error: { code: 401, message: 'private error detail' } }));
+    else if (accountFirst) console.log(JSON.stringify({ id, result: account }));
+    else accountId = id;
+    return;
+  }
+  if (method === 'account/rateLimits/read') {
+    fs.appendFileSync(process.argv[3], id + '\\n');
+    console.log(JSON.stringify({ id, error }));
+    if (accountId) {
+      console.log(JSON.stringify({ id: accountId, result: account }));
+      accountId = null;
+    }
+    return;
+  }
+  console.log(JSON.stringify({ id, result: {} }));
+});`);
+
+  // 两类目录都会返回 account: null，只有显式无需登录的供应商可以忽略额度认证前提。
+  const needsAccount = { code: -32600, message: 'codex account authentication required to read rate limits' };
+  const provider = { account: null, requiresOpenaiAuth: false };
+  const apiKey = { account: { type: 'apiKey' } };
+  for (const [error, unavailable, account = apiKey, accountFirst = false] of [
+    [{ code: -32600, message: 'chatgpt authentication required to read rate limits' }, true],
+    [{ code: -32600, message: 'gateway usage is unavailable', data: { reason: 'usageUnavailable' } }, true],
+    [{ code: 401, message: 'unauthorized' }, false],
+    [needsAccount, true, apiKey],
+    [needsAccount, true, provider],
+    [needsAccount, true, provider, true],
+    [needsAccount, false, { account: null, requiresOpenaiAuth: true }],
+    [needsAccount, false, { account: null }],
+    [{ code: 401, message: 'unauthorized' }, false, provider],
+    [{ code: -32600, message: 'chatgpt authentication required to read rate limits' }, false, { account: null, requiresOpenaiAuth: true }],
+  ]) {
+    await fs.writeFile(calls, '');
+    const fixture = JSON.stringify({ error, account, accountFirst });
+    const result = await readAccount(dir, { executable: process.execPath, prefixArgs: [script, fixture, calls] });
+    assert.deepEqual(result.account, account.account);
+    assert.equal(result.quota, null);
+    assert.equal(result.quotaUnavailable, unavailable);
+    assert.equal(result.errors.quota, unavailable ? null : '登录状态失效，请在对应 Codex 实例重新登录');
+    assert.equal(await fs.readFile(calls, 'utf8'), '3\n');
+  }
+  // 账号查询明确失败时，即使网关也没有用量接口，真实的登录提示仍要保留。
+  const loginFailure = JSON.stringify({ loginFailure: true, error: { code: -32600, data: { reason: 'usageUnavailable' } } });
+  await assert.rejects(readAccount(dir, { executable: process.execPath, prefixArgs: [script, loginFailure, calls] }),
+    { message: '登录状态失效，请在对应 Codex 实例重新登录' });
+});
+
 // 请求额度接口的普通网络错误不能因为包含 rate limits 被误判成限流。
 test('网络错误与限流错误分别分类', async () => {
   const { rpcError } = await import('../src/core/rpc.js');

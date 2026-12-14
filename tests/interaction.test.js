@@ -45,6 +45,16 @@ test('连续按压与长帧后，回弹稳定收敛到原尺寸', () => {
   assert.deepEqual(spring.pose(), { scaleX: 1, scaleY: 1, angle: 0 });
 });
 
+// 关闭动画反馈时立即消除变形，再开启时不能继续沿用先前的回弹速度。
+test('按压中复位后不会残留缩放、倾斜或回弹', () => {
+  const spring = new PressSpring();
+  spring.press(1);
+  assert.ok(spring.step(1 / 30).scaleY < 1);
+  spring.reset();
+  assert.deepEqual(spring.pose(), { scaleX: 1, scaleY: 1, angle: 0 });
+  assert.equal(spring.step(1 / 60).settled, true);
+});
+
 // 将一个素材点正向变换到屏幕后，逆变换必须仍命中原来的像素。
 test('旋转与按压后的像素命中与绘制保持一致', () => {
   const rect = { x: 32, y: 32, width: 260, height: 231 };

@@ -2,6 +2,11 @@
 export class PressSpring {
   // 三个独立分量分别控制横向、纵向和轻微倾斜。
   constructor() {
+    this.reset();
+  }
+
+  // 关闭动画反馈时立即复位，避免重新启用时接着上一次按压回弹。
+  reset() {
     this.value = [1, 1, 0];
     this.velocity = [0, 0, 0];
     this.target = [1, 1, 0];

@@ -20,6 +20,11 @@ const RPC_MESSAGES = {
 };
 const SAFE_RPC_MESSAGES = new Set([...Object.values(RPC_MESSAGES), CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR]);
 const RPC_MESSAGES_BY_CODE = new Map([['401', RPC_MESSAGES.login], ['429', RPC_MESSAGES.rateLimit], ['-32601', RPC_MESSAGES.unsupported]]);
+// 这些是订阅额度的认证前提。不能把包含 authentication 的其他错误一并忽略。
+const QUOTA_AUTH_MESSAGES = new Set([
+  'chatgpt authentication required to read rate limits',
+  'codex account authentication required to read rate limits',
+]);
 
 // 先尝试现有路径，再按版本文件的修改时间检查桌面版缓存；目录名不代表版本顺序。
 async function* windowsCliFiles(appPath, environment) {
@@ -104,6 +109,8 @@ export async function readAccount(
       initialized = false,
       finished = false;
     let quotaRequestId = 3;
+    let quotaUnavailable = false;
+    let quotaRequiresAccount = false;
     const replies = {};
     // 序列化请求并处理退出过程中的 EPIPE。
     const send = (message) => {
@@ -126,8 +133,9 @@ export async function readAccount(
         : resolve({
             account: replies[2]?.result?.account || null,
             quota: replies[3]?.result || null,
+            quotaUnavailable,
             errors: {
-              quota: replies[3]?.error ? rpcError(replies[3].error) : null,
+              quota: !quotaUnavailable && replies[3]?.error ? rpcError(replies[3].error) : null,
             },
             cli,
           });
@@ -178,13 +186,21 @@ export async function readAccount(
         }
         if (m.id === 2) replies[2] = m;
         if (m.id === quotaRequestId) {
+          // 自行认证的站点与未登录的官方账号可能收到同一错误，等账号响应后再区分。
+          quotaUnavailable = m.error?.code === -32600 && m.error.data?.reason === 'usageUnavailable';
+          quotaRequiresAccount = m.error?.code === -32600 && QUOTA_AUTH_MESSAGES.has(m.error.message);
           // 旧版 app-server 只接受空参数；收到参数错误时换新请求编号重试一次。
-          if (quotaRequestId === 3 && [-32600, -32602].includes(m.error?.code)) {
+          if (quotaRequestId === 3 && !quotaUnavailable && !quotaRequiresAccount && [-32600, -32602].includes(m.error?.code)) {
             quotaRequestId = 4;
             send({ id: quotaRequestId, method: 'account/rateLimits/read', params: null });
           } else replies[3] = m;
         }
         if (replies[2] && replies[3]) {
+          // 账号查询本身失败时保留诊断，不能用额度接口的不可用状态掩盖登录过期。
+          if (replies[2].error && !replies[3].result) return finish(new Error(rpcError(replies[2].error)));
+          const account = replies[2].result;
+          if (quotaRequiresAccount && !quotaUnavailable)
+            quotaUnavailable = account?.account?.type === 'apiKey' || account?.requiresOpenaiAuth === false;
           finish();
           return;
         }

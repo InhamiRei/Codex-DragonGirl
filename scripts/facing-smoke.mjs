@@ -155,15 +155,18 @@ try {
   });
   await facing(true);
 
-  // 系统减少动态效果与关闭动画反馈均立即落位，不播放翻转过程。
+  // 系统关闭动画仍应经过翻转中间帧，只有应用内关闭动画反馈才立即落位。
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await appearance({ flip: true });
+  await until(async () => {
+    const state = await drawing();
+    return state.animating && Math.abs(state.scaleX) < 0.9;
+  }, '系统关闭动画后翻转缺少中间帧');
   await facing(false);
-  assert.equal((await drawing()).animating, false);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await appearance({ motion: false });
+  await page.locator('#character:not([data-motion])').waitFor();
+  assert.equal((await drawing()).animating, false, '关闭动画反馈后仍在翻转');
   await facing(true);
-  assert.equal((await drawing()).animating, false);
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(artifacts, 'facing-report.json'), JSON.stringify({ passed: true, frames, checks: ['松手后翻转', '真实中间帧', '左右往返', '镜像后点击与透明穿透', '取消恢复', '手动镜像与自动开关', '宿主局部左右', '减少动态效果与动画反馈开关'] }, null, 2));
   console.log('自动朝向验收通过：拖动不提前翻转、松手后连续动画、左右往返、透明命中、取消恢复、手动镜像、跟随模式和减少动态效果。');

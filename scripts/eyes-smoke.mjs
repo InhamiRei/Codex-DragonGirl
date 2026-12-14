@@ -71,7 +71,7 @@ async function bodyState() {
   });
 }
 
-// 关闭效果、减少动态效果或隐藏窗口后，身体应立即恢复原来的锚点姿态。
+// 关闭动画反馈、关闭跟随或隐藏窗口后，身体应立即恢复原来的锚点姿态。
 async function assertNeutralBody() {
   const pose = await bodyState();
   assert.ok(Math.abs(pose.x) < 0.001 && Math.abs(pose.y) < 0.001 && Math.abs(pose.angle) < 0.001,
@@ -307,6 +307,14 @@ try {
   }
   await verifySmallDragonMotion();
 
+  // 模拟 Windows 关闭动画效果，切换前后都用两眼的实际像素确认跟随方向。
+  const beforeReduce = await look(2000, 150);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const afterReduce = await look(-2000, 150);
+  assert.ok(afterReduce.every((eye, i) => !eye.hidden && beforeReduce[i].iris.x - eye.iris.x > 8),
+    '系统关闭动画后眼睛没有继续跟随鼠标');
+  assert.ok((await bodyState()).angle < -0.2, '系统关闭动画后身体没有继续配合视线');
+
   // 动画反馈可以单独关闭身体配合，同时保留已开启的眼睛跟随。
   await appearance({ motion: false });
   await look(2000, 150);
@@ -320,9 +328,7 @@ try {
   await assertNeutralBody();
   await appearance({});
   await look(2000, 150);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await until(() => page.locator('.eye-layer:not([hidden])').count().then((count) => count === 0), '减少动态效果没有恢复原画');
-  await assertNeutralBody();
+  assert.ok((await eyeFeatures()).every((eye) => !eye.hidden), '系统关闭动画时重新启用跟随失败');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await look(-2000, 150);
   assert.ok((await eyeFeatures()).every((eye) => !eye.hidden));
@@ -348,7 +354,7 @@ try {
   assert.ok((await eyeFeatures()).every((eye) => !eye.hidden));
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(artifacts, 'eyes-report.json'), JSON.stringify({ passed: true, left, right, up, down, flipped, body }, null, 2));
-  console.log('视线联动验证通过：整眼四向移动、身体轻微倾斜和平移、窗口锚点不变、收敛停止、翻转、缩放、开关、减少动态效果和隐藏恢复。');
+  console.log('视线联动验证通过，覆盖四向移动、身体姿态、窗口锚点、收敛停止、翻转、缩放、系统关闭动画时的独立开关和隐藏恢复。');
 } finally {
   if (application) await application.close().catch(() => {});
   await fs.rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

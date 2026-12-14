@@ -123,7 +123,6 @@ export async function verifyKannaOutfits(pet, dashboard, clickMenu, data, artifa
   const changedPixels = [];
 
   for (const { id, name, icon } of KANNA_OUTFITS.slice(1)) {
-    await pet.emulateMedia({ reducedMotion: 'no-preference' });
     await clickMenu('失败', '动作');
     const sad = pet.locator('#character[data-kanna-frame="sad"]');
     await sad.waitFor();
@@ -151,7 +150,7 @@ export async function verifyKannaOutfits(pet, dashboard, clickMenu, data, artifa
     } finally {
       await captures.dispose();
     }
-    await pet.emulateMedia({ reducedMotion: 'reduce' });
+    // 通过应用内设置固定身体和视线，等真实眨眼完全睁开再比较头部。
     await pet.locator('.kanna-face:not([hidden])').waitFor({ state: 'hidden' });
     const difference = await displayedHeadDifference(pet, originalHead, await displayedHead(pet));
     assert.ok(difference <= 1, name + '在实际桌宠尺寸下改变了头部线条，最大通道差 ' + difference);

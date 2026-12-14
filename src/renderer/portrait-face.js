@@ -25,9 +25,9 @@ export class PortraitFace {
   }
 
   // 换角色、隐藏、拖动和关闭动态表情时取消动作和排队中的请求。
-  configure(image, model, pose, reducedMotion, pressed) {
+  configure(image, model, pose, pressed) {
     const settings = model.appearance?.settings || {};
-    this.view = { image, model, pose, reducedMotion, pressed };
+    this.view = { image, model, pose, pressed };
     const visible = model.visible !== false && !document.hidden && !pressed;
     this.allowed = visible && settings.expressionsEnabled !== false;
     this.ready = visible && (image.src === this.artwork.asset || image.dataset.asset === this.artwork.asset)
@@ -36,13 +36,13 @@ export class PortraitFace {
       this.pending = null;
       this.stop();
     }
-    this.motion.configure(model, pose, this.ready && !reducedMotion && settings.motion !== false);
+    this.motion.configure(model, pose, this.ready && settings.motion !== false);
     if (!this.ready) {
       if (this.eyes?.enabled) this.eyes.reset();
       return;
     }
     // 眨眼或表情启用时预热帧素材，两个开关都关闭时只加载待机立绘。
-    this.prepareFrames(!reducedMotion && settings.blinkEnabled !== false, this.allowed);
+    this.prepareFrames(settings.blinkEnabled !== false, this.allowed);
     if (!this.action) this.syncEyes();
   }
 
@@ -81,12 +81,12 @@ export class PortraitFace {
       this.eyes = createPortraitEyes(this.character, this.artwork, (amount) => this.paintBlink(amount));
       this.eyes.follow(this.point);
     }
-    const { image, model, pose, reducedMotion, pressed } = this.view;
+    const { image, model, pose, pressed } = this.view;
     const appearance = this.frames.get('closed') ? model.appearance : {
       ...model.appearance,
       settings: { ...model.appearance?.settings, blinkEnabled: false },
     };
-    this.eyes.configure(image, { ...model, appearance }, pose, reducedMotion, pressed);
+    this.eyes.configure(image, { ...model, appearance }, pose, pressed);
   }
 
   // 仅康娜原版半闭眼使用跟随中的虹膜，其余半闭帧已包含对应画风的瞳孔。

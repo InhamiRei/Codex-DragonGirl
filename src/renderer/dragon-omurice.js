@@ -136,16 +136,16 @@ export class DragonOmurice {
   }
 
   // 先画盘面和已经落下的酱线，再把悬空的瓶子叠在最前方。
-  paint(context, time, amount, animate) {
+  paint(context, time, amount) {
     if (!this.sprite) return;
-    const progress = animate ? clamp((time - SAUCE_START) / (SAUCE_END - SAUCE_START), 0, 1) : 1;
+    const progress = clamp((time - SAUCE_START) / (SAUCE_END - SAUCE_START), 0, 1);
     context.save();
     context.globalAlpha = amount;
     context.translate(PLATE_LEFT, PLATE_TOP);
     context.scale(PLATE_SCALE, PLATE_SCALE);
     context.drawImage(this.sprite, 0, 0);
     if (progress > 0) this.paintSauce(context, progress);
-    this.paintBottle(context, time, progress, animate);
+    this.paintBottle(context, time, progress);
     context.restore();
   }
 
@@ -176,13 +176,12 @@ export class DragonOmurice {
   }
 
   // 瓶嘴与蛋皮保持间距，沿心形逐段挤酱，画完后提起并露出完整心形。
-  paintBottle(context, time, progress, animate) {
-    if (animate && time >= OMURICE_BOTTLE_EXIT) return;
-    // 减少动态效果时，大瓶停在心形凹口正上方，与完整爱心一起呈现。
+  paintBottle(context, time, progress) {
+    if (time >= OMURICE_BOTTLE_EXIT) return;
     const tip = sauceTip(progress);
-    const settle = animate ? smooth(time / SAUCE_START) : 1;
-    const lift = animate ? smooth((time - SAUCE_END) / (OMURICE_BOTTLE_EXIT - SAUCE_END)) : 0;
-    const flow = animate ? clamp(Math.min((time - SAUCE_START) / 70, (SAUCE_END - time) / 80), 0, 1) : 0;
+    const settle = smooth(time / SAUCE_START);
+    const lift = smooth((time - SAUCE_END) / (OMURICE_BOTTLE_EXIT - SAUCE_END));
+    const flow = clamp(Math.min((time - SAUCE_START) / 70, (SAUCE_END - time) / 80), 0, 1);
     // 瓶嘴和落点共用横坐标，酱流竖直下落，收瓶时沿原地抬起。
     const gap = 54 + .18 * Math.max(0, tip.y - 110);
     const x = tip.x;

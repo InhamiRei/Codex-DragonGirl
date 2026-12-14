@@ -22,7 +22,7 @@ export class FlipMotion {
     this.initialized = false;
   }
 
-  // 重复布局不重启动画；反向请求从当前画面接续，隐藏或减少动态效果时直接落到终点。
+  // 反向请求从当前画面接续，隐藏或关闭动画反馈时直接落到终点。
   setFlipped(flipped, immediate = false) {
     const target = flipped ? -1 : 1;
     if (!this.initialized || immediate) {

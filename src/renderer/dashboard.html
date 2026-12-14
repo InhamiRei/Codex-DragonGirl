@@ -1043,6 +1043,16 @@
                       <button type="button" id="settings-add-home" data-i18n="ui.add-folder"></button>
                     </div>
                   </div>
+                  <div class="setting-row instance-api-usage">
+                    <div class="setting-copy">
+                      <label for="settings-api-instance" data-i18n="api-usage.optional-heading"></label>
+                      <p id="settings-api-description" data-i18n="api-usage.optional-description"></p>
+                    </div>
+                    <div class="setting-control button-group instance-api-actions">
+                      <select id="settings-api-instance" aria-describedby="settings-api-description"></select>
+                      <button type="button" id="settings-api-configure" data-i18n="api-usage.configure" disabled></button>
+                    </div>
+                  </div>
                   <div class="instance-table-heading">
                     <span data-i18n="ui.instance-and-folder"></span><span data-i18n="ui.display-name"></span><span data-i18n="ui.actions"></span>
                   </div>
@@ -1197,6 +1207,84 @@
         </div>
       </div>
     </main>
+    <dialog id="api-usage-dialog" class="sound-dialog api-usage-dialog" aria-labelledby="api-usage-title">
+      <header class="sound-dialog-head">
+        <div><h2 id="api-usage-title" data-i18n="api-usage.configure"></h2><p id="api-usage-instance" class="hint"></p></div>
+        <button id="api-usage-close" type="button" data-i18n-aria-label="api-usage.close">×</button>
+      </header>
+      <form id="api-usage-form">
+        <div class="sound-dialog-body api-usage-fields">
+          <div class="api-usage-field"><label for="api-usage-type" data-i18n="api-usage.source"></label>
+            <select name="type" id="api-usage-type">
+              <option value="sub2api" data-i18n="api-usage.source-sub2api"></option>
+              <option value="new-api-key" data-i18n="api-usage.source-new-api-key"></option>
+              <option value="new-api" data-i18n="api-usage.source-new-api"></option>
+              <option value="custom" data-i18n="api-usage.source-custom"></option>
+              <option value="openai" data-i18n="api-usage.source-openai"></option>
+            </select>
+          </div>
+          <p class="hint" data-api-group="sub2api" data-i18n="api-usage.help-sub2api"></p>
+          <p class="hint" data-api-group="new-api-key" data-i18n="api-usage.help-new-api-key" hidden></p>
+          <p class="hint" data-api-group="new-api" data-i18n="api-usage.help-new-api" hidden></p>
+          <p class="hint" data-api-group="custom" data-i18n="api-usage.help-custom" hidden></p>
+          <p class="hint" data-api-group="openai" data-i18n="api-usage.help-openai" hidden></p>
+          <label data-api-group="sub2api new-api-key new-api custom"><span id="api-usage-url-label"></span>
+            <input name="url" type="url" maxlength="4096" autocomplete="off" spellcheck="false" />
+          </label>
+          <label data-api-group="openai" hidden><span data-i18n="api-usage.project"></span>
+            <input name="projectId" type="text" placeholder="proj_…" maxlength="240" autocomplete="off" spellcheck="false" />
+          </label>
+          <label data-api-group="new-api" hidden><span data-i18n="api-usage.user-id"></span>
+            <input name="userId" type="text" inputmode="numeric" autocomplete="off" />
+          </label>
+          <div class="api-usage-grid" data-api-group="custom" hidden>
+            <div class="api-usage-field"><label for="api-usage-method" data-i18n="api-usage.method"></label>
+              <select name="method" id="api-usage-method"><option>GET</option><option>POST</option></select>
+            </div>
+            <div class="api-usage-field"><label for="api-usage-auth" data-i18n="api-usage.auth"></label>
+              <select name="auth" id="api-usage-auth">
+                <option value="bearer" data-i18n="api-usage.auth-bearer"></option>
+                <option value="header" data-i18n="api-usage.auth-header"></option>
+                <option value="query" data-i18n="api-usage.auth-query"></option>
+                <option value="none" data-i18n="api-usage.auth-none"></option>
+              </select>
+            </div>
+          </div>
+          <label data-api-group="custom" data-api-condition="authName" hidden><span id="api-usage-auth-name"></span>
+            <input name="authName" type="text" autocomplete="off" spellcheck="false" />
+          </label>
+          <label data-api-condition="secret"><span id="api-usage-secret-label"></span>
+            <input name="secret" type="password" maxlength="8192" autocomplete="off" spellcheck="false" />
+          </label>
+          <p id="api-usage-saved-credential" class="hint" data-i18n="api-usage.saved-credential" hidden></p>
+          <p class="hint" data-api-condition="query" data-api-group="custom" data-i18n="api-usage.query-warning" hidden></p>
+          <label data-api-group="custom" data-api-condition="post" hidden><span data-i18n="api-usage.body"></span>
+            <textarea name="body" rows="2" maxlength="16384" placeholder="{}" autocomplete="off" spellcheck="false"></textarea>
+          </label>
+          <div class="api-usage-grid" data-api-group="custom" hidden>
+            <label><span data-i18n="api-usage.balance-path"></span><input name="balance" placeholder="data.balance" autocomplete="off" spellcheck="false" /></label>
+            <label><span data-i18n="api-usage.used-path"></span><input name="used" placeholder="data.used" autocomplete="off" spellcheck="false" /></label>
+            <label><span data-i18n="api-usage.limit-path"></span><input name="limit" placeholder="data.limit" autocomplete="off" spellcheck="false" /></label>
+            <label><span data-i18n="api-usage.tokens-path"></span><input name="tokens" placeholder="data.tokens" autocomplete="off" spellcheck="false" /></label>
+            <label><span data-i18n="api-usage.requests-path"></span><input name="requests" placeholder="data.requests" autocomplete="off" spellcheck="false" /></label>
+          </div>
+          <!-- 只查调用 Key 时两个换算字段都可留空，原始点数保留站点的计量口径。 -->
+          <div class="api-usage-grid">
+            <label data-api-group="new-api-key new-api" hidden><span data-i18n="api-usage.divisor"></span>
+              <input name="divisor" type="number" min="0.000001" step="any" placeholder="500000" />
+            </label>
+            <label data-api-group="new-api-key new-api custom" hidden><span data-i18n="api-usage.unit"></span>
+              <input name="unit" type="text" maxlength="12" placeholder="USD" autocomplete="off" spellcheck="false" />
+            </label>
+          </div>
+          <p id="api-usage-message" class="hint" role="status" hidden></p>
+        </div>
+        <footer class="sound-dialog-footer">
+          <button id="api-usage-remove" class="text-button" type="button" data-i18n="api-usage.remove" hidden></button>
+          <button id="api-usage-save" type="submit" class="primary" data-i18n="api-usage.save"></button>
+        </footer>
+      </form>
+    </dialog>
     <!-- 原生模态弹窗处理焦点约束与 Escape，关闭窗口不会取消后台下载。 -->
     <!-- 文件选择与编辑独立于设置表单，导入音效无需先提交其他偏好。 -->
     <input id="audio-source-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.ogg,.flac,.aif,.aiff,.opus,.webm" hidden />

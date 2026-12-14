@@ -27,6 +27,7 @@ import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { findMaroOutfit } from '../shared/maro-outfits.js';
 import { resolveDashboardTheme } from '../shared/dashboard-theme.js';
 import { resetPostUrl } from '../shared/reset-history.js';
+import { apiUsageBubbleText, apiUsageFor } from '../shared/api-usage-display.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DASHBOARD_URL = 'dragon://app/src/renderer/dashboard.html';
 // 用量气泡沿用自己的紧凑数字精度，同一进程中的多个角色共用格式器。
@@ -352,17 +353,19 @@ export class Dashboard {
         low: window.remaining <= this.monitor.settings.lowQuota,
       })),
     );
-    const quota = i.stale ? t('dashboard.quota-refresh-pending') : quotas.map((window) =>
-      `${window.label} ${window.remaining > 0 && window.remaining < 1 ? '<1' : Math.round(window.remaining)}%`,
-    ).join(' · ') || t('dashboard.no-quota-data');
+    const apiText = apiUsageBubbleText(apiUsageFor(i));
+    const quota = i.quotaUnavailable ? t('dashboard.instance-quota-unavailable')
+      : i.stale ? t('dashboard.quota-refresh-pending') : quotas.map((window) =>
+        `${window.label} ${window.remaining > 0 && window.remaining < 1 ? '<1' : Math.round(window.remaining)}%`,
+      ).join(' · ') || t('dashboard.no-quota-data');
     if (bubbleTokenLocale !== locale) {
       bubbleTokenLocale = locale;
       bubbleTokens = new Intl.NumberFormat(locale, { notation: 'compact' });
     }
     const vars = {
       name: instanceLabel(i, this.monitor.settings),
-      plan: planLabel(planType),
-      quota,
+      plan: !i.account && !planType && (i.quotaUnavailable || apiText) ? t('api-usage.provider') : planLabel(planType),
+      quota: quotas.length || !apiText ? quota : apiText,
       tokens: bubbleTokens.format(this.latest?.today?.homes[i.id] || 0),
       status:
         i.taskState === 'working'
@@ -392,7 +395,7 @@ export class Dashboard {
         ? {
             plan: vars.plan,
             quotas: quotaDisplayWindows(quotas, planType, this.monitor.settings.showProFiveHourQuota),
-            quotaNote: quotas.length ? '' : quota,
+            quotaNote: apiText || (quotas.length ? '' : quota),
             tokens: vars.tokens,
             timezone: this.monitor.timezone,
           }
@@ -715,6 +718,19 @@ export class Dashboard {
     if (command === 'test-delete') return this.tests.remove(value);
     if (command === 'test-retry') return this.tests.retry(value || {});
     if (command === 'test-export') return this.exportTest(value || {});
+    // 外部计量配置只允许绑定此刻已发现的实例，所有查询与密文保存均由主进程完成。
+    if (['api-usage-editor', 'api-usage-save', 'api-usage-remove'].includes(command)) {
+      const id = value?.id;
+      const apiUsage = this.monitor.apiUsage;
+      if (!apiUsage || !this.monitor.instances.some((instance) => instance.id === id))
+        throw new Error(t('api-usage.error-instance'));
+      if (command === 'api-usage-editor') return apiUsage.editor(id);
+      if (command === 'api-usage-remove') return apiUsage.remove(id);
+      await apiUsage.save(id, value.config);
+      // 设置页面也要反馈首次查询结果，只返回公开读数和错误类别。
+      await apiUsage.refreshOne(id, true);
+      return apiUsage.snapshot(id);
+    }
     if (command === 'default-settings') return normalizeSettings(undefined, this.monitor.capabilities);
     if (command === 'interface-language') return languageFor(locale);
     if (command === 'startup-status') return this.startup?.snapshot() || { message: '' };

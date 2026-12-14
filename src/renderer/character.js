@@ -46,7 +46,6 @@ const eyes = new EyeTracker(character, paintBodyPose, { onFace: paintDragonFace,
 const idleCycle = new IdleActionCycle();
 const spring = new PressSpring();
 const flip = new FlipMotion();
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sound = new SoundEngine();
 window.__soundEngine = sound;
 let layout;
@@ -153,11 +152,6 @@ function canPray() {
     && layout.appearance?.settings?.expressionsEnabled !== false;
 }
 
-// 动作素材齐全且应用动画已开启时，才启用光束与合掌过渡。
-function canAnimatePrayer() {
-  return prayerReady && layout.appearance?.settings?.motion !== false;
-}
-
 // 集中取消待机计时和过渡帧，连选时直接接上当前动作进度。
 function clearPrayerTiming() {
   clearTimeout(prayerTimer);
@@ -214,14 +208,14 @@ function transitionPrayer(target) {
   const from = prayerProgress;
   const started = performance.now();
   const duration = (target === 1 ? PRAYER_ENTER : PRAYER_EXIT) * Math.abs(target - from);
-  // 按经过时间插值，掉帧或临时切换减少动态效果时仍能正常结束。
+  // 按经过时间插值，途中关闭动画反馈时直接落到目标姿势。
   function step(time) {
     if (!canPray()) {
       stopPrayer();
       configureEyes();
       return;
     }
-    const animated = canAnimatePrayer() && !reducedMotion.matches;
+    const animated = layout.appearance?.settings?.motion !== false;
     const amount = animated && duration > 0 ? Math.max(0, (time - started) / duration) : 1;
     if (amount < 1) {
       const eased = amount * amount * (3 - 2 * amount);
@@ -257,10 +251,10 @@ function showPrayer() {
   transitionPrayer(1);
 }
 
-// 内置龙娘待机时播放局部动作，拖动、祈祷和减少动态效果时收起。
+// 拖动、祈祷和换图时收起局部动作，呼吸与发梢由动画反馈开关控制。
 function configureDragonMotion(nativeResolution = !dragonFaces.canvas.hidden) {
   const dragging = activePointer !== null && stage.dataset.gesture === 'dragging';
-  const blocked = paintedAsset !== layout.asset || reducedMotion.matches || prayerProgress !== null || dragging;
+  const blocked = paintedAsset !== layout.asset || prayerProgress !== null || dragging;
   dragonMotion.configure(portraitArtwork, layout, blocked, activePointer !== null, nativeResolution);
 }
 
@@ -275,7 +269,7 @@ function paintDragonFace(name, amount, elapsed, frame) {
   }
   if (dragonFaces.canvas.hidden) configureDragonMotion(true);
   dragonMotion.setHeartTuck(frame.tuck ?? 0);
-  dragonFaces.paint(portraitArtwork, dragonMotion, name, amount, elapsed, layout.rect, !reducedMotion.matches);
+  dragonFaces.paint(portraitArtwork, dragonMotion, name, amount, elapsed, layout.rect);
 }
 
 // 康娜用等效的中心升降响应点头和按压，原画比例与笔宽固定。镜像仍共用原来的翻转进度。
@@ -313,11 +307,11 @@ function configureEyes() {
   const pressed = activePointer !== null;
   const gazePose = gesturePose();
   // 解码完成以前保留上一张立绘，等新画面提交后再让眼区动作接管。
-  if (paintedAsset === layout.asset) eyes.configure(portraitArtwork, layout, gazePose, reducedMotion.matches, pressed);
+  if (paintedAsset === layout.asset) eyes.configure(portraitArtwork, layout, gazePose, pressed);
   else eyes.reset();
   // 等同一画风的麻吕待机和动作素材一起就绪，再开启计时器和透明命中检测。
-  sprites.configure(changingCharacter ? null : layout, reducedMotion.matches, pressed, gazePose);
-  portraitFace?.configure(decodedPortrait, layout, gazePose, reducedMotion.matches, pressed);
+  sprites.configure(changingCharacter ? null : layout, pressed, gazePose);
+  portraitFace?.configure(decodedPortrait, layout, gazePose, pressed);
 }
 
 // 原画地址决定发型，服饰决定轮廓，瞳色决定虹膜。启动和热切换使用同一个绘制标识。
@@ -479,8 +473,9 @@ async function loadPortrait(model, request) {
 // 布局变化不重建元素或手势监听，拖动中的指针捕获不会因此失效。
 function applyLayout(model) {
   const wasPraying = !!layout?.praying;
-  const immediate = !layout || model.visible === false || document.hidden || model.asset !== layout.asset
-    || reducedMotion.matches || model.appearance?.settings?.motion === false;
+  // 桌宠按应用内的各项开关播放动作，系统的减少动态效果偏好只影响界面过渡。
+  const motion = model.appearance?.settings?.motion !== false;
+  const immediate = !layout || model.visible === false || document.hidden || model.asset !== layout.asset || !motion;
   // 隐藏、换角色和祈祷都会作废还在解码的预览，恢复后不重播旧请求。
   if (model.asset !== layout?.asset || model.visible === false || document.hidden || model.praying
     || model.appearance?.settings?.expressionsEnabled === false) expressionRequest += 1;
@@ -493,8 +488,8 @@ function applyLayout(model) {
     interruptIdleAction();
     if (model.appearance?.settings?.idleActionCycle !== true || request.outfit?.id !== 'white') idleCycle.restart();
   }
-  // 应用设置控制光束开关，系统减少动态效果由 CSS 媒体查询即时响应。
-  character.toggleAttribute('data-prayer-flow', canAnimatePrayer());
+  // 同步控制合掌光束和任务完成时的光晕动画。
+  character.toggleAttribute('data-motion', motion);
   // 正在预览时开启祷文会延长停留，打完则从当前动作进度放下双手。
   if (prayerProgress !== null && wasPraying !== !!model.praying && canPray())
     transitionPrayer(model.praying ? 1 : 0);
@@ -558,13 +553,14 @@ function animate(time) {
   animation = next.settled && flip.settled ? 0 : requestMotionFrame(animate);
 }
 
-// 连点沿用弹簧当前速度，尊重系统减少动态效果设置。
+// 连点沿用弹簧当前速度，隐藏或关闭动画反馈时清除按压和回弹。
 function wakeSpring() {
-  if (reducedMotion.matches || layout?.visible === false || document.hidden || layout?.appearance?.settings?.motion === false) {
+  if (layout?.visible === false || document.hidden || layout?.appearance?.settings?.motion === false) {
     cancelMotionFrame(animation);
     animation = 0;
     flip.finish();
-    paintPose({ scaleX: spring.target[0], scaleY: spring.target[1], angle: 0 });
+    spring.reset();
+    paintPose(spring.pose());
     return;
   }
   if (animation) return;
@@ -643,7 +639,7 @@ function canPreviewDragonFace() {
 function idleCycleEnabled() {
   const settings = layout?.appearance?.settings;
   return canPreviewDragonFace() && settings?.idleActionCycle === true
-    && settings.motion !== false && settings.blinkEnabled !== false && !reducedMotion.matches
+    && settings.motion !== false && settings.blinkEnabled !== false
     && stage.dataset.gesture !== 'dragging' && portraitArtwork?.dataset.outfit === 'white'
     && dragonOutfit(settings.dragonOutfitId).id === 'white';
 }
@@ -808,8 +804,7 @@ async function start() {
     }
   });
   window.addEventListener('blur', () => finishPointer(null, true));
-  // 系统减少动态效果或窗口隐藏时同步结束翻转，重新显示不从一半继续播放。
-  reducedMotion.addEventListener('change', () => applyLayout(layout));
+  // 窗口隐藏时同步结束翻转，重新显示不从一半继续播放。
   document.addEventListener('visibilitychange', () => applyLayout(layout));
   window.addEventListener('pagehide', () => {
     interruptIdleAction();

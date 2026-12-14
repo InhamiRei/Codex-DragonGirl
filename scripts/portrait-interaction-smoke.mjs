@@ -269,12 +269,14 @@ async function verifyPortrait(sample) {
         return decode.call(this);
       };
     });
+    // 在重新加载前关闭系统动画，覆盖启动时就处于该状态的可可萝和康娜。
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     // 主进程重新加载自己的页面，沿用生产导航限制和原窗口的预加载桥。
     await application.evaluate(async () => {
       const contents = globalThis.__dragonGirlApp.companion.windows.get('character').webContents;
       await contents.loadURL(contents.getURL());
     });
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    assert.ok(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
     await application.evaluate(() => {
       const { companion, dashboard } = globalThis.__dragonGirlApp;
       dashboard.window.hide();
@@ -423,13 +425,12 @@ async function verifyPortrait(sample) {
     assert.equal(await task('cancelled'), dialogueLine('cancelled', 0, id));
     assert.equal(await task('error', '子代理'), dialogueLine('cancelled', 0, id));
 
-    // 减少动态效果时保留静态动作反馈，外部光标和眨眼不会重新唤醒动画。
-    await settings({ expressionsEnabled: true, blinkEnabled: true, eyeTracking: true });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // 单独关闭应用内的身体反馈，表情和眨眼仍由各自开关控制。
+    await settings({ expressionsEnabled: true, blinkEnabled: true, eyeTracking: false, motion: false });
     await clickMenu('完成', '动作');
-    await until(() => page.locator('#character').getAttribute(frameAttribute).then((frame) => frame === 'happy'), '减少动态效果时没有定格表情');
+    await until(() => page.locator('#character').getAttribute(frameAttribute).then((frame) => frame === 'happy'), '关闭动画反馈后没有保留完成表情');
     const resting = await bodyPose();
-    assert.ok(Math.abs(resting.scaleY - 1) < 0.001 && Math.abs(resting.vertical) < 0.001, '减少动态效果时仍在点头或呼吸');
+    assert.ok(Math.abs(resting.scaleY - 1) < 0.001 && Math.abs(resting.vertical) < 0.001, '关闭动画反馈后仍在点头或呼吸');
     assert.equal(await page.locator('.portrait-eye-layer:not([hidden])').count(), 0);
     await until(() => page.locator('.portrait-face').isHidden(), '定格没有自动恢复');
     await saveComparison(sample, artifacts, gazeStrips);

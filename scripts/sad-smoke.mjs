@@ -177,17 +177,17 @@ try {
   assert.ok(body.y > 0.2 && Math.abs(body.angle) > 0.1 && Math.abs(body.angle) < 0.3);
   assert.deepEqual(await application.evaluate(() => ({ ...globalThis.__dragonGirlTest.character })), position);
 
-  // 关闭开关和系统减少动态效果会立即恢复，重新开启不重放过期失败事件。
+  // 系统动画关闭后仍保留当前表情，关闭应用内的动态表情才恢复原画。
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await expression(), 'sad');
   await appearance({ expressionsEnabled: false });
   await trigger();
   assert.equal(await expression(), null);
   assert.equal((await metrics()).hidden, true);
   await appearance();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
   await trigger();
-  assert.equal(await expression(), null);
+  await until(async () => await expression() === 'sad', '系统关闭动画时无法显示伤心表情');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await trigger(); await until(async () => await expression() === 'sad', '恢复动态效果后无法伤心');
   await application.evaluate(() => globalThis.__dragonGirlTest.hide());
   await until(async () => await expression() === null, '隐藏后表情没有恢复');
   await application.evaluate(() => globalThis.__dragonGirlTest.show());

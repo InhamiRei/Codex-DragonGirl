@@ -68,9 +68,10 @@ test('预览只在画面定格时暂停逐帧更新，到时恢复淡出或退�
     assert.ok(fade.amount > 0 && fade.amount < 1);
     assert.equal(fade.holdUntil, undefined);
   }
-  const still = dragonFaceFrame('omurice', 3450, neutral, true);
-  assert.equal(still.amount, 1);
-  assert.equal(dragonFaceFrame('omurice', still.holdUntil, neutral, true).finished, true);
+  // 退场前应继续淡出，不能在最后一帧才突然消失。
+  const fading = dragonFaceFrame('omurice', 3450, neutral);
+  assert.ok(fading.amount > 0 && fading.amount < 1);
+  assert.equal(dragonFaceFrame('omurice', 3600, neutral).finished, true);
 });
 
 // 表情保持期间光点仍在移动和变亮，不能退化成一张静态贴图或整体眼球平移。

@@ -27,7 +27,7 @@ DragonGirl is a desktop companion and a **dashboard for Codex quotas and local u
 
   ![DragonGirl with loose hair in all six white outfit art styles](assets/readme/white-outfit-art-styles.webp)
 
-- **White outfit idle actions.** In System Settings → Appearance, turn on **Cycle idle actions** to play an action after every three natural blinks. DragonGirl keeps her eyes open for 0.9 seconds before starting the action. The cycle runs through crying, praying, heart eyes, stunned eyes, spiral eyes, and omurice, then repeats. Tap DragonGirl at any point for her usual ear movement, eye glow, and bounce. The cycle is off by default, works with all six white outfit hairstyles and art styles, and pauses while hidden or dragged. It respects the motion, blinking, expressions, and system reduced-motion settings.
+- **White outfit idle actions.** In System Settings → Appearance, turn on **Cycle idle actions** to play an action after every three natural blinks. DragonGirl keeps her eyes open for 0.9 seconds before starting the action. The cycle runs through crying, praying, heart eyes, stunned eyes, spiral eyes, and omurice, then repeats. Tap DragonGirl at any point for her usual ear movement, eye glow, and bounce. The cycle is off by default, works with all six white outfit hairstyles and art styles, and pauses while hidden or dragged. It requires **Motion feedback**, **Natural blinking**, and **Animated expressions**.
 
   [Compare the six expressions before and after the change](assets/readme/white-action-eyes-comparison.webp). The columns show the same animation time, first during the transition and then during the hold.
 
@@ -35,7 +35,7 @@ DragonGirl is a desktop companion and a **dashboard for Codex quotas and local u
 - **Kokkoro.** Her transparent portrait sways gently and leans after her gaze follows the pointer. She smiles and nods when the main task finishes and opens her eyes wide if it fails. Both expressions are available in the **Actions** menu.
 - **Kanna.** Her tilted portrait follows the pointer with her eyes and body. Her blue eyes brighten on a tap or main-task completion, and tears appear when it fails. Companion Setup shows her horns, eyes, and hair beads. She has her original outfit, school uniform, sports uniform, and festival hydrangea yukata. All outfits share the original linework and expressions.
 - **DragonGirl animation rate.** In System Settings → Appearance, Auto runs gaze and hair movement at up to 60 fps and idle breathing at up to 30 fps. Match the display refresh rate for full-speed motion, or use Power saver for a 30 fps limit. Clicks, drags, blinks, and expressions keep their usual timing.
-- **Auto-facing, gaze, and blinking.** The companion faces inward after a drag or as the followed window moves across the screen. The mirror transition takes about 0.3 seconds. Adjust **Auto-facing**, **Eye tracking**, **Natural blinking**, and **Motion feedback** separately in **System Settings → Appearance**. Manual flip is available. Built-in companions pause blinking while hidden or dragged, and respect the system's reduced-motion preference.
+- **Auto-facing, gaze, and blinking.** The companion faces inward after a drag or as the followed window moves across the screen. Flipping takes about 0.3 seconds or happens instantly with **Motion feedback** off. Manual flip is available. Built-in companions pause blinking while hidden or dragged. Adjust **Auto-facing**, **Eye tracking**, **Natural blinking**, and **Motion feedback** separately in **System Settings → Appearance**. These settings control companion animations even when the operating system requests reduced motion. Dashboard and bubble transitions still follow the system preference.
 - **Completion and failure expressions.** Tapping DragonGirl or finishing a main task adds soft stars to her purple irises and a small bounce for about two seconds. A failed main task makes her lower her eyelids and shed a tear before recovering in about six seconds. Canceling a task, a failed subagent, or a quota query error does not trigger the sad expression. **Animated expressions** controls these reactions.
 - **Action previews and Prayer Coding.** Preview heart eyes, spiral eyes, omurice, glowing, crying, praying, or a stunned expression from **Actions**. Maro can preview completion, failure, and hair brushing. Action previews use **Animated expressions**, and hair brushing also uses **Motion feedback**. Choose **Prayer coding** from DragonGirl's menu to see a prayer build in the bubble and a ripple travel across the current Codex window. Click the companion or bubble to stop reading.
 - **Window following.** DragonGirl tracks the current Codex window's position and stacking order. You can enable a companion per running instance. She stays visible where the window is exposed and hides when it is minimized. File dialogs on macOS and modal dialogs that block their parent on Windows temporarily hide the companion and bubble. Follow positions save per account. **Return to lower-right corner** resets the current account's follow position, while standalone desktop mode remembers its own position.
@@ -67,11 +67,11 @@ Run one of these from the download directory. Substitute the version you downloa
 
 ```sh
 # Ubuntu / Debian
-sudo apt install ./Codex-DragonGirl-1.9.9-Linux-x64.deb
+sudo apt install ./Codex-DragonGirl-1.9.10-Linux-x64.deb
 
 # Portable AppImage
-chmod +x ./Codex-DragonGirl-1.9.9-Linux-x64.AppImage
-./Codex-DragonGirl-1.9.9-Linux-x64.AppImage
+chmod +x ./Codex-DragonGirl-1.9.10-Linux-x64.AppImage
+./Codex-DragonGirl-1.9.10-Linux-x64.AppImage
 ```
 
 Linux supports standalone desktop mode, character interactions, quota bubbles, local usage, and task alerts. Quota checks use an installed Codex CLI that is already signed in. On Wayland, run the app through XWayland. Window following is available on Windows and macOS. Tray availability depends on your desktop environment, and launching the app again opens the existing manager.
@@ -122,6 +122,20 @@ On Windows, following targets Codex and ChatGPT desktop windows run by the same 
 A test consumes the selected accounts' real quota. It launches new sessions in an empty working directory with restricted tools. Compare responses yourself with the pelican animation or a custom prompt. For an HTML preview, ask for a self-contained page with inline assets.
 
 New tests default to GPT-6 Astra, medium reasoning effort, and one concurrent run. History shows ten runs per page, with preview, status, duration, and token counts for each account. Choose **View** for details. Some CLI versions load global instructions from each account directory. The app records the instruction count locally, and those differences can affect comparisons.
+
+### API usage queries
+
+DragonGirl reads plan quotas automatically when you sign in with ChatGPT. With an API key or a gateway that handles sign-in, Codex may have no subscription quota to show. Local token tracking still works without additional setup. To check a balance or bill, choose **Configure API usage** on the instance card or select an instance in **System Settings → Instance**.
+
+- **New API · API key** requires only the gateway URL and API key. If the provider supports [`/api/usage/token/`](https://github.com/QuantumNous/new-api/blob/main/controller/token.go), you can see usage, remaining quota, and the limit for that key. The account balance appears separately when the provider shares it. Even an unlimited key can draw from a limited account balance. Leave both conversion fields blank to show points, or enter the provider’s rate and unit.
+- **New API · Account balance** uses the dashboard access token and user ID to query `/api/user/self`. The default is 500,000 points per USD. Adjust the rate and unit to match your provider.
+- **Sub2API** reads `/v1/usage` with the gateway URL and key. New API and Sub2API both accept base URLs with or without a trailing `/v1`.
+- **Custom gateways** support GET and JSON POST with Bearer, custom header, query parameter, or no authentication. Use numeric JSON field paths like `data.balance` or `data.0.balance` for the fields your provider returns.
+- **OpenAI API** uses an organization Admin API Key with usage read access to show spend, tokens, and requests for the current UTC month. The report covers the whole organization or the selected project. With a standard API key, check [OpenAI Usage](https://platform.openai.com/usage) for activity and [organization billing](https://platform.openai.com/settings/organization/billing/overview) for prepaid balances.
+
+Choose **Save and query** to see results on the instance card and in the default usage bubble. Each source is tied to an instance directory. Update or remove it when switching providers. If the provider has no usage endpoint, you can still use the local ledger. Codex gateways that support `usage_url` can also report monthly spend and limits directly.
+
+Use each credential only with its trusted provider. Remote URLs require HTTPS. HTTP is available for loopback addresses. Enter secrets in the credential field and keep them out of URLs and JSON bodies. DragonGirl encrypts the configuration locally using the system credential store and excludes it from settings exports. Linux requires a working system keyring.
 
 <details>
 <summary>How usage is counted and stored</summary>

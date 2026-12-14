@@ -90,7 +90,7 @@ try {
     const model = await window.dragonGirl.bootstrap();
     model.appearance.settings = { eyeTracking: true, blinkEnabled: false };
     const preview = new EyeTracker(document.getElementById('character'));
-    preview.configure(document.getElementById('portrait'), model, { scaleX: 1, scaleY: 1, angle: 0 }, false);
+    preview.configure(document.getElementById('portrait'), model, { scaleX: 1, scaleY: 1, angle: 0 });
     window.__blinkPreview = preview;
   });
   const open = await preview(0, 'open');
@@ -107,7 +107,7 @@ try {
   await page.evaluate(async () => {
     const model = await window.dragonGirl.bootstrap();
     model.appearance.settings = { eyeTracking: true, blinkEnabled: false };
-    window.__blinkPreview.configure(document.getElementById('portrait'), model, { scaleX: 1, scaleY: 1, angle: 0 }, false);
+    window.__blinkPreview.configure(document.getElementById('portrait'), model, { scaleX: 1, scaleY: 1, angle: 0 });
   });
   await preview(1, 'small-closed');
   await appearance({ flip: true });
@@ -118,9 +118,9 @@ try {
     const model = await window.dragonGirl.bootstrap();
     model.appearance.settings = { eyeTracking: false, blinkEnabled: true };
     const image = document.getElementById('portrait'), pose = { scaleX: -1, scaleY: 1, angle: 0 };
-    tracker.configure(image, model, pose, false);
+    tracker.configure(image, model, pose);
     const timer = tracker.blinkTimer;
-    tracker.configure(image, model, pose, false);
+    tracker.configure(image, model, pose);
     const stable = tracker.blinkTimer === timer && timer !== 0;
     // 开心在眨眼途中到达时，当前眼皮继续完成动作，不因出现星光而突然睁开。
     tracker.blinkStarted = performance.now() - 70;
@@ -129,9 +129,9 @@ try {
     tracker.showExpression('happy');
     const preserved = tracker.blink === 0.8 && tracker.blinkStarted === started;
     tracker.blink = 0.5;
-    tracker.configure(image, model, pose, false, true);
+    tracker.configure(image, model, pose, true);
     const cancelled = tracker.blinkTimer === 0 && tracker.blinkStarted === null && tracker.blink === 0;
-    tracker.configure(image, model, pose, false, false);
+    tracker.configure(image, model, pose);
     const restarted = tracker.blinkTimer !== 0 && tracker.blinkTimer !== timer;
     return { stable, preserved, cancelled, restarted };
   });
@@ -142,7 +142,8 @@ try {
     delete window.__blinkPreview;
   });
 
-  // 单独验收自动眨眼，先关闭独立的呼吸与身体动作，避免刚好遇到待机起伏。
+  // 系统减少动态效果、应用关闭身体反馈与视线时，仍应完成一次真实的自动眨眼。
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await appearance({ blinkEnabled: true, motion: false });
   await until(() => page.locator('.eye-layer').count().then((count) => count === 2), '自动眨眼没有创建眼区');
   await until(() => page.locator('.eye-layer:not([hidden])').count().then((count) => count === 0), '等待眨眼时没有保持睁眼原画');
@@ -155,18 +156,28 @@ try {
   const matrix = await page.evaluate(() => getComputedStyle(document.getElementById('character')).transform);
   assert.equal(matrix, 'matrix(1, 0, 0, 1, 0, 0)', '单独眨眼改变了身体姿态');
 
-  // 减少动态效果、原生隐藏和开关取消等待中的眨眼，恢复后重新安排下一次轻眨。
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await page.locator('.eye-layer:not([hidden])').count(), 0);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // 隐藏或关闭自然眨眼时恢复原画。
   await application.evaluate(() => globalThis.__dragonGirlTest.hide());
   await until(() => page.locator('.eye-layer:not([hidden])').count().then((count) => count === 0), '隐藏后眼区没有恢复');
   await application.evaluate(() => globalThis.__dragonGirlTest.show());
   await appearance({ blinkEnabled: false });
   assert.equal(await page.locator('.eye-layer:not([hidden])').count(), 0);
+
+  // 保持系统动画关闭，白衣待机仍应呼吸，并在第三次自然眨眼后开始第一个动作。
+  const idle = { dragonOutfitId: 'white', blinkEnabled: true, expressionsEnabled: true, motion: true, idleActionCycle: true };
+  await appearance(idle);
+  await until(() => page.evaluate(() => {
+    const matrix = new DOMMatrix(getComputedStyle(document.getElementById('character')).transform);
+    return matrix.f < -0.1;
+  }), '系统关闭动画时没有观察到待机呼吸', 14000);
+  const character = page.locator('#character');
+  await until(async () => await character.getAttribute('data-expression') === 'sad', '三次眨眼后未开始待机动作', 26000);
+  // 单独关闭循环应立即撤销它触发的表情，手动表情开关保持开启。
+  await appearance({ ...idle, idleActionCycle: false });
+  await until(async () => await character.getAttribute('data-expression') === null, '关闭循环后没有停止待机动作');
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(artifacts, 'blink-report.json'), JSON.stringify({ passed: true, open, half, closed, natural, lifecycle, asset: DEFAULT_CHARACTER_ASSET }, null, 2));
-  console.log('自然眨眼验证通过：开合像素、睫毛厚度、原画恢复、60% 大小、静止自动眨眼、独立开关、减少动态效果和隐藏恢复。');
+  console.log('自然眨眼验证通过，覆盖开合像素、睫毛厚度、原画恢复、60% 大小、系统关闭动画时的眨眼、呼吸、待机循环、独立开关和隐藏恢复。');
 } finally {
   if (application) await application.close().catch(() => {});
   await fs.rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

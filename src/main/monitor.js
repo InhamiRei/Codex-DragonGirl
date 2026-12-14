@@ -1,4 +1,4 @@
-import { t } from '../shared/i18n.js';
+import { defaultText, t } from '../shared/i18n.js';
 import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { spawn } from 'node:child_process';
@@ -33,16 +33,24 @@ function homesChanged(previous, next) {
   return previous.length !== next.length || previous.some((item, index) => item.home !== next[index].home);
 }
 
+// 日志中的套餐额度只补充仍可能使用同一订阅的实例，不能覆盖 API、网关或已过期的登录状态。
+function canUseQuotaLog(reading) {
+  return !reading?.quotaUnavailable && reading?.account?.type !== 'apiKey' && !reading?.quota?.gatewayUsage
+    && reading?.error !== defaultText('diagnostic.login');
+}
+
 // 多实例采集调度器：原生窗口、官方额度、历史索引彼此独立，任一路失败不阻塞其他数据。
 export class Monitor extends EventEmitter {
   // 初始化独立数据仓库、请求队列和通知状态。
-  constructor(directory, { testMode = false, accountReader = readAccount } = {}) {
+  constructor(directory, { testMode = false, accountReader = readAccount, apiUsage = null } = {}) {
     super();
     this.directory = directory;
     this.testMode = testMode;
     this.capabilities = desktopCapabilities();
     this.nativeDesktop = this.capabilities.nativeDesktop;
     this.accountReader = accountReader;
+    this.apiUsage = apiUsage;
+    apiUsage?.on('update', () => this.publish());
     this.settingsStore = new SettingsStore(directory, this.capabilities);
     this.systemZone = systemTimeZone();
     this.instances = [];
@@ -69,6 +77,7 @@ export class Monitor extends EventEmitter {
   async start() {
     this.taskStartedAt = Date.now();
     this.settings = await this.settingsStore.load();
+    await this.apiUsage?.load();
     if (this.stopped) return;
     // 以采集器实际读入的设置同步启动语言。
     this.emit('locale', this.settings.locale);
@@ -79,14 +88,25 @@ export class Monitor extends EventEmitter {
       for (const [id, value] of Object.entries(saved.readings || {})) {
         const reading = {
           ...Object.fromEntries(
-            ['quota', 'identity', 'account', 'error', 'attemptedAt', 'failures', 'retryMs']
+            ['quota', 'quotaUnavailable', 'identity', 'account', 'error', 'attemptedAt', 'failures', 'retryMs']
               .filter((key) => value?.[key] !== undefined)
               .map((key) => [key, value[key]]),
           ),
           loading: false,
         };
-        // 旧 Windows 缓存会把找不到 CLI 写成通用错误。升级后立即重查这类尚无官方读数的账号。
+        // 旧缓存无法区分站点自行认证和真正未登录。启动就重查，避免旧版退避延迟数分钟。
+        const loginWarning = reading.error === defaultText('diagnostic.login');
+        const recheckProvider = loginWarning && (!reading.account || reading.account.type === 'apiKey');
+        if (recheckProvider) {
+          reading.quota = null;
+          reading.identity = null;
+          if (reading.quotaUnavailable === undefined && reading.account?.type === 'apiKey') {
+            reading.error = null;
+            reading.quotaUnavailable = true;
+          }
+        }
         if (reading.error === CLI_UNAVAILABLE_MESSAGE
+          || recheckProvider
           || (process.platform === 'win32' && reading.error === GENERIC_RPC_ERROR && !reading.quota)) {
           reading.attemptedAt = 0;
           reading.failures = 0;
@@ -115,6 +135,10 @@ export class Monitor extends EventEmitter {
       this.logTimer = setInterval(() => this.refreshLogs(), 15000);
       void this.refresh();
       this.refreshTimer = setInterval(() => this.refresh(), 1000);
+      if (this.apiUsage) {
+        void this.refreshApiUsage();
+        this.apiUsageTimer = setInterval(() => this.refreshApiUsage(), 60000);
+      }
     }
   }
   // Native 桥只发送几何与必要连接信息，stderr 不保存潜在进程环境。
@@ -315,9 +339,10 @@ export class Monitor extends EventEmitter {
     try {
       for (const i of this.instances) {
         if (this.stopped) return;
-        // 账户接口有新鲜读数时，界面会采用该读数，无需另行遍历会话目录。
-        const quota = this.readings.get(i.id)?.quota;
-        if (quota && Date.now() - quota.capturedAt <= QUOTA_FRESH_MS) continue;
+        // 有新鲜账户读数或接口明确未开放时，额度显示无需另外遍历会话目录。
+        const reading = this.readings.get(i.id);
+        if (!canUseQuotaLog(reading)
+          || (reading?.quota && Date.now() - reading.quota.capturedAt <= QUOTA_FRESH_MS)) continue;
         const recent = await readRecentQuota(i.home).catch(() => null);
         if (recent) {
           this.logs.set(i.id, recent);
@@ -380,6 +405,10 @@ export class Monitor extends EventEmitter {
     }
     return result;
   }
+  // 外部 API 只查询当前发现且启用了来源的目录，独立于本机 CLI 验证。
+  refreshApiUsage(force = false) {
+    return this.apiUsage?.refresh(this.instances.map(({ id }) => id), force);
+  }
   // 手动刷新等待账户和增量索引实际完成，重复点击或菜单操作共享同一次结果。
   refreshAll() {
     if (this.manualRefresh) return this.manualRefresh;
@@ -394,9 +423,18 @@ export class Monitor extends EventEmitter {
     this.publish();
     try {
       await this.discover();
-      const accountsTask = Promise.resolve(pendingBatch?.promise).catch(() => {}).then(() =>
-        this.refresh(true, true, pendingBatch?.details ? pendingBatch.results : null),
-      ).finally(() => {
+      const accountRead = Promise.resolve(pendingBatch?.promise).catch(() => {}).then(() =>
+        this.refresh(true, true, pendingBatch?.details ? pendingBatch.results : null));
+      // 外部报表和 Codex 账户同时查询，刷新按钮等待两路都给出结果。
+      const accountsTask = Promise.allSettled([accountRead, this.refreshApiUsage(true)]).then(([accounts, api]) => {
+        if (accounts.status === 'rejected') throw accounts.reason;
+        // 账号信息能刷新并不保证供应商返回了用量，单独报告失败或不完整的来源数。
+        const apiIssues = this.instances.filter(({ id }) => {
+          const source = this.apiUsage?.snapshot(id);
+          return source?.error || source?.reading?.partial;
+        }).length;
+        return { ...accounts.value, apiIssues: api.status === 'rejected' ? Math.max(1, apiIssues) : apiIssues };
+      }).finally(() => {
         this.refreshState = { ...this.refreshState, accountsPending: false };
         this.publish();
       });
@@ -442,13 +480,20 @@ export class Monitor extends EventEmitter {
       });
       if (!this.instances.some((i) => i.id === instance.id) || this.stopped) return;
       const quota = normalizeQuota(response.quota);
+      const quotaUnavailable = response.quotaUnavailable === true;
       if (quota?.accountId) quota.accountId = digest(quota.accountId);
-      const identity = quota?.accountId || prior.identity || null;
-      const switched = prior.identity && identity !== prior.identity;
-      const error = response.errors.quota || (!quota ? t('monitor.the-service-did-not-return-a-valid') : null);
+      // 切换到 Key 或网关时即使接口报错，也不能把上一个订阅账户的额度和标识沿用下来。
+      const changedAuth = prior.account?.type !== response.account?.type;
+      const newProvider = (quota?.gatewayUsage || response.account?.type === 'apiKey') && !prior.quota?.gatewayUsage;
+      const discardPrior = quotaUnavailable || changedAuth || newProvider || response.errors.quota === defaultText('diagnostic.login');
+      const identity = quota?.accountId || (!discardPrior && prior.identity) || null;
+      const switched = discardPrior || (prior.identity && identity !== prior.identity);
+      if (switched) this.logs.delete(instance.id);
+      const error = response.errors.quota || (!quota && !quotaUnavailable ? t('monitor.the-service-did-not-return-a-valid') : null);
       const failed = !!error;
       const value = {
         quota: quota || (!switched ? prior.quota : null),
+        quotaUnavailable,
         identity,
         account: response.account
           ? { type: response.account.type, planType: response.account.planType }
@@ -478,12 +523,17 @@ export class Monitor extends EventEmitter {
     } catch (error) {
       if (!this.stopped && this.instances.some((candidate) => candidate.id === instance.id)) {
         const cliUnavailable = error?.code === CLI_UNAVAILABLE;
+        const diagnostic = rpcError(error);
+        // 登录校验失败后无法确认归属，禁止保留旧套餐或重新从会话中补回读数。
+        const lostLogin = diagnostic === defaultText('diagnostic.login');
+        if (lostLogin) this.logs.delete(instance.id);
         const currentAppPath = cliUnavailable && this.processes.find((process) => process.home === instance.home)?.appPath;
         const hostRecovered = currentAppPath && currentAppPath !== runtime?.appPath;
         this.readings.set(instance.id, {
           ...prior,
+          ...(lostLogin ? { quota: null, identity: null, quotaUnavailable: false } : {}),
           loading: false,
-          error: rpcError(error),
+          error: diagnostic,
           attemptedAt: hostRecovered ? 0 : Date.now(),
           failures: cliUnavailable ? 0 : (prior.failures || 0) + 1,
           retryMs: cliUnavailable ? CLI_RETRY_MS : Math.min(300000, 30000 * 2 ** Math.min(prior.failures || 0, 3)),
@@ -697,6 +747,7 @@ export class Monitor extends EventEmitter {
           log = this.logs.get(i.id);
         let quota = r.quota;
         if (
+          canUseQuotaLog(r) &&
           (!quota || now - quota.capturedAt > QUOTA_FRESH_MS) &&
           log?.quota &&
           now - log.quota.capturedAt <= QUOTA_FRESH_MS &&
@@ -709,6 +760,7 @@ export class Monitor extends EventEmitter {
           ...publicInstance({ ...i, processes: this.processes.filter((p) => p.home === i.home) }),
           ...r,
           quota,
+          apiUsage: this.apiUsage?.snapshot(i.id) || null,
           stale,
           taskState: tasks.some((t) => t.status === 'working' && now - (t.lastAt || 0) < 600000)
             ? 'working'
@@ -815,6 +867,7 @@ export class Monitor extends EventEmitter {
       this.discoveryTimer,
       this.scanTimer,
       this.refreshTimer,
+      this.apiUsageTimer,
       this.publishTimer,
       this.nativeRetry,
       this.logTimer,
@@ -823,6 +876,7 @@ export class Monitor extends EventEmitter {
     ])
       clearTimeout(timer);
     for (const c of this.controllers) c.abort();
+    const apiStop = this.apiUsage?.stop();
     this.native?.kill();
     const taskStop = this.taskWorker?.terminate().catch(() => {});
     this.taskWorker = null;
@@ -843,5 +897,6 @@ export class Monitor extends EventEmitter {
       await this.worker.terminate();
     }
     await taskStop;
+    await apiStop;
   }
 }

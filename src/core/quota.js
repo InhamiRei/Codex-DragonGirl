@@ -3,6 +3,23 @@ import { t } from '../shared/i18n.js';
 
 export { windowLabel };
 
+// Codex 网关返回的是月消费额和月上限，与滚动时间窗口和钱包余额使用不同口径。
+function gatewaySpend(buckets, capturedAt) {
+  for (const bucket of Object.values(buckets)) {
+    const limit = bucket?.individualLimit;
+    if (typeof limit?.unit !== 'string' || !/^[a-z]{3}$/i.test(limit.unit)) continue;
+    const used = typeof limit.used === 'string' && /^\d+(?:\.\d+)?$/.test(limit.used) ? Number(limit.used) : NaN;
+    const cap = typeof limit.limit === 'string' && /^\d+(?:\.\d+)?$/.test(limit.limit) ? Number(limit.limit) : NaN;
+    if (!Number.isFinite(used) || (!Number.isFinite(cap) && limit.limit !== 'unlimited')) continue;
+    const unit = limit.unit.toUpperCase();
+    return { capturedAt, reached: bucket.spendControlReached === true,
+      resetsAt: Number.isFinite(limit.resetsAt) ? limit.resetsAt * 1000 : null,
+      metrics: [{ kind: 'used', value: used, unit }, Number.isFinite(cap)
+        ? { kind: 'limit', value: cap, unit } : { kind: 'unlimited' }] };
+  }
+  return null;
+}
+
 // 同时兼容当前 RPC 与日志快照，保留所有计量桶和原始百分比。
 export function normalizeQuota(result, source = '实时账户', capturedAt = Date.now()) {
   if (!result || typeof result !== 'object') return null;
@@ -42,12 +59,14 @@ export function normalizeQuota(result, source = '实时账户', capturedAt = Dat
     ];
   });
   const c = result.rateLimitResetCredits;
+  const gatewayUsage = gatewaySpend(buckets, capturedAt);
   return {
     capturedAt,
     source,
     accountId: typeof result.accountId === 'string' ? result.accountId : null,
     allowed: typeof result.ordinaryUsageAllowed === 'boolean' ? result.ordinaryUsageAllowed : null,
     buckets: normalized,
+    ...(gatewayUsage ? { gatewayUsage } : {}),
     resetCredits:
       c && Number.isFinite(c.availableCount)
         ? {

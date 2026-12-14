@@ -620,6 +620,7 @@ label,
 }
 .account-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -636,6 +637,49 @@ label,
   padding: 0 12px;
   font-size: 12px;
 }
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+.account-footer > span:empty { display: none; }
+.account-actions button { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
+.account-api-summary {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+.account-api-summary h3 { margin: 0 0 4px; font-size: 12px; }
+.account-api-summary p { margin: 4px 0 0; }
+.account-api-metrics { margin: 0; }
+.account-api-metrics div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.account-api-metrics dt { color: var(--text-secondary); font-size: 12px; }
+.account-api-metrics dd { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; text-align: end; }
+.account-api-warning { color: var(--warning-text); }
+.api-usage-dialog[open], .api-usage-dialog form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.api-usage-dialog .sound-dialog-head, .api-usage-dialog .sound-dialog-footer { flex: none; }
+.api-usage-dialog .sound-dialog-head > div { min-width: 0; }
+#api-usage-instance { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#api-usage-close { flex: none; width: 32px; min-height: 32px; padding: 0; font-size: 20px; }
+.api-usage-dialog .sound-dialog-head h2,
+.api-usage-fields p { margin: 0; }
+.api-usage-dialog .sound-dialog-head p { margin: 4px 0 0; }
+.api-usage-dialog .sound-dialog-footer { justify-content: flex-end; }
+.api-usage-fields, .api-usage-grid { display: grid; gap: 10px; }
+.api-usage-fields { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.api-usage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.api-usage-grid:has(> [hidden]:first-child):has(> [hidden]:last-child) { display: none; }
+.api-usage-grid > [hidden] + label { grid-column: 1 / -1; }
+.api-usage-grid label { align-content: end; }
+.api-usage-fields label, .api-usage-field { display: grid; gap: 4px; min-width: 0; }
+.api-usage-fields label { color: var(--text-secondary); }
+.api-usage-fields input, .api-usage-fields textarea, .api-usage-fields select { width: 100%; }
+.api-usage-fields textarea { resize: vertical; user-select: text; }
 .overview-bottom {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -1292,6 +1336,12 @@ input[type='range']::-webkit-slider-thumb {
   min-height: 36px;
   font-size: 12px;
 }
+.instance-api-usage { margin-bottom: 16px; }
+.instance-api-actions { gap: 8px; }
+.instance-api-actions button { flex: 0 0 auto; }
+.instance-api-actions > .select-control { flex-basis: 120px; }
+.setting-control.instance-api-actions .select-trigger { padding-inline-end: 34px; }
+#settings-api-instance-list .option-label { white-space: normal; overflow-wrap: anywhere; }
 .instance-table-heading,
 .instance-setting {
   --instance-action-width: 64px;

@@ -126,8 +126,8 @@ export class EyeTracker {
     }
   }
 
-  // 素材完成解码后才创建眼区；系统减少动态效果、隐藏窗口和自定义图片均恢复原画。
-  configure(image, model, pose, reducedMotion, pressed = false) {
+  // 内置角色在可见且素材解码完成后，按视线、眨眼和表情各自的开关启用眼区。
+  configure(image, model, pose, pressed = false) {
     this.rect = model.rect;
     // 翻转只改变素材朝向，身体保留屏幕上的倾斜方向，再平滑跟随新的局部目标。
     if (this.pose && (this.pose.scaleX < 0) !== (pose.scaleX < 0)) this.body.x *= -1;
@@ -136,8 +136,7 @@ export class EyeTracker {
     // 其它角色的独立眨眼与拖拽交互沿用屏幕帧率。
     this.frameMode = !pressed && isDragonAsset(model.asset) ? settings.dragonFrameRate : 'native';
     const expressionsEnabled = this.supportsExpressions && settings.expressionsEnabled !== false;
-    const featuresEnabled = reducedMotion ? !!this.onFace && expressionsEnabled
-      : settings.eyeTracking !== false || settings.blinkEnabled !== false || expressionsEnabled;
+    const featuresEnabled = settings.eyeTracking !== false || settings.blinkEnabled !== false || expressionsEnabled;
     const matchingAsset = this.asset ? model.asset === this.asset : isDragonAsset(model.asset);
     this.enabled = featuresEnabled && matchingAsset
       && model.visible !== false && !document.hidden && (!image.src || image.src === model.asset || image.dataset?.asset === model.asset)
@@ -150,15 +149,12 @@ export class EyeTracker {
     // 拖拽或按压期间身体平滑回正，关闭动画反馈则即时回正；眼睛继续跟随。
     let redraw = false;
     this.expressionAllowed = expressionsEnabled && !pressed;
-    // 偏好改变时唤醒可能在定格等待的表情，下一帧从原有时间轴切换。
-    if (this.dragonFace && reducedMotion !== this.reducedMotion) this.wake();
-    this.reducedMotion = reducedMotion;
-    this.expressionMotion = !reducedMotion && settings.motion !== false;
-    if (!this.expressionAllowed || (reducedMotion && !this.dragonFace)) {
+    this.expressionMotion = settings.motion !== false;
+    if (!this.expressionAllowed) {
       redraw = this.expression.amount > 0;
       this.cancelExpression();
     }
-    this.trackingEnabled = !reducedMotion && eyeTrackingEnabled(model.asset, settings);
+    this.trackingEnabled = eyeTrackingEnabled(model.asset, settings);
     if (!this.trackingEnabled) {
       redraw ||= this.current.x !== 0 || this.current.y !== 0;
       this.current = { x: 0, y: 0 };
@@ -166,7 +162,7 @@ export class EyeTracker {
     }
     this.bodyEnabled = this.supportsBodyFollow && this.trackingEnabled && settings.motion !== false && !pressed;
     if (!this.trackingEnabled || settings.motion === false) this.body = { x: 0, y: 0 };
-    this.blinkingEnabled = !reducedMotion && settings.blinkEnabled !== false && !pressed;
+    this.blinkingEnabled = settings.blinkEnabled !== false && !pressed;
     if (!this.blinkingEnabled) {
       redraw ||= this.blink > 0;
       this.cancelBlink();
@@ -176,7 +172,7 @@ export class EyeTracker {
     const resolution = this.nativeResolution ? 1
       : image.whiteBlink ? whiteEyeResolution(model.rect.width, this.artwork.width)
         : Math.min(1, Math.max(0.2, model.rect.width / this.artwork.width * window.devicePixelRatio));
-    if (!reducedMotion && (!this.patches.length || resolution !== this.resolution || this.patchImage !== image)) {
+    if (!this.patches.length || resolution !== this.resolution || this.patchImage !== image) {
       for (const { canvas } of this.patches) canvas.remove();
       this.resolution = resolution;
       // 瞳色改变时重取当前眼区，含泪表情也沿用所选颜色。
@@ -303,7 +299,6 @@ export class EyeTracker {
   showExpression(name, { source } = {}) {
     const dragonFace = isDragonFace(name);
     if (!this.enabled || !this.expressionAllowed
-      || (this.reducedMotion && !dragonFace)
       || (dragonFace ? !this.onFace : !['happy', 'sad'].includes(name))
       || (name === 'sad' && !this.patches[0]?.sad)) return false;
     if (this.expressionName && this.expressionName !== name) {
@@ -325,8 +320,6 @@ export class EyeTracker {
     this.expressionName = name;
     this.dragonFace = dragonFace;
     this.expression = this.expressionFrame();
-    // 减少动态效果时首帧就是定格，先画出新表情，再交给帧循环计时。
-    if (this.reducedMotion) this.paint();
     // 选中手动表情时先锁定身体，局部表情和眼睛继续逐帧绘制。
     if (this.expressionPreview) this.paintBody();
     this.wake();
@@ -336,7 +329,7 @@ export class EyeTracker {
   // 三种动态画面和白圆眼共用退出机制，原有开心、伤心沿用自己的节奏。
   expressionFrame() {
     const { expressionName, expressionTime, expressionFrom } = this;
-    if (this.dragonFace) return dragonFaceFrame(expressionName, expressionTime, expressionFrom, this.reducedMotion);
+    if (this.dragonFace) return dragonFaceFrame(expressionName, expressionTime, expressionFrom);
     return (expressionName === 'sad' ? sadFrame : happyFrame)(expressionTime, expressionFrom);
   }
 

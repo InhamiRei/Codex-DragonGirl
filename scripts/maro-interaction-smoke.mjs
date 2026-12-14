@@ -79,7 +79,8 @@ try {
   page.on('request', (request) => {
     if (request.url().includes('/assets/characters/maro/hair/')) hairRequests.add(request.url());
   });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // 全程在系统关闭动画时检验麻吕的视线、自然眨眼和捋发。
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await application.evaluate(({ app }, asset) => {
     const c = globalThis.__dragonGirlTest;
     c.__realPollCursor = c.pollCursor.bind(c);
@@ -169,7 +170,7 @@ try {
     const model = await window.dragonGirl.bootstrap();
     model.appearance.settings = { eyeTracking: true, blinkEnabled: false };
     const tracker = createMaroEyes(document.getElementById('character'));
-    tracker.configure(document.getElementById('portrait'), model, { scaleX: 1, scaleY: 1, angle: 0 }, false);
+    tracker.configure(document.getElementById('portrait'), model, { scaleX: 1, scaleY: 1, angle: 0 });
     window.__maroEyePreview = tracker;
   });
   const open = await metrics(true);
@@ -214,14 +215,16 @@ try {
   assert.equal(hairRequests.size, 28, '捋发时必须加载全部独立动作帧');
   const visibleEyes = page.locator('.maro-eye-layer:not([hidden])');
   assert.equal(await visibleEyes.count(), 0, '眼部贴层遮住了捋发表情');
-  // 布局消息和系统媒体偏好都由渲染页异步处理，等待画面变化后再检查。
+  // 先等捋发因关闭动画而结束，避免把捋发期间的眼层隐藏误判成开关生效。
   await appearance({ motion: false, eyeTracking: false, blinkEnabled: false });
+  await until(() => page.locator('#character').getAttribute('data-sprite-state').then((state) => state === 'idle'), '关闭动画后仍在捋发');
   await until(() => visibleEyes.count().then((count) => count === 0), '关闭眼部互动后贴层未收起');
   await appearance({ motion: true, eyeTracking: true, blinkEnabled: true });
   await look(8000, 160);
   await until(() => visibleEyes.count().then((count) => count === 2), '重新开启眼部互动后贴层未恢复');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await until(() => visibleEyes.count().then((count) => count === 0), '减少动态效果生效后贴层未收起');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const restored = await look(-8000, 160);
+  assert.ok(restored.every((eye, i) => !eye.hidden && right[i].x - eye.x > 3), '切换系统动画偏好后视线没有转向左边');
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(artifacts, 'report.json'), JSON.stringify({ passed: true, idleColor, happyColor,
     left, right, up, down, flipped, open, half, closed, natural, outsideCursorDelivered: true }, null, 2));

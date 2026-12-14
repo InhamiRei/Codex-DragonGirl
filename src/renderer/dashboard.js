@@ -19,6 +19,8 @@ import { CompanionConfigView } from './companion-config.js';
 import { bindAppUpdates } from './app-updates.js';
 import { DASHBOARD_THEMES, SYSTEM_DASHBOARD_THEME } from '../shared/dashboard-theme.js';
 import { bindDashboardTheme } from './dashboard-theme.js';
+import { ApiUsageEditor } from './api-usage.js';
+import { apiMetricLabel, apiUsageFor, apiUsageLabel } from '../shared/api-usage-display.js';
 const bridge = window.dragonGirl,
   sound = new SoundEngine();
 const applyDashboardTheme = bindDashboardTheme(bridge.onDashboardSystemTheme);
@@ -40,7 +42,7 @@ let state,
   tooltipTarget;
 const THREAD_PAGE_SIZE = 20;
 const accountCards = new Map();
-let accountTests, companionConfig, soundLibrary, changelog, resetTracker, paintUpdate;
+let accountTests, companionConfig, soundLibrary, changelog, resetTracker, paintUpdate, apiUsageEditor;
 let sidebarSnow, dashboardVisible;
 let indexedReport, threadChildren;
 const $ = (selector) => document.querySelector(selector);
@@ -79,7 +81,7 @@ function toast(message) {
 // 复用各处既定的数字精度与日期格式，后台刷新时直接格式化最新数值。
 const moneyPrecision = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 const resetFields = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-let compactNumber, standardMoney, compactMoney, resetClock, creditExpiry, activityDate;
+let compactNumber, standardMoney, compactMoney, resetClock, creditExpiry, activityDate, readingClock, readingDate;
 
 // 自动模式跟随主进程检测到的系统时区，设置表单保留原始偏好。
 function reportingZone(preference = state.settings.timezone) {
@@ -121,6 +123,9 @@ function applyFormats() {
   standardMoney = new Intl.NumberFormat(locale, moneyPrecision);
   compactMoney = new Intl.NumberFormat(locale, { ...moneyPrecision, notation: 'compact' });
   resetClock = formatterForZone(locale, resetFields);
+  const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
+  readingClock = formatterForZone(locale, clock);
+  readingDate = formatterForZone(locale, { ...clock, year: 'numeric', month: 'short', day: 'numeric' });
   creditExpiry = formatterForZone(locale, { ...resetFields, year: 'numeric' });
   activityDate = formatterForZone(locale, { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
@@ -439,6 +444,34 @@ function renderActivity() {
   $('#activity-summary').textContent = t('dashboard.tokens-active-days', { 0: activityYear, 1: total.toLocaleString(locale), 2: days.filter((day) => day.value > 0).length, 3: activityMode === 'cumulative' ? t('dashboard.cumulative-by-week') : '' });
   $('.activity-legend').hidden = activityMode !== 'daily';
 }
+// 明确标注用量来源、官方报表月份和读取时间，旧读数与当前查询错误可同时查看。
+function apiUsageCard(source) {
+  const reading = source.reading;
+  const block = node('section', 'account-api-summary');
+  const label = [apiUsageLabel(source), reading?.period ? t('api-usage.period', { 0: reading.period }) : ''].filter(Boolean).join(' · ');
+  block.append(node('h3', '', label));
+  if (reading) {
+    const values = node('dl', 'account-api-metrics');
+    for (const item of reading.metrics) {
+      const metric = apiMetricLabel(item);
+      const row = node('div', '');
+      row.append(node('dt', '', metric.name), node('dd', '', metric.value));
+      values.append(row);
+    }
+    // 查询时间与重置时间跟随账本时区，缓存额外写明日期，报表月份仍由来源决定。
+    const time = (source.error || source.stale ? readingDate : readingClock)(reportingZone()).format(reading.capturedAt);
+    const updated = t('dashboard.updated-at', { 0: time });
+    const details = [source.error || source.stale ? t('api-usage.cached') : '', updated,
+      reading.resetsAt ? resetText(reading.resetsAt) : ''].filter(Boolean);
+    block.append(values, node('p', 'hint', details.join(' · ')));
+    if (reading.reached) block.append(node('p', 'hint account-api-warning', t('api-usage.reached')));
+    if (reading.partial) block.append(node('p', 'hint account-api-warning', t('api-usage.partial')));
+  }
+  if (source.error) block.append(node('p', 'hint account-api-warning', t(`api-usage.error-${source.error}`)));
+  else if (source.loading || !reading) block.append(node('p', 'hint', t(source.loading ? 'api-usage.loading' : 'api-usage.pending')));
+  return block;
+}
+
 // 每个实例单独显示实时性和错误，共用账户时标明共享而不合计百分比。
 function accountCard(instance) {
   const card = node('article', 'account'),
@@ -452,7 +485,9 @@ function accountCard(instance) {
     chartHint(badge, resetCreditText(credits, instance.stale), instance.id);
     badges.append(badge);
   }
-  badges.append(node('span', 'plan', planLabel(instance.account?.type === 'apiKey' ? 'apiKey' : plan)));
+  const api = apiUsageFor(instance);
+  const provider = !instance.account && !plan && (instance.quotaUnavailable || api);
+  badges.append(node('span', 'plan', provider ? t('api-usage.provider') : planLabel(instance.account?.type === 'apiKey' ? 'apiKey' : plan)));
   header.append(
     node('div', 'account-name', instanceLabel(instance, state.settings)),
     badges,
@@ -514,11 +549,15 @@ function accountCard(instance) {
     }
     if (instance.quota.allowed === false)
       card.append(node('div', 'account-note error-note', t('dashboard.the-service-reports-that-standard-quota-is')));
-  } else
-    card.append(
-      node('div', 'account-note', instance.loading ? t('dashboard.fetching-official-quota') : t('dashboard.no-quota-data-yet')),
-    );
-  if (instance.error || instance.stale)
+  } else if (!api) {
+    // 额度接口未开放时使用普通说明，连接错误另由实际诊断展示。
+    const note = instance.quotaUnavailable ? t('api-usage.configure-hint')
+      : instance.loading ? t('dashboard.fetching-official-quota') : t('dashboard.no-quota-data-yet');
+    card.append(node('div', 'account-note', note));
+  }
+  if (api) card.append(apiUsageCard(api));
+  // 尚无订阅读数时，已配置的独立 API 来源有自己的连接状态。保留实际的 CLI 错误和过期提示。
+  if (instance.error || (instance.stale && !instance.quotaUnavailable && (instance.quota || !api)))
     card.append(
       node(
         'div',
@@ -526,8 +565,9 @@ function accountCard(instance) {
         diagnosticText(instance.error) || (instance.quota ? t('dashboard.last-reading-expired-refresh-pending') : t('dashboard.disconnected')),
       ),
     );
-  const foot = node('div', 'account-footer'),
+  const foot = node('div', 'account-footer'), actions = node('div', 'account-actions'),
     focus = node('button', '', instance.running ? t('dashboard.find-window') : t('dashboard.view-ledger'));
+  focus.dataset.accountAction = 'focus';
   focus.addEventListener('click', () => {
     if (instance.running) void call('focus', instance.id);
     else {
@@ -535,15 +575,26 @@ function accountCard(instance) {
       switchTab('usage');
     }
   });
+  const quotaStatus = instance.quota
+    ? t('dashboard.updated-at', { 0: readingClock(reportingZone()).format(instance.quota.capturedAt) })
+    : instance.quotaUnavailable || api ? '' : t('dashboard.waiting-to-connect');
+  actions.append(focus);
+  // 使用环境变量或站点自行认证时，Codex 可能没有账号对象，这些实例也能从总览直接配置。
+  if (instance.account?.type === 'apiKey' || instance.quotaUnavailable || instance.apiUsage) {
+    const configure = node('button', '', t('api-usage.configure'));
+    configure.dataset.accountAction = 'api-usage';
+    configure.addEventListener('click', () => void apiUsageEditor.open(instance.id, instanceLabel(instance, state.settings)));
+    actions.append(configure);
+  }
   foot.append(
     node(
       'span',
       '',
       instance.loading
         ? t('dashboard.refreshing')
-        : `${instance.taskState === 'working' ? t('dashboard.working') : ''}${instance.quota ? t('dashboard.updated-at', { 0: new Date(instance.quota.capturedAt).toLocaleTimeString(locale, { hour12: false }) }) : t('dashboard.waiting-to-connect')}`,
+        : `${instance.taskState === 'working' ? t('dashboard.working') : ''}${quotaStatus}`,
     ),
-    focus,
+    actions,
   );
   card.append(foot);
   return card;
@@ -552,7 +603,7 @@ function accountCard(instance) {
 function updateAccountCard(current, next) {
   const header = current.firstElementChild, nextHeader = next.firstElementChild;
   const badge = header.querySelector('.reset-credits'), nextBadge = nextHeader.querySelector('.reset-credits');
-  const focused = current.querySelector('.account-footer button') === document.activeElement;
+  const focused = current.querySelector('[data-account-action]:focus')?.dataset.accountAction;
   if (badge && nextBadge) {
     for (const selector of ['.account-name', '.plan', '.reset-credits']) {
       const before = header.querySelector(selector), after = nextHeader.querySelector(selector);
@@ -563,7 +614,7 @@ function updateAccountCard(current, next) {
     for (const child of [...current.children].slice(1)) child.remove();
     current.append(...[...next.children].slice(1));
   } else current.replaceChildren(...next.children);
-  if (focused) current.querySelector('.account-footer button')?.focus({ preventScroll: true });
+  if (focused) current.querySelector(`[data-account-action="${focused}"]`)?.focus({ preventScroll: true });
 }
 // 按账号复用未变化的卡片；窗口移动不重建 DOM，保留悬停、焦点和进度条动画。
 function renderAccounts(instances) {
@@ -735,7 +786,11 @@ function refreshText(result) {
     return `${accounts} · ${result.indexPending ? t('dashboard.updating-local-ledger') : t('dashboard.local-ledger-read-complete')}`;
   }
   if (!result.finishedAt) return '';
-  return t('dashboard.accounts-refreshed', { 0: new Date(result.finishedAt).toLocaleTimeString(locale, { hour12: false }), 1: result.success, 2: result.failed ? t('dashboard.failed', { 0: result.failed }) : '', 3: result.skipped ? t('dashboard.rate-limited', { 0: result.skipped }) : '', 4: result.indexError || (result.scanErrors ? t('dashboard.ledger-updated-unreadable-logs', { 0: result.scanErrors }) : t('dashboard.local-ledger-updated')) });
+  const status = t('dashboard.accounts-refreshed', { 0: readingClock(reportingZone()).format(result.finishedAt),
+    1: result.success, 2: result.failed ? t('dashboard.failed', { 0: result.failed }) : '',
+    3: result.skipped ? t('dashboard.rate-limited', { 0: result.skipped }) : '',
+    4: result.indexError || (result.scanErrors ? t('dashboard.ledger-updated-unreadable-logs', { 0: result.scanErrors }) : t('dashboard.local-ledger-updated')) });
+  return result.apiIssues ? [t('api-usage.refresh-issues', { 0: result.apiIssues }), status].join(' · ') : status;
 }
 // 手动刷新期间禁用重复请求，菜单发起的同一轮刷新也同步到界面。
 function renderRefresh() {
@@ -746,6 +801,7 @@ function renderRefresh() {
   $('#refresh-label').textContent = busy ? t('dashboard.refreshing') : t('ui.refresh-accounts');
   $('#refresh-status').hidden = !result;
   $('#refresh-status').textContent = result ? refreshText(result) : '';
+  $('#refresh-status').title = $('#refresh-status').textContent;
 }
 // 按钮等待后台真实完成，再查询当前已应用条件，保留用户尚未提交的筛选草稿。
 async function refreshAccounts() {
@@ -1117,6 +1173,10 @@ function renderInstanceSettings() {
     visible.map((i) => [i.home, instanceLabel(i, state.settings)]),
     state.nativeDesktop ? t('ui.follow-the-active-instance') : t('dashboard.select-instance-automatically'),
   );
+  // 统一管理入口也覆盖尚未识别登录方式的实例，避免根据账户状态限制手动配置。
+  $('#settings-api-instance').disabled = visible.length === 0;
+  updateSelect('#settings-api-instance', visible.map((i) => [i.id, instanceLabel(i, state.settings)]), t('select.select-an-option'));
+  $('#settings-api-configure').disabled = !$('#settings-api-instance').value;
   const box = $('#instance-settings');
   box.replaceChildren();
   for (const i of visible) {
@@ -1211,7 +1271,7 @@ function changeLanguage(language) {
   accountCards.clear();
   $('#accounts').replaceChildren();
   renderLanguage();
-  receive(state);
+  receive(state, true);
   updateFilterButton();
   if (report) renderReport();
   if (activeTab === 'changelog') changelog.render();
@@ -1258,6 +1318,7 @@ async function start() {
   $('#interface-theme').value = state.settings.dashboardTheme;
   renderLanguage();
   enhanceSelects();
+  apiUsageEditor = new ApiUsageEditor($('#api-usage-dialog'), bridge.command, toast);
   // 仅展示当前系统可执行的窗口跟随和启动选项。
   for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
   $('#startup-setting').hidden = !state.startupSupported;
@@ -1314,6 +1375,13 @@ async function start() {
   action('#refresh', refreshAccounts);
   action('#add-home', addHome);
   action('#settings-add-home', addHome);
+  $('#settings-api-instance').addEventListener('change', (event) => {
+    $('#settings-api-configure').disabled = !event.target.value;
+  });
+  action('#settings-api-configure', () => {
+    const instance = state.instances.find(({ id }) => id === $('#settings-api-instance').value);
+    if (instance) return apiUsageEditor.open(instance.id, instanceLabel(instance, state.settings));
+  });
   action('#goto-usage', () => switchTab('usage'));
   action('#toggle-filter', () => {
     const panel = $('#filter-panel');
@@ -1387,6 +1455,8 @@ async function start() {
       for (const button of document.querySelectorAll('[data-range]')) button.classList.remove('selected');
     });
   $('#settings-form').addEventListener('input', (event) => {
+    // API 实例选择仅用来打开独立配置弹窗，不属于系统设置草稿。
+    if (event.target.id === 'settings-api-instance') return;
     markDirty();
     // 即时预览主题，仍由现有表单保存来持久化偏好。
     if (event.target.name === 'dashboardTheme') applyDashboardTheme(event.target.value);

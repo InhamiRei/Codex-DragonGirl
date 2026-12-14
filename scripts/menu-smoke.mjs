@@ -489,10 +489,16 @@ try {
     globalThis.__dragonGirlTest.buildMenu().items.find((item) => item.label === '祈祷式编程').click();
   });
   await until(() => message.textContent().then((value) => value.length > 0 && value.length < 30 && prayerText().startsWith(value)), '再次祈祷没有从头打字');
-  // 先确认第二轮确实开始，再切换减少动态效果，验证飞行停止并保留静态光晕。
+  // 系统关闭动画时光束继续飞行，关闭应用内动画反馈才只保留静态光晕。
   await until(() => energy.isVisible(), '再次祈祷没有亮起光效');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await until(async () => await energy.isVisible() && await energy.evaluate((svg) => svg.getAnimations({ subtree: true }).length === 0), '减少动态效果后光束仍在飞行');
+  await until(() => energy.evaluate((svg) => svg.getAnimations({ subtree: true })
+    .some(animation => animation.animationName === 'prayer-inward' && animation.playState === 'running')), '系统关闭动画后祈祷光束没有继续飞行');
+  await application.evaluate(() => {
+    const c = globalThis.__dragonGirlTest;
+    c.setAppearance({ ...c.appearance, settings: { ...c.appearance.settings, motion: false } });
+  });
+  await until(async () => await energy.isVisible() && await energy.evaluate((svg) => svg.getAnimations({ subtree: true }).length === 0), '关闭动画反馈后光束仍在飞行');
   await bubble.locator('#bubble').click();
   await until(() => bubble.locator('body').getAttribute('data-typing').then((value) => value === null), '收起后仍在打字');
   await until(() => character.getAttribute('data-expression').then((value) => value === null), '收起后仍保持合掌');

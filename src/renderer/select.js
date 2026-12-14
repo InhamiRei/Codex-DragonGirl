@@ -8,6 +8,7 @@ export class SelectControl {
   // 创建与字段标签关联的组合框，不使用系统原生弹出菜单。
   constructor(select) {
     this.select = select;
+    this.dialog = select.closest('dialog');
     this.id = select.id || `choice-${++sequence}`;
     select.id = this.id;
     this.wrapper = document.createElement('div');
@@ -72,7 +73,12 @@ export class SelectControl {
     this.list.id = `${this.id}-list`;
     this.list.setAttribute('role', 'listbox');
     this.popup.hidden = true;
-    document.body.append(this.popup);
+    // 模态对话框外的节点无法接收点击，菜单与触发框留在同一焦点范围内。
+    (this.dialog || document.body).append(this.popup);
+    if (this.dialog) {
+      this.onDialogClose = () => this.close();
+      this.dialog.addEventListener('close', this.onDialogClose);
+    }
     this.trigger.addEventListener('click', () => (this.popup.hidden ? this.open() : this.close()));
     this.trigger.addEventListener('keydown', (event) => this.keydown(event));
     select.addEventListener('change', () => this.sync());
@@ -90,6 +96,7 @@ export class SelectControl {
   // 动态表格重建前移除弹层与观察器，避免重复标识和残留菜单。
   destroy() {
     this.close();
+    this.dialog?.removeEventListener('close', this.onDialogClose);
     this.observer.disconnect();
     clearTimeout(this.searchTimer);
     this.popup.remove();
@@ -173,12 +180,12 @@ export class SelectControl {
     this.highlight(query ? first : this.select.selectedIndex, false);
   }
 
-  // 优先把控件滚动到有空间的位置，菜单始终出现在控件下方。
+  // 优先把控件滚动到有空间的位置，让菜单在可视区内展开。
   open() {
     if (this.trigger.disabled) return;
     opened?.close();
     const rect = this.trigger.getBoundingClientRect();
-    const scroller = this.trigger.closest('.content-scroll');
+    const scroller = this.dialog || this.trigger.closest('.content-scroll');
     const clip = scroller?.getBoundingClientRect();
     const remaining = (clip?.bottom ?? window.innerHeight) - rect.bottom;
     // 长列表尽量一次显示搜索框、自动项和五个常用项，保留触发按钮和底部保存栏。
@@ -200,19 +207,26 @@ export class SelectControl {
   position() {
     if (this.popup.hidden) return;
     const rect = this.trigger.getBoundingClientRect();
-    const clip = this.trigger.closest('.content-scroll')?.getBoundingClientRect();
+    const clip = (this.dialog || this.trigger.closest('.content-scroll'))?.getBoundingClientRect();
+    const top = Math.max(0, clip?.top ?? 0);
+    const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
     if (
-      rect.top < (clip?.top ?? 0) - 1 ||
-      rect.bottom > (clip?.bottom ?? window.innerHeight) + 1 ||
+      rect.top < top - 1 ||
+      rect.bottom > bottom + 1 ||
+      (this.dialog && !this.dialog.open) ||
       this.trigger.closest('[hidden]')
     ) {
       this.close();
       return;
     }
+    // 对话框到达滚动边界时，只有下方容不下一项选项才尝试向上展开。
+    const below = bottom - rect.bottom - 12;
+    const above = rect.top - top - 12;
+    const opensAbove = this.dialog && below < 44 && above > below;
     this.popup.style.left = `${rect.left}px`;
-    this.popup.style.top = `${rect.bottom + 6}px`;
     this.popup.style.width = `${rect.width}px`;
-    this.popup.style.maxHeight = `${Math.max(44, Math.min(272, (clip?.bottom ?? window.innerHeight) - rect.bottom - 12))}px`;
+    this.popup.style.maxHeight = `${Math.max(44, Math.min(272, opensAbove ? above : below))}px`;
+    this.popup.style.top = `${opensAbove ? rect.top - this.popup.offsetHeight - 6 : rect.bottom + 6}px`;
   }
 
   // 关闭只撤销悬停选择，未确认的键盘移动不改表单值。
@@ -312,7 +326,7 @@ export class SelectControl {
   }
 }
 
-// 仅增强尚未处理的单选框，避免实时推送重复绑定事件。
+// 仅增强尚未处理的单选框，普通页面和对话框复用同一套菜单样式。
 export function enhanceSelects(root = document) {
   for (const select of root.querySelectorAll('select'))
     if (!controls.has(select)) new SelectControl(select);

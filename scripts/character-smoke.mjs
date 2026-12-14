@@ -160,7 +160,7 @@ try {
   assert.ok(Date.now() - hairStarted >= 4600, '慢速捋发过早结束');
   assert.equal(await state(), 'idle');
   assert.deepEqual(await application.evaluate(() => globalThis.__dragonGirlTest.windows.get('character').getBounds()), originalBounds);
-  // 拖动、隐藏、关闭动画和减少动态效果都必须及时中断，并可恢复下一次播放。
+  // 隐藏或关闭动画反馈必须及时中断，恢复后仍可播放。
   await expression('hair');
   await until(async () => await state() === 'hair', '再次捋发失败');
   await appearance({ motion: false });
@@ -174,11 +174,12 @@ try {
   await application.evaluate(() => globalThis.__dragonGirlTest.show());
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expression('hair');
-  assert.equal(await state(), 'idle');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await until(async () => await state() === 'hair', '系统关闭动画时无法按应用设置捋发');
   await appearance({ expressionsEnabled: false });
+  await until(async () => await state() === 'idle', '关闭动态表情没有停止捋发');
   await expression('sad');
   assert.equal(await state(), 'idle');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await appearance({ expressionsEnabled: true, flip: true });
   await expression('hair');
   await until(async () => await state() === 'hair', '翻转状态无法捋发');

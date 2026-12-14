@@ -212,10 +212,9 @@ export class CharacterSprites {
   }
 
   // 隐藏、切换角色、按压或关闭动画时及时取消任务；过期解码结果不会重新唤醒旧角色。
-  configure(model, reducedMotion, pressed, pose = { scaleX: 1, scaleY: 1, angle: 0 }) {
+  configure(model, pressed, pose = { scaleX: 1, scaleY: 1, angle: 0 }) {
     if (this.destroyed || (!this.enabled && model?.asset !== MARO_ASSET)) return;
     this.model = model;
-    this.reducedMotion = reducedMotion;
     this.pressed = pressed;
     this.pose = pose;
     this.enabled = model?.asset === MARO_ASSET;
@@ -247,7 +246,7 @@ export class CharacterSprites {
         this.preparing = true;
         void this.prepare().then(() => {
           if (this.destroyed) return;
-          this.configure(this.model, this.reducedMotion, this.pressed, this.pose);
+          this.configure(this.model, this.pressed, this.pose);
           const pending = this.pendingExpression;
           this.pendingExpression = null;
           if (pending) this.showExpression(pending.name, { source: pending.source });
@@ -355,13 +354,13 @@ export class CharacterSprites {
       this.eyes.reset();
       return;
     }
-    this.eyes.configure(this.artImage ?? this.idleImage, this.model, this.pose, this.reducedMotion, this.pressed);
+    this.eyes.configure(this.artImage ?? this.idleImage, this.model, this.pose, this.pressed);
     this.eyes.follow(this.point);
   }
 
-  // 工作中只禁止自动动作，手动预览仍响应；隐藏、拖动和减少动态效果继续统一约束。
+  // 工作中仍允许手动预览，隐藏、拖动、关闭动画反馈或动态表情时停止捋发。
   canGroom(source = 'idle') {
-    return this.visible && !this.destroyed && !this.reducedMotion
+    return this.visible && !this.destroyed
       && this.model?.appearance?.settings?.motion !== false
       && this.model?.appearance?.settings?.expressionsEnabled !== false
       && (source === 'preview' || this.model?.appearance?.status !== 'working');

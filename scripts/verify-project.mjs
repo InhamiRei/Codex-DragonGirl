@@ -25,6 +25,8 @@ else suite.push(
     .map((name) => [name, [`scripts/${name}.mjs`]]),
 );
 
+// 五种 API 来源都在测试目录使用模拟数据，涵盖 Linux 和 Windows 的管理窗口。
+suite.push(['api-usage', ['scripts/app-smoke.mjs', '--api-sources-only']]);
 // 四角色画风也适用于 Linux 独立桌面，不依赖原生跟随桥。
 suite.push(['art-styles', ['scripts/art-styles-smoke.mjs']]);
 // 各平台验收主题切换、六语运行和长文本排版，原生隐藏和最小化另由飘雪专项覆盖。

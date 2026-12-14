@@ -1,7 +1,7 @@
 import { t } from '../shared/i18n.js';
 import { applyLanguage, systemLocaleFor } from '../core/locales.js';
 import { ReleaseHistory } from '../core/release-history.js';
-import { app, protocol, net, dialog, shell } from 'electron';
+import { app, protocol, net, dialog, shell, safeStorage } from 'electron';
 import path from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,6 +21,7 @@ import { linuxLaunchPath, superviseLinuxStartup } from './linux-startup.js';
 import { SettingsStore } from '../core/settings.js';
 import { AppUpdates } from '../core/app-updates.js';
 import { ResetTracker } from '../core/reset-tracker.js';
+import { ApiUsageSources } from '../core/api-usage-sources.js';
 import { fetchUpdateResource, markUpdateDownload, launchWindowsUpdate } from './update-platform.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -43,6 +44,32 @@ protocol.registerSchemesAsPrivileged([
 let companion, monitor, dashboard, startup, installerOnQuit;
 let quitAfterSave = false,
   closing = false;
+
+// Linux 先验证系统密钥库，避免 Electron 在无系统后端时退回固定密码。
+function linuxApiVaultReady() {
+  const backend = safeStorage.getSelectedStorageBackend();
+  return safeStorage.isEncryptionAvailable() && !['basic_text', 'unknown'].includes(backend);
+}
+
+// Windows 和 macOS 通过异步系统保护处理凭据，磁盘只保存完整配置的密文。
+async function sealApiSource(text) {
+  if (process.platform === 'linux') {
+    if (!linuxApiVaultReady()) throw new Error('系统密钥库不可用');
+    return safeStorage.encryptString(text).toString('base64');
+  }
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('系统密钥库不可用');
+  return (await safeStorage.encryptStringAsync(text)).toString('base64');
+}
+
+// 解密在主进程内完成，IPC 永远不回传保存的凭据。
+async function unsealApiSource(ciphertext) {
+  const bytes = Buffer.from(ciphertext, 'base64');
+  if (process.platform === 'linux') {
+    if (!linuxApiVaultReady()) throw new Error('系统密钥库不可用');
+    return safeStorage.decryptString(bytes);
+  }
+  return (await safeStorage.decryptStringAsync(bytes)).result;
+}
 
 // Linux 监督进程有独立的单例锁，不创建角色、管理窗口、托盘或统计 Worker。
 async function startLinuxWatcher() {
@@ -181,8 +208,13 @@ if (process.platform === 'linux' && process.argv.includes(LINUX_STARTUP_WATCH)) 
       if (testMode) globalThis.__dragonGirlTest = companion;
       await companion.start();
       if (!testMode || process.env.DRAGONGIRL_MONITOR_TEST === '1') {
-        monitor = new Monitor(app.getPath('userData'), {
+        const directory = app.getPath('userData');
+        const apiUsage = new ApiUsageSources(directory, {
+          seal: sealApiSource, unseal: unsealApiSource, fetch: testMode ? null : (url, options) => net.fetch(url, options),
+        });
+        monitor = new Monitor(directory, {
           testMode: testMode && process.env.DRAGONGIRL_LIVE_VERIFY !== '1',
+          apiUsage,
         });
         const updates = new AppUpdates({ current: app.getVersion(), directory: path.join(app.getPath('userData'), 'updates'),
           installed: process.platform === 'win32' && existsSync(path.join(path.dirname(process.execPath), 'Uninstall DragonGirl.exe')),

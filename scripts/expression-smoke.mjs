@@ -249,7 +249,8 @@ try {
   await page.screenshot({ path: path.join(artifacts, 'happy-flipped.png'), omitBackground: true });
   await restored();
 
-  // 关闭动画反馈保留星光但停止轻弹；关闭动态表情则完全保持原脸。
+  // 系统关闭动画时，应用的动画反馈只控制轻弹，动态表情单独控制星光。
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await appearance({ motion: false });
   await happy();
   const still = await until(async () => { const value = await faceState(); return value.colored > 20 ? value : false; }, '关闭身体动画后星光也被禁用');
@@ -258,12 +259,10 @@ try {
   await happy();
   await restored();
   await appearance();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
   await happy();
-  await restored();
+  await until(async () => (await faceState()).happy, '系统关闭动画时重新开启动态表情没有生效');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await happy();
-  await until(async () => (await faceState()).happy, '减少动态效果恢复后无法开心');
+  assert.ok((await faceState()).happy, '系统动画偏好变化打断了开心表情');
   await application.evaluate(() => globalThis.__dragonGirlTest.hide());
   await restored();
   await application.evaluate(() => globalThis.__dragonGirlTest.show());

@@ -129,10 +129,49 @@ async function fixtureReadings() {
         quota: { capturedAt: Date.now(), source: 'layout check', buckets: [{ id: 'codex', name: 'Codex', windows }] },
       });
     }
+    // 让长别名、订阅额度和独立 API 读数出现在同一张卡片，不接触实际密钥库。
+    const second = monitor.instances[1].id;
+    const capturedAt = Date.now() - 86400000;
+    monitor.apiUsage.snapshot = (id) => id === second ? {
+      type: 'new-api-key', error: 'permissions', reading: { capturedAt, metrics: [
+        { scope: 'key', kind: 'unlimited' }, { scope: 'key', kind: 'used', value: 1500, unit: 'points' },
+        { scope: 'account', kind: 'balance', value: 1234567.123456, unit: 'EUR' },
+      ] },
+    } : null;
     monitor.publish();
     dashboard.updates.update({ status: 'available', installed: false, release: { version: '1.9.1', notes: '- A longer note about an update.\n- Another change.', published: new Date().toISOString(),
       asset: { format: 'setup', size: 99999999 } } });
   });
+}
+
+// 各语言分别展开五个来源，长表单内部可滚动，同时保留可见的保存和关闭按钮。
+async function apiUsageLayout(page, locale, width) {
+  const { messages } = languageFor(locale).catalog;
+  const dialog = page.locator('#api-usage-dialog');
+  const open = page.locator('.account').nth(1).locator('[data-account-action="api-usage"]');
+  await open.click();
+  await dialog.locator('#api-usage-save:enabled').waitFor();
+  const sources = dialog.locator('#api-usage-type');
+  for (const type of ['sub2api', 'new-api-key', 'new-api', 'custom', 'openai']) {
+    await sources.selectOption(type, { force: true });
+    if (type === 'custom') {
+      await dialog.locator('#api-usage-method').selectOption('POST', { force: true });
+      await dialog.locator('#api-usage-auth').selectOption('query', { force: true });
+    }
+    assert.equal(await dialog.locator('#api-usage-type-value').textContent(), messages['api-usage.source-' + type]);
+    assert.equal(await dialog.locator('[data-i18n="api-usage.help-' + type + '"]:visible').innerText(), messages['api-usage.help-' + type]);
+    const visible = await dialog.evaluate((modal) => {
+      const form = modal.querySelector('.api-usage-fields');
+      const save = modal.querySelector('#api-usage-save').getBoundingClientRect();
+      return form.scrollWidth <= form.clientWidth + 1 && save.bottom <= innerHeight && save.top >= form.getBoundingClientRect().bottom;
+    });
+    assert.ok(visible, `${locale} ${width} ${type} 用量配置按钮或表单越界`);
+    await audit(page, locale, width, 'API usage · ' + type, '#api-usage-dialog');
+    if (screenshots && width === 880 && type === 'new-api-key')
+      await dialog.screenshot({ path: path.join(screenshots, 'api-key-' + locale + '.png'), animations: 'disabled' });
+  }
+  await dialog.locator('#api-usage-close').click();
+  await dialog.waitFor({ state: 'hidden' });
 }
 
 // 从正常导航进入每一页，展开有固定尺寸的复杂控件。
@@ -141,8 +180,10 @@ async function dashboard(page, locale, width) {
   // 双帧让同步布局、字体和观察者都完成，避免读取上一个视图的边界。
   const settled = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await nav('overview');
+  await page.locator('.account-api-summary').waitFor();
   await settled();
   await audit(page, locale, width, 'Overview');
+  await apiUsageLayout(page, locale, width);
   await nav('usage');
   await page.locator('#toggle-filter').click();
   await page.locator('#thread-rows td:nth-child(7)').first().waitFor();
