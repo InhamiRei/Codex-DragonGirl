@@ -38,6 +38,13 @@ export class Ledger {
       }
       this.db.prepare('INSERT OR REPLACE INTO meta VALUES (?,?)').run('parserRevision', '2');
     }
+    this.db.exec(`CREATE TABLE IF NOT EXISTS model_quota (
+      key TEXT NOT NULL, minutes INTEGER, reset INTEGER, used REAL, PRIMARY KEY(key, minutes));
+      CREATE INDEX IF NOT EXISTS quota_reset ON model_quota(reset);
+      CREATE TRIGGER IF NOT EXISTS quota_remove AFTER DELETE ON events BEGIN
+        DELETE FROM model_quota WHERE key=OLD.key;
+      END;`);
+    this.saveQuota = this.db.prepare('INSERT OR IGNORE INTO model_quota VALUES (?,?,?,?)');
     this.origin = this.db.prepare('INSERT OR IGNORE INTO origins VALUES (?,?)');
     this.insert = this.db.prepare(
       `INSERT OR IGNORE INTO events VALUES (${Array(18).fill('?').join(',')})`,
@@ -161,6 +168,17 @@ export class Ledger {
           );
           this.usageChanges += result.changes;
           this.origin.run(file, r.key);
+          const q = event.payload?.rate_limits;
+          if (r.kind === 'delta' && r.account && q && (q.limit_id ?? q.limitId ?? 'codex') === 'codex') {
+            for (const w of [q.primary, q.secondary]) {
+              const m = w?.window_minutes ?? w?.windowDurationMins;
+              const used = w?.used_percent ?? w?.usedPercent;
+              const reset = (w?.resets_at ?? w?.resetsAt) * 1000;
+              if ([300,10080].includes(m) && Number.isFinite(used) && used >= 0 && used <= 100
+                  && reset > r.time && reset - r.time <= m * 60000 + 1000)
+                this.usageChanges += this.saveQuota.run(r.key, m, reset, used).changes;
+            }
+          }
         }
         if (++records % 1500 === 0) {
           if (!replacing) {
@@ -232,6 +250,40 @@ export class Ledger {
       .all(...args);
   }
   // 聚合与导出复用同一过滤结果，避免图表和明细口径不一致。
+  modelQuota(rows, now = Date.now()) {
+    const groups = new Map();
+    const samples = this.db.prepare(`SELECT e.account,e.time,e.model,q.* FROM model_quota q
+      JOIN events e ON e.key=q.key WHERE q.reset>? ORDER BY e.time`).all(now);
+    for (const s of samples) {
+      const key = s.account + ':' + s.minutes;
+      if (groups.has(key) && Math.abs(groups.get(key)[0].reset - s.reset) > 60000) groups.delete(key);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(s);
+    }
+    return Array.from(groups.values(), samples => {
+      const {account,minutes,reset} = samples.at(-1);
+      const events = rows.filter(r => r.account === account && r.time >= reset - minutes*60000 && r.time < reset);
+      const tokens = Object.create(null), points = Object.create(null);
+      for (const r of events) tokens[r.model] = (tokens[r.model] || 0) + r.total_tokens;
+      let i = 0, previous = samples[0], high = previous.used;
+      const active = new Set();
+      for (const s of samples) {
+        while (i < events.length && events[i].time <= s.time) {
+          const r = events[i++];
+          if (r.time > previous.time) active.add(r.model);
+        }
+        active.add(s.model);
+        if (s.used > high) {
+          if (active.size === 1 && s.time - previous.time <= 300000 && tokens[s.model])
+            points[s.model] = (points[s.model] || 0) + s.used - high;
+          high = s.used;
+          active.clear();
+        }
+        previous = s;
+      }
+      return {account, minutes, reset, tokens, points, at:previous.time, used:high};
+    });
+  }
   report(filter = {}, settings = {}) {
     const rows = this.rows(filter),
       daily = {},
@@ -314,6 +366,7 @@ export class Ledger {
       requests: rows.length,
       daily,
       models,
+      modelQuota: Object.keys(filter).length ? [] : this.modelQuota(rows),
       homes,
       threads: Object.values(threads).sort((a, b) => b.lastAt - a.lastAt),
       projects: [...new Set(rows.map((r) => r.project))],
