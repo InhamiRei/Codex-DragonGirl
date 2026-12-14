@@ -46,10 +46,31 @@ export class SelectControl {
     this.trigger.append(this.value, this.chevron);
     this.wrapper.append(this.trigger);
     this.popup = document.createElement('div');
-    this.popup.id = `${this.id}-list`;
     this.popup.className = 'select-popup';
-    this.popup.setAttribute('role', 'listbox');
-    this.popup.setAttribute('aria-label', label?.textContent.trim() || t('select.available-options'));
+    this.list = this.popup;
+    // 长列表可以筛选；输入只作用于弹层，不能把搜索文字提交到设置表单。
+    if (select.dataset.search) {
+      this.searchBox = document.createElement('input');
+      this.searchBox.type = 'search';
+      this.searchBox.className = 'select-search';
+      this.searchBox.setAttribute('role', 'combobox');
+      this.searchBox.setAttribute('aria-autocomplete', 'list');
+      this.searchBox.setAttribute('aria-controls', `${this.id}-list`);
+      this.searchBox.setAttribute('aria-expanded', 'true');
+      this.searchBox.addEventListener('input', () => this.filterOptions());
+      this.searchBox.addEventListener('keydown', event => {
+        if (event.isComposing || !['ArrowDown', 'ArrowUp', 'Escape', 'Enter', 'Tab'].includes(event.key)) return;
+        if (event.key === 'Tab' || event.key === 'Escape') this.trigger.focus({ preventScroll: true });
+        this.keydown(event);
+      });
+      this.empty = document.createElement('div');
+      this.empty.className = 'select-empty';
+      this.empty.setAttribute('role', 'status');
+      this.list = document.createElement('div');
+      this.popup.append(this.searchBox, this.list, this.empty);
+    }
+    this.list.id = `${this.id}-list`;
+    this.list.setAttribute('role', 'listbox');
     this.popup.hidden = true;
     document.body.append(this.popup);
     this.trigger.addEventListener('click', () => (this.popup.hidden ? this.open() : this.close()));
@@ -84,7 +105,7 @@ export class SelectControl {
   sync() {
     const label = this.select.labels?.[0];
     if (!label) this.trigger.setAttribute('aria-label', this.select.getAttribute('aria-label') || t('select.choose-an-option'));
-    this.popup.setAttribute('aria-label', label?.textContent.trim() || t('select.available-options'));
+    this.list.setAttribute('aria-label', label?.textContent.trim() || t('select.available-options'));
     const chosen = this.select.selectedOptions[0];
     this.value.textContent = chosen?.label || t('select.select-an-option');
     this.trigger.title = chosen?.label || '';
@@ -95,7 +116,7 @@ export class SelectControl {
     const signature = JSON.stringify(options.map((o) => [o.value, o.label, o.disabled]));
     if (signature !== this.signature) {
       this.signature = signature;
-      this.popup.replaceChildren(
+      this.list.replaceChildren(
         ...options.map((option, index) => {
           const item = document.createElement('div');
           item.className = 'select-option';
@@ -105,6 +126,8 @@ export class SelectControl {
           item.dataset.index = index;
           item.dataset.value = option.value;
           item.title = option.label;
+          if (this.searchBox) item.dataset.searchText = ((option.dataset.searchText ?? option.label) + ' ' +
+            option.value).toLowerCase().replaceAll('_', ' ');
           const text = document.createElement('span');
           text.className = 'option-label';
           text.textContent = option.label;
@@ -121,14 +144,33 @@ export class SelectControl {
         }),
       );
     }
-    for (const item of this.popup.children)
+    for (const item of this.list.children)
       item.setAttribute(
         'aria-selected',
         String(Number(item.dataset.index) === this.select.selectedIndex),
       );
     if (!this.select.options[this.active]) this.active = Math.max(0, this.select.selectedIndex);
+    if (this.searchBox) {
+      this.searchBox.placeholder = t(this.select.dataset.search);
+      this.searchBox.setAttribute('aria-label', this.searchBox.placeholder);
+      this.empty.textContent = t('select.no-matches');
+      this.filterOptions();
+    }
     this.highlight(this.active ?? this.select.selectedIndex, false);
     this.position();
+  }
+
+  // 同时查本地化名称和时区标识，输入城市时空格与下划线等效。
+  filterOptions() {
+    const query = this.searchBox.value.trim().toLowerCase().replaceAll('_', ' ');
+    let first = -1;
+    for (const item of this.list.children) {
+      item.hidden = !item.dataset.searchText.includes(query);
+      if (first < 0 && !item.hidden && item.getAttribute('aria-disabled') !== 'true') first = Number(item.dataset.index);
+    }
+    this.empty.hidden = first >= 0;
+    this.popup.scrollTop = 0;
+    this.highlight(query ? first : this.select.selectedIndex, false);
   }
 
   // 优先把控件滚动到有空间的位置，菜单始终出现在控件下方。
@@ -136,14 +178,21 @@ export class SelectControl {
     if (this.trigger.disabled) return;
     opened?.close();
     const rect = this.trigger.getBoundingClientRect();
-    const clip = this.trigger.closest('.content-scroll')?.getBoundingClientRect();
-    if ((clip?.bottom ?? window.innerHeight) - rect.bottom < 160)
+    const scroller = this.trigger.closest('.content-scroll');
+    const clip = scroller?.getBoundingClientRect();
+    const remaining = (clip?.bottom ?? window.innerHeight) - rect.bottom;
+    // 长列表尽量一次显示搜索框、自动项和五个常用项，保留触发按钮和底部保存栏。
+    if (this.searchBox && clip && remaining < 284)
+      scroller.scrollBy({ top: Math.max(0, Math.min(284 - remaining, rect.top - clip.top - 8)), behavior: 'instant' });
+    else if (remaining < 160)
       this.trigger.scrollIntoView({ block: 'center', behavior: 'instant' });
     opened = this;
     this.popup.hidden = false;
     this.trigger.setAttribute('aria-expanded', 'true');
     this.active = Math.max(0, this.select.selectedIndex);
+    if (this.searchBox) this.searchBox.value = '';
     this.sync();
+    this.searchBox?.focus({ preventScroll: true });
     this.highlight(this.active, true);
   }
 
@@ -169,7 +218,7 @@ export class SelectControl {
   // 关闭只撤销悬停选择，未确认的键盘移动不改表单值。
   close() {
     this.popup.hidden = true;
-    this.popup.children[this.active]?.classList.remove('active');
+    this.list.children[this.active]?.classList.remove('active');
     this.trigger.setAttribute('aria-expanded', 'false');
     this.trigger.removeAttribute('aria-activedescendant');
     if (opened === this) opened = null;
@@ -188,17 +237,22 @@ export class SelectControl {
 
   // 活动选项只影响视觉焦点，原生值仍保留到确认时。
   highlight(index, scroll) {
-    if (!this.popup.children[index]) return;
-    this.popup.children[this.active]?.classList.remove('active');
+    this.list.children[this.active]?.classList.remove('active');
     this.active = index;
-    this.popup.children[index].classList.add('active');
+    const item = this.list.children[index];
+    if (!item) {
+      this.trigger.removeAttribute('aria-activedescendant');
+      this.searchBox?.removeAttribute('aria-activedescendant');
+      return;
+    }
+    item.classList.add('active');
     this.trigger.setAttribute('aria-activedescendant', `${this.id}-option-${index}`);
-    if (scroll) this.popup.children[index].scrollIntoView({ block: 'nearest' });
+    this.searchBox?.setAttribute('aria-activedescendant', item.id);
+    if (scroll) item.scrollIntoView({ block: 'nearest' });
   }
 
   // 支持方向键、首尾、确认、取消和文字查找，保持完整键盘可用性。
   keydown(event) {
-    const enabled = [...this.select.options].map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
     if (event.key === 'Escape') {
       if (!this.popup.hidden) {
         event.preventDefault();
@@ -219,6 +273,8 @@ export class SelectControl {
         this.commit(this.active);
         return;
       }
+      const enabled = [...this.select.options].map((o, i) =>
+        (o.disabled || this.list.children[i]?.hidden ? -1 : i)).filter((i) => i >= 0);
       const position = enabled.indexOf(this.active);
       const next =
         event.key === 'Home'
@@ -238,10 +294,17 @@ export class SelectControl {
       this.searchTimer = setTimeout(() => {
         this.search = '';
       }, 700);
-      const found = enabled.find((i) =>
-        this.select.options[i].label.toLocaleLowerCase().startsWith(this.search),
-      );
-      if (found !== undefined) {
+      // 从折叠的长列表直接键入时，把首字符也送进搜索框。
+      if (this.searchBox) {
+        event.preventDefault();
+        if (this.popup.hidden) this.open();
+        this.searchBox.value = this.search;
+        this.filterOptions();
+        return;
+      }
+      const found = [...this.select.options].findIndex(option =>
+        !option.disabled && option.label.toLocaleLowerCase().startsWith(this.search));
+      if (found >= 0) {
         if (this.popup.hidden) this.open();
         this.highlight(found, true);
       }

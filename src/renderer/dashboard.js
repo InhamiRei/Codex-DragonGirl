@@ -8,7 +8,8 @@ import { SoundLibraryView } from './sound-library.js';
 import { enhanceSelects, syncSelects, closeSelects, destroySelects } from './select.js';
 import { planLabel, instanceLabel, modelLabel, originLabel, quotaAvailableWindows, usageSourceLabel, windowLabel } from '../shared/presentation.js';
 import { SoundEngine } from './audio.js';
-import { dayKey, midnight, nextDay, formatterForZone } from '../shared/time.js';
+import { dayKey, midnight, formatterForZone, resolveTimeZone, SYSTEM_TIMEZONE } from '../shared/time.js';
+import { ledgerQuery, projectName, projectOptions, rangeDays } from '../shared/ledger-filter.js';
 import { activityCalendar, activityLevel } from '../shared/activity.js';
 import { CHARACTERS } from '../shared/characters.js';
 import { COMPANION_SWITCHES, DEFAULT_STATE } from '../shared/state.js';
@@ -78,7 +79,41 @@ function toast(message) {
 // 复用各处既定的数字精度与日期格式，后台刷新时直接格式化最新数值。
 const moneyPrecision = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 const resetFields = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-let compactNumber, standardMoney, compactMoney, resetClock, creditExpiry;
+let compactNumber, standardMoney, compactMoney, resetClock, creditExpiry, activityDate;
+
+// 自动模式跟随主进程检测到的系统时区，设置表单保留原始偏好。
+function reportingZone(preference = state.settings.timezone) {
+  return resolveTimeZone(preference, state.systemZone);
+}
+
+// 首次进入设置再加载全部时区，五个常用选项保留本地化名称和靠前位置。
+function fillTimeZones(preference) {
+  const select = $('#timezone');
+  if (!select.dataset.loaded) {
+    const pinned = new Set([...select.options].map(option => option.value));
+    // 部分 ICU 版本仍以旧地名枚举时区，两种英文拼写都能搜索到同一项。
+    const aliases = new Map([
+      ['Asia/Calcutta', 'Asia/Kolkata'], ['Asia/Katmandu', 'Asia/Kathmandu'],
+      ['Europe/Kiev', 'Europe/Kyiv'], ['Asia/Rangoon', 'Asia/Yangon'],
+    ]);
+    const zones = Intl.supportedValuesOf('timeZone').filter(zone => !pinned.has(zone));
+    select.append(...zones.map(zone => new Option(
+      aliases.has(zone) ? `${aliases.get(zone)} (${zone.split('/').pop()})` : zone.replaceAll('_', ' '), zone,
+    )));
+    select.dataset.loaded = 'true';
+  }
+  // 旧版保存的合法别名可能不在本机的标准列表里，不能静默切回自动模式。
+  if (![...select.options].some(option => option.value === preference)) select.add(new Option(preference, preference));
+  updateSystemZone();
+}
+
+// 更新自动项的实际时区，不改动尚未提交的选择。
+function updateSystemZone() {
+  const option = $('#timezone').options[0];
+  // 搜索具体城市时优先选中固定项，不会误选当前恰好相同的自动项。
+  option.dataset.searchText = t('ui.system-time-zone', { zone: '' });
+  option.textContent = t('ui.system-time-zone', { zone: reportingZone(SYSTEM_TIMEZONE) });
+}
 
 // 格式器随已选语言更新，定时刷新额度时复用同一组实例。
 function applyFormats() {
@@ -87,6 +122,7 @@ function applyFormats() {
   compactMoney = new Intl.NumberFormat(locale, { ...moneyPrecision, notation: 'compact' });
   resetClock = formatterForZone(locale, resetFields);
   creditExpiry = formatterForZone(locale, { ...resetFields, year: 'numeric' });
+  activityDate = formatterForZone(locale, { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
 // 统计数字保留两位小数的紧凑写法。
@@ -115,7 +151,7 @@ function pricingCoverage(data) {
 function resetText(time) {
   if (!time) return t('dashboard.reset-time-unavailable');
   const remaining = time - Date.now(),
-    localTime = resetClock(state.settings.timezone).format(time),
+    localTime = resetClock(reportingZone()).format(time),
     absolute = locale === 'zh-CN' ? localTime.replace('/', '.') : localTime;
   if (remaining <= 0) return t('dashboard.waiting-for-reset-confirmation', { 0: absolute });
   const minutes = Math.ceil(remaining / 60000),
@@ -130,7 +166,7 @@ function resetCreditText(credits, stale) {
   if (credits.count === 0) lines.push(t('dashboard.no-reset-credits-available'));
   else if (!credits.details?.length) lines.push(t('dashboard.no-expiry-details-from-the-service'));
   else {
-    const format = creditExpiry(state.settings.timezone);
+    const format = creditExpiry(reportingZone());
     for (const [index, credit] of credits.details.entries()) {
       const expiry = !credit.expiryKnown
         ? t('dashboard.expiry-unknown')
@@ -339,7 +375,7 @@ function renderActivity() {
   const target = $('#usage-chart');
   // 账本请求可能在切回总览后才返回，只收起即将被替换的图表格子的提示。
   if (target.contains(tooltipTarget)) hideChartTooltip();
-  const today = dayKey(Date.now(), state.settings.timezone);
+  const today = dayKey(Date.now(), reportingZone());
   const years = [...new Set([today.slice(0, 4), ...Object.keys(report.daily).map((day) => day.slice(0, 4))])].sort().reverse();
   if (!years.includes(String(activityYear))) activityYear = Number(years[0]);
   const select = $('#activity-year');
@@ -495,10 +531,7 @@ function accountCard(instance) {
   focus.addEventListener('click', () => {
     if (instance.running) void call('focus', instance.id);
     else {
-      $('#filter-home').value = instance.id;
-      filter = { home: instance.id };
-      threadPage = 1;
-      updateFilterButton();
+      resetFilters(instance.id);
       switchTab('usage');
     }
   });
@@ -549,7 +582,7 @@ function renderAccounts(instances) {
       w.resetsAt ? Math.max(0, Math.ceil((w.resetsAt - Date.now()) / 60000)) : null));
     const expired = instance.quota?.resetCredits?.details?.map((c) => !!c.expiresAt && c.expiresAt <= Date.now());
     const key = JSON.stringify([instance, peers, state.today?.homes[instance.id], !!state.today,
-      state.settings.timezone, clocks, expired]);
+      reportingZone(), clocks, expired]);
     let entry = accountCards.get(instance.id);
     if (entry?.key !== key) {
       const card = accountCard(instance);
@@ -649,16 +682,21 @@ function applySnowSettings({ snowEnabled, snowSpeed, snowStyle }) {
 }
 
 // 桌面后台推送同步已保存的角色，表单中正在编辑的设置继续保留。
-function receive(next) {
+function receive(next, refreshInstances = false) {
   syncCharacterDraft(state?.settings, next.settings);
+  const instancesChanged = draft && next.instances && (state.instances.length !== next.instances.length
+    || next.instances.some((item, i) => item.id !== state.instances[i].id || item.name !== state.instances[i].name));
+  const systemChanged = next.systemZone && next.systemZone !== state.systemZone;
   state = { ...state, ...next };
+  if (systemChanged) updateSystemZone();
+  if (draft && (refreshInstances || instancesChanged)) renderInstanceSettings();
   applySnowSettings(state.settings);
   renderMonitorStatus();
   if (activeTab === 'overview') renderOverview();
   renderRefresh();
   accountTests?.updateAccounts();
   if (activeTab === 'dragon-config') companionConfig.update(state.settings);
-  resetTracker?.setTimezone(state.settings.timezone);
+  resetTracker?.setTimezone(reportingZone());
   updateSelect(
     '#filter-home',
     state.instances.map((i) => [i.id, instanceLabel(i, state.settings)]),
@@ -666,7 +704,7 @@ function receive(next) {
   );
   updateSelect(
     '#filter-project',
-    (state.projects || []).map((p) => [p, p.split('/').pop() || p]),
+    projectOptions(state.projects || []),
     t('ui.all-projects'),
   );
   updateSelect(
@@ -679,10 +717,10 @@ function receive(next) {
   if (activeTab === 'usage' && !reportLoading && reportKey() !== report?.revision) void loadReport();
 }
 // 数据版本与显示偏好共同决定账本是否需要更新，空闲索引不重建热力图。
-function reportKey() {
-  return JSON.stringify([state.dataRevision ?? state.indexedAt, state.settings.timezone,
+function reportKey(today = dayKey(Date.now(), reportingZone())) {
+  return JSON.stringify([state.dataRevision ?? state.indexedAt, reportingZone(), filter,
     state.settings.currency, state.settings.exchangeRate, state.settings.prices,
-    dayKey(Date.now(), state.settings.timezone)]);
+    today]);
 }
 // 筛选面板只是草稿；按钮标记仅由已经提交的条件决定。
 function updateFilterButton() {
@@ -725,36 +763,67 @@ async function refreshAccounts() {
     renderRefresh();
   }
 }
-// 日期筛选采用所选时区的自然日边界，结束日期包含整天。
+// 切到离线实例时移除其它筛选、搜索与分页，保留目标目录。
+function resetFilters(home = '') {
+  for (const field of document.querySelectorAll('#filter-panel select, #filter-panel input')) field.value = '';
+  $('#filter-home').value = home;
+  $('#thread-search').value = '';
+  syncSelects($('#filter-panel'));
+  for (const button of document.querySelectorAll('[data-range]'))
+    button.classList.toggle('selected', button.dataset.range === 'all');
+  filter = home ? { home } : {};
+  threadPage = 1;
+  activityYear = undefined;
+  updateFilterButton();
+}
+
+// 快捷范围使用本轮查询的同一天，避免跨午夜时起止日期错位。
+function showRange(range, today) {
+  const { fromDay, toDay } = rangeDays(range, today);
+  $('#filter-from').value = fromDay;
+  $('#filter-to').value = toDay;
+}
+
+// 表单与已应用的筛选分开；后台刷新不能提交用户尚在编辑的条件。
 function currentFilter() {
+  const range = $('[data-range].selected')?.dataset.range;
   return {
     home: $('#filter-home').value,
     model: $('#filter-model').value,
     source: $('#filter-source').value,
     project: $('#filter-project').value,
     tier: $('#filter-tier').value,
-    ...($('#filter-from').value
-      ? { from: midnight($('#filter-from').value, state.settings.timezone) }
-      : {}),
-    ...($('#filter-to').value
-      ? { to: midnight(nextDay($('#filter-to').value), state.settings.timezone) }
-      : {}),
+    range: range === 'all' ? undefined : range,
+    fromDay: $('#filter-from').value,
+    toDay: $('#filter-to').value,
   };
 }
 // 查询只在必要时执行，失败后保留上次完整结果。
 async function loadReport() {
   if (!state) return;
   const request = ++reportRequest;
-  const query = { ...filter };
+  const zone = reportingZone();
+  const today = dayKey(Date.now(), zone);
+  // 只同步当前选中的快捷范围，不覆盖正在手填的日期。
+  const range = $('[data-range].selected')?.dataset.range;
+  if (range) showRange(range, today);
   const indexedAt = state.indexedAt;
-  const revision = reportKey();
+  const revision = reportKey(today);
   let loaded = false;
   reportLoading = true;
   $('#apply-filter').disabled = true;
+  $('#export-csv').disabled = $('#export-json').disabled = true;
   try {
+    const query = ledgerQuery(filter, zone, today);
     const next = await call('report', query);
     if (request !== reportRequest) return;
-    report = { ...next, indexedAt, revision, filter: query };
+    // 跨日或切换时区期间的旧结果不能短暂覆盖当前页面。
+    if (zone !== reportingZone() || today !== dayKey(Date.now(), zone)) {
+      if (activeTab === 'usage') void loadReport();
+      return;
+    }
+    if (filter.range && report?.today !== today) activityYear = Number(today.slice(0, 4));
+    report = { ...next, indexedAt, revision, filter: query, today };
     renderReport();
     loaded = true;
   } catch {
@@ -762,6 +831,7 @@ async function loadReport() {
     if (request === reportRequest) {
       reportLoading = false;
       $('#apply-filter').disabled = false;
+      $('#export-csv').disabled = $('#export-json').disabled = !loaded;
       if (loaded && activeTab === 'usage' && reportKey() !== revision) void loadReport();
     }
   }
@@ -859,7 +929,7 @@ function renderThreads() {
   const start = (threadPage - 1) * THREAD_PAGE_SIZE;
   for (const thread of threads.slice(start, start + THREAD_PAGE_SIZE)) {
     const row = node('tr'),
-      name = node('td', '', `${thread.parent ? '↳ ' : ''}${thread.project.split('/').pop() || t('dashboard.unknown-project')}`);
+      name = node('td', '', `${thread.parent ? '↳ ' : ''}${projectName(thread.project) || t('dashboard.unknown-project')}`);
     name.title = thread.project;
     name.append(node('small', 'thread-sub', thread.thread.slice(0, 18)));
     // 同一会话可能同时有已估算与未估算的请求，金额只代表已覆盖部分。
@@ -880,7 +950,7 @@ function renderThreads() {
       node('td', '', compact(thread.tokens)),
       node('td', '', compact(subtree(thread, threadChildren))),
       cost,
-      node('td', '', new Date(thread.lastAt).toLocaleDateString(locale)),
+      node('td', '', activityDate(reportingZone()).format(thread.lastAt)),
     );
     body.append(row);
   }
@@ -907,6 +977,7 @@ function syncSnowControls(form) {
 // 表单草稿与已保存设置分离，试听不会提前保存。
 function fillSettings(settings) {
   draft = structuredClone(settings);
+  fillTimeZones(draft.timezone);
   // 恢复、导入和默认值均由主进程规范化，再从草稿更新主题预览。
   applyDashboardTheme(draft.dashboardTheme);
   replaceSettings = false;
@@ -919,11 +990,7 @@ function fillSettings(settings) {
       field.value = t('bubble.default-template');
     else if (typeof value !== 'object') field.value = value;
   }
-  updateSelect(
-    '#selected-home',
-    state.instances.map((i) => [i.home, instanceLabel(i, state.settings)]),
-    state.nativeDesktop ? t('ui.follow-the-active-instance') : t('dashboard.select-instance-automatically'),
-  );
+  renderInstanceSettings();
   form.elements.selectedHome.value = draft.selectedHome;
   syncSnowControls(form);
   form.elements.scale.value = appearance?.scale || 1;
@@ -940,7 +1007,6 @@ function fillSettings(settings) {
     : t('dashboard.check-window-permissions-if-following-fails-usage');
   if (activeTab === 'settings' && activeSettingsTab === 'sound') renderSoundSettings();
   if (state.startupSupported) void refreshStartupStatus();
-  renderInstanceSettings();
   renderPrices();
   syncSelects(form);
   for (const range of form.querySelectorAll('input[type=range]')) updateRange(range);
@@ -1031,10 +1097,29 @@ async function refreshAudioStatus() {
   } catch { $('#audio-library-status').textContent = t('dashboard.couldn-t-read-the-built-in-sound'); }
 }
 // 别名和显示隐藏仅属于龙娘，不改变 Cockpit 的实例注册表。
+async function addHome() {
+  const home = await call('add-home');
+  if (!home) return;
+  if (draft) {
+    // 仅合并本次添加，保留尚未保存的别名、其他隐藏选择和表单输入。
+    draft.manualHomes = [...new Set([...draft.manualHomes, home])];
+    draft.hiddenHomes = draft.hiddenHomes.filter(h => h !== home);
+  }
+  // 推送限频，主动取得已保存的快照，避免立即取消表单时又恢复旧的隐藏列表。
+  receive(await call('snapshot'), true);
+}
+
+// 只刷新实例名单和别名，保留其它设置项的表单输入。
 function renderInstanceSettings() {
+  const visible = state.instances.filter(i => !draft.hiddenHomes.includes(i.home));
+  updateSelect(
+    '#selected-home',
+    visible.map((i) => [i.home, instanceLabel(i, state.settings)]),
+    state.nativeDesktop ? t('ui.follow-the-active-instance') : t('dashboard.select-instance-automatically'),
+  );
   const box = $('#instance-settings');
   box.replaceChildren();
-  for (const i of state.instances) {
+  for (const i of visible) {
     const row = node('div', 'instance-setting'),
       label = node('div', '', instanceLabel(i, state.settings)),
       input = node('input'),
@@ -1050,7 +1135,7 @@ function renderInstanceSettings() {
     hide.type = 'button';
     hide.onclick = () => {
       draft.hiddenHomes = [...new Set([...draft.hiddenHomes, i.home])];
-      row.hidden = true;
+      renderInstanceSettings();
       markDirty();
     };
     row.append(label, input, hide);
@@ -1061,6 +1146,7 @@ function renderInstanceSettings() {
     reset.type = 'button';
     reset.onclick = () => {
       draft.hiddenHomes = [];
+      renderInstanceSettings();
       markDirty();
       toast(t('dashboard.hidden-instances-will-appear-after-saving'));
     };
@@ -1105,6 +1191,7 @@ function action(id, callback) {
 function renderLanguage() {
   applyFormats();
   translateDocument();
+  updateSystemZone();
   $('#price-date').textContent = t('dashboard.built-in-rates-verified-on', { 0: PRICE_DATE });
   const field = $('#character-id');
   const selection = field.value;
@@ -1176,7 +1263,7 @@ async function start() {
   $('#startup-setting').hidden = !state.startupSupported;
   $('#app-version').textContent = `v${state.appVersion}`;
   changelog = new ChangelogView($('#changelog'), state.appVersion, bridge.command);
-  resetTracker = new ResetTrackerView($('#reset-tracker'), call, state.settings.timezone, state.resetReminders);
+  resetTracker = new ResetTrackerView($('#reset-tracker'), call, reportingZone(), state.resetReminders);
   bridge.onResetTracker((snapshot) => resetTracker.receive(snapshot));
   paintUpdate = bindAppUpdates(bridge, call);
   soundLibrary = new SoundLibraryView({ call, importClip: bridge.importAudioClip, toast, engine: sound, settings: readDraft,
@@ -1225,8 +1312,8 @@ async function start() {
       markDirty();
     });
   action('#refresh', refreshAccounts);
-  action('#add-home', () => call('add-home'));
-  action('#settings-add-home', () => call('add-home'));
+  action('#add-home', addHome);
+  action('#settings-add-home', addHome);
   action('#goto-usage', () => switchTab('usage'));
   action('#toggle-filter', () => {
     const panel = $('#filter-panel');
@@ -1236,7 +1323,7 @@ async function start() {
   });
   action('#apply-filter', async () => {
     const next = currentFilter();
-    if (next.from && next.to && next.from >= next.to) {
+    if (next.fromDay && next.toDay && next.fromDay > next.toDay) {
       toast(t('dashboard.the-start-date-must-be-on-or'));
       return;
     }
@@ -1247,18 +1334,16 @@ async function start() {
     await loadReport();
   });
   action('#clear-filter', async () => {
-    for (const field of document.querySelectorAll('#filter-panel select, #filter-panel input')) field.value = '';
-    syncSelects($('#filter-panel'));
-    for (const button of document.querySelectorAll('[data-range]'))
-      button.classList.toggle('selected', button.dataset.range === 'all');
-    filter = {};
-    threadPage = 1;
-    activityYear = undefined;
-    updateFilterButton();
+    resetFilters();
     await loadReport();
   });
-  action('#export-csv', () => call('export-csv', report?.filter || filter));
-  action('#export-json', () => call('export-json', report?.filter || filter));
+  // 点击时重新核对查询范围，覆盖后台推送之前跨过零点的间隙。
+  for (const format of ['csv', 'json']) action('#export-' + format, async () => {
+    if (reportLoading) return;
+    if (report?.revision !== reportKey()) await loadReport();
+    if (!reportLoading && report?.revision === reportKey() && !$('#export-' + format).disabled)
+      await call('export-' + format, report.filter);
+  });
   $('#thread-search').addEventListener('input', () => {
     threadPage = 1;
     if (report) renderThreads();
@@ -1293,13 +1378,7 @@ async function start() {
   });
   for (const b of document.querySelectorAll('[data-range]'))
     b.onclick = () => {
-      const today = dayKey(Date.now(), state.settings.timezone);
-      $('#filter-to').value = b.dataset.range === 'all' ? '' : today;
-      const d = new Date(today + 'T12:00:00Z');
-      if (b.dataset.range === 'month') d.setUTCDate(1);
-      else if (b.dataset.range !== 'today' && b.dataset.range !== 'all')
-        d.setUTCDate(d.getUTCDate() - Number(b.dataset.range) + 1);
-      $('#filter-from').value = b.dataset.range === 'all' ? '' : d.toISOString().slice(0, 10);
+      showRange(b.dataset.range, dayKey(Date.now(), reportingZone()));
       for (const button of document.querySelectorAll('[data-range]'))
         button.classList.toggle('selected', button === b);
     };
@@ -1329,6 +1408,7 @@ async function start() {
       const settings = await call(replaceSettings ? 'replace-settings' : 'settings', readDraft());
       if (Object.keys(changes).length) appearance = await call('appearance', changes);
       state.settings = settings;
+      resetTracker?.setTimezone(reportingZone());
       applySnowSettings(settings);
       // 让保存确认跟随新的语言，即使主进程的推送还在队列中。
       if (settings.locale !== locale) changeLanguage(await call('interface-language'));
@@ -1394,14 +1474,14 @@ async function start() {
       input: Number(values[0]),
       cached: Number(values[1]),
       output: Number(values[2]),
-      fast: Math.max(0, Number($('#price-fast').value) || 1),
-      flex: Math.max(0, Number($('#price-flex').value) || 1),
+      fast: Math.max(0, Number($('#price-fast').value || 1)),
+      flex: Math.max(0, Number($('#price-flex').value || 1)),
       cacheWrite:
         $('#price-write').value === ''
           ? Number(values[0])
           : Math.max(0, Number($('#price-write').value)),
       effective: $('#price-effective').value
-        ? new Date(midnight($('#price-effective').value, state.settings.timezone)).toISOString()
+        ? new Date(midnight($('#price-effective').value, reportingZone($('#timezone').value))).toISOString()
         : '',
     } };
     markDirty();

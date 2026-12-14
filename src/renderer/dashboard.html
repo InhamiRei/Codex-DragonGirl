@@ -185,6 +185,7 @@
                     <option value="default" data-i18n="ui.standard"></option>
                     <option value="priority" data-i18n="ui.fast"></option>
                     <option value="flex" data-i18n="ui.flex"></option>
+                    <option value="batch" data-i18n="ui.batch"></option>
                     <option value="ultrafast" data-i18n="ui.ultra-fast"></option>
                     <option value="unknown" data-i18n="ui.unrecorded"></option>
                   </select>
@@ -525,6 +526,19 @@
                         class="switch"
                         role="switch"
                       />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <label for="dragon-frame-rate" data-i18n="ui.dragon-frame-rate"></label>
+                      <p id="dragon-frame-rate-hint" data-i18n="ui.dragon-frame-rate-hint"></p>
+                    </div>
+                    <div class="setting-control">
+                      <select name="dragonFrameRate" id="dragon-frame-rate" aria-describedby="dragon-frame-rate-hint">
+                        <option value="auto" data-i18n="ui.frame-rate-auto"></option>
+                        <option value="native" data-i18n="ui.frame-rate-native"></option>
+                        <option value="eco" data-i18n="ui.frame-rate-eco"></option>
+                      </select>
                     </div>
                   </div>
                   <div class="setting-row">
@@ -908,7 +922,8 @@
                       <p data-i18n="ui.daily-totals-start-at-midnight-in-this"></p>
                     </div>
                     <div class="setting-control">
-                      <select name="timezone" id="timezone">
+                      <select name="timezone" id="timezone" data-search="ui.search-time-zone">
+                        <option value="system"></option>
                         <option value="Asia/Shanghai" data-i18n="ui.beijing"></option>
                         <option value="UTC" data-i18n="ui.utc"></option>
                         <option value="Asia/Tokyo" data-i18n="ui.tokyo"></option>

@@ -35,7 +35,7 @@ export async function discoverHomes(settings, processes = [], userHome = os.home
       }
   } catch {}
   for (const home of settings.manualHomes)
-    candidates.set(home, { name: path.basename(home), origin: '手动添加' });
+    if (!candidates.has(home)) candidates.set(home, { name: path.basename(home), origin: '手动添加' });
   for (const p of processes)
     if (p.home && path.isAbsolute(p.home) && !candidates.has(p.home))
       candidates.set(p.home, { name: `Codex · ${p.pid}`, origin: '运行实例' });
@@ -51,12 +51,17 @@ export async function discoverHomes(settings, processes = [], userHome = os.home
     if (settings.hiddenHomes.includes(home)) continue;
     const running = processes.filter((p) => p.home === home || p.home === candidate);
     const existing = result.get(home);
+    // 同一目录的链接只补充运行进程，保留已发现的名称和来源。
+    if (existing) {
+      existing.processes = [...new Set([...existing.processes, ...running])];
+      continue;
+    }
     result.set(home, {
       id: homeId(home),
       home,
       name: settings.aliases[home] || meta.name,
       origin: meta.origin,
-      processes: [...(existing?.processes || []), ...running],
+      processes: running,
     });
   }
   return [...result.values()];

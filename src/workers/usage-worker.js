@@ -113,6 +113,11 @@ async function handle(m) {
     instances = m.instances;
     settings = m.settings;
     await scan();
+  } else if (m.type === 'preferences') {
+    // 更换时区或费率只更新统计缓存，保持上次实际扫描时间。
+    settings = m.settings;
+    updateRevision();
+    parentPort.postMessage({ type: 'indexed', at: lastScan, revision });
   } else if (m.type === 'scan') {
     await scan();
     if (m.id) parentPort.postMessage({ id: m.id, result: { at: lastScan, errors: ledgerScanErrors } });

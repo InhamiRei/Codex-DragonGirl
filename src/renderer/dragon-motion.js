@@ -1,4 +1,4 @@
-import { requestMotionFrame, cancelMotionFrame } from './motion-frame.js';
+import { requestMotionFrame, cancelMotionFrame, dragonFrameDue } from './motion-frame.js';
 import { EYE_ARTWORK, stepGaze } from '../shared/gaze.js';
 import { isDragonAsset } from '../shared/characters.js';
 import { dragonOutfit } from '../shared/dragon-gear.js';
@@ -222,6 +222,8 @@ export class DragonMotion {
     }
     this.enabled = true;
     this.pressed = pressed;
+    // 表情合成和按压单独保留屏幕刷新率。
+    this.frameMode = pressed || nativeResolution ? 'native' : model.appearance?.settings?.dragonFrameRate;
     // 先在较密的像素网格上移动耳尖和发梢，再由窗口缩回显示尺寸。表情沿用原生像素。
     const scale = Math.min(Math.max(MIN_MOTION_SCALE, window.devicePixelRatio),
       imageWidth / model.rect.width, imageHeight / model.rect.height);
@@ -305,6 +307,13 @@ export class DragonMotion {
 
   // 双耳同步抖两下，呆毛和外侧发尖沿用各自的回摆轨迹。
   animate(time) {
+    // 呼吸幅度小且周期长，光标转向或轻戳后马上恢复交互节奏。
+    const breathing = this.breathStarted !== null && this.direction.x === this.target.x
+      && this.hairFlow.x === this.hairDirection;
+    if (this.pokeStarted === null && !dragonFrameDue(time, this.frameMode, breathing)) {
+      this.frame = requestMotionFrame(next => this.animate(next));
+      return;
+    }
     const seconds = (time - this.previousTime) / 1000;
     this.previousTime = time;
     this.direction = stepGaze(this.direction, this.target, seconds, 0.14);

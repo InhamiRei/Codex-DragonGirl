@@ -947,8 +947,9 @@ export class Companion {
   // 仅菜单内容变化时重建托盘菜单，频繁窗口快照不会打断正在展开的菜单。
   updateMenu() {
     if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
+    // 麻吕的捋头发动作随动态效果开关同步启用。
     const key = JSON.stringify([locale, this.instanceName, !!this.delegate, this.visible, this.state.scale,
-      this.shortcutRegistered, this.appearance.asset, this.appearance.settings?.expressionsEnabled]);
+      this.shortcutRegistered, this.appearance.asset, this.appearance.settings?.expressionsEnabled, this.appearance.settings?.motion]);
     if (key === this.menuKey) return;
     this.tray.setContextMenu(this.buildMenu());
     this.menuKey = key;

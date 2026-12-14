@@ -242,12 +242,22 @@ async function verifyPortrait(sample) {
     const launch = { ...(executablePath ? { executablePath } : {}),
       args: executablePath ? [] : [root], env, timeout: 30000 };
     application = await electron.launch(launch);
+    // 单独记录测试窗口的正常关闭与渲染器异常，便于区分素材断言失败和桌面窗口被关闭。
+    application.on('console', message => {
+      if (message.text().startsWith('[portrait-audit]')) console.log(message.text());
+    });
     await until(() => application.evaluate(() => {
       const app = globalThis.__dragonGirlApp;
       // 手动启动会在桌宠 ready 之后显示管理窗口，等它显示后再测按压，避免中途失焦。
       return app?.monitor.instances.length && app.companion.ready.size === 2
         && app.dashboard.window?.isVisible() && !app.dashboard.opening;
     }), '隔离的桌宠实例没有准备好');
+    await application.evaluate(() => {
+      const window = globalThis.__dragonGirlApp.dashboard.window;
+      window.on('close', () => console.log('[portrait-audit] 管理窗口收到关闭请求'));
+      window.webContents.on('render-process-gone', (_, details) =>
+        console.log('[portrait-audit] 管理页渲染器退出', details.reason, details.exitCode));
+    });
     page = application.windows().find((window) => window.url().endsWith('/character.html'));
     page.on('pageerror', (error) => errors.push(error.message));
     // 自定义协议不一定进入 Resource Timing。直接记录真正的解码调用，并确认命中了待机原画。

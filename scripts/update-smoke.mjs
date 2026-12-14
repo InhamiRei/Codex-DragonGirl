@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { _electron as electron } from 'playwright';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-update-ui-'));
 const output = path.join(root, '.artifacts/update-preview');
 const current = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).version;

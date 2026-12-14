@@ -3,6 +3,23 @@ const STALL_MS = 360;
 const pending = new Map();
 let watchdog = null;
 
+// 同一窗口的视线和发梢共用绘制时刻，避免错开一帧让合成器做两次工作。
+const cadence = new Map();
+
+// 自动档的跟随上限为 60 帧，只有慢呼吸时为 30 帧。原速档直接跟随屏幕。
+export function dragonFrameDue(time, mode, breathing = false) {
+  if (mode === 'native') return true;
+  const fps = mode === 'eco' || breathing ? 30 : 60;
+  const clock = cadence.get(fps);
+  if (clock?.last === time) return true;
+  // 容忍刷新时钟的小幅抖动，按上个目标时间推进，兼容 90 和 144 Hz 等非整倍刷新率。
+  if (clock && time > clock.last && time + 1 < clock.next) return false;
+  const step = 1000 / fps;
+  const base = clock && time > clock.last && time - clock.next < step - 1 ? clock.next : time;
+  cadence.set(fps, { last: time, next: base + step });
+  return true;
+}
+
 // 根据最早到期的帧安排一次检查。
 function armWatchdog() {
   if (watchdog !== null || !pending.size) return;

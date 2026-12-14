@@ -1,4 +1,5 @@
 import { normalizeLocale } from './locales.js';
+import { normalizeTimeZone, resolveTimeZone, SYSTEM_TIMEZONE } from '../shared/time.js';
 import { DEFAULT_BUBBLE_TEMPLATE, SYSTEM_LOCALE } from '../shared/i18n.js';
 import { DEFAULT_EVENT_SOUNDS, eventAudioId } from '../shared/audio-library.js';
 import fs from 'node:fs/promises';
@@ -59,6 +60,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   flip: false,
   autoFlip: true,
   motion: true,
+  dragonFrameRate: 'auto',
   eyeTracking: true,
   blinkEnabled: true,
   expressionsEnabled: true,
@@ -80,7 +82,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   prices: {},
   currency: 'USD',
   exchangeRate: 7,
-  timezone: 'Asia/Shanghai',
+  timezone: SYSTEM_TIMEZONE,
   startupMode: 'manual',
   launchAtLogin: false,
   retentionDays: 0,
@@ -136,6 +138,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
   ])
     d[key] = number(v[key], d[key], low, high);
   if (['desktop', 'follow'].includes(v.mode)) d.mode = v.mode;
+  if (['auto', 'native', 'eco'].includes(v.dragonFrameRate)) d.dragonFrameRate = v.dragonFrameRate;
   // 新速度设置优先；旧版的小雪和大雪分别迁移到慢速和快速。
   if (['slow', 'normal', 'fast'].includes(v.snowSpeed)) d.snowSpeed = v.snowSpeed;
   else if (v.snowSpeed === undefined) {
@@ -158,10 +161,8 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
     d.bubbleTemplate = DEFAULT_SETTINGS.bubbleTemplate;
   for (const key of ['quietStart', 'quietEnd'])
     if (/^([01]\d|2[0-3]):[0-5]\d$/.test(v[key])) d[key] = v[key];
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: v.timezone }).format();
-    if (v.timezone) d.timezone = v.timezone;
-  } catch {}
+  // 旧版已经保存的固定时区保持不变，新用户默认跟随系统。
+  d.timezone = normalizeTimeZone(v.timezone);
   d.manualHomes = [
     ...new Set(
       (Array.isArray(v.manualHomes) ? v.manualHomes : []).filter(
@@ -228,7 +229,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
           input: p.input,
           cached: p.cached,
           output: p.output,
-          cacheWrite: number(p.cacheWrite, 0, 0, 1e6),
+          cacheWrite: number(p.cacheWrite, p.input, 0, 1e6),
           fast: number(p.fast, 1, 0, 100),
           flex: number(p.flex, 1, 0, 100),
           source: '用户设置',
@@ -245,7 +246,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
 export function isQuiet(settings, now = new Date()) {
   if (!settings.quietStart || !settings.quietEnd) return false;
   const hhmm = new Intl.DateTimeFormat('en-GB', {
-    timeZone: settings.timezone,
+    timeZone: resolveTimeZone(settings.timezone),
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',

@@ -1,6 +1,7 @@
 import { applyLanguage, languageFor, languageOptions } from '../core/locales.js';
 import { releaseUrl } from '../shared/releases.js';
 import { locale, t } from '../shared/i18n.js';
+import { dayKey } from '../shared/time.js';
 import { verifyAudioLibrary, downloadAudioLibrary } from '../core/audio-library-store.js';
 import { BrowserWindow, ipcMain, dialog, app, Notification, nativeImage, nativeTheme, screen, powerMonitor, shell } from 'electron';
 import { importAudioClip, listAudioClips, renameAudioClip, resolveClipFolder } from '../core/custom-audio-store.js';
@@ -30,6 +31,15 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DASHBOARD_URL = 'dragon://app/src/renderer/dashboard.html';
 // 用量气泡沿用自己的紧凑数字精度，同一进程中的多个角色共用格式器。
 let bubbleTokenLocale, bubbleTokens;
+
+// Windows 缩放时边框和内容分别取整，可能多占 1–4 个逻辑像素。
+// 仅收紧最小尺寸和越界时的目标尺寸，正常居中与用户已有的窗口大小不变。
+function dashboardLimits({ workArea, scaleFactor }) {
+  const reserve = process.platform === 'win32' && scaleFactor > 1 ? 4 : 0;
+  const maxWidth = Math.max(1, workArea.width - reserve);
+  const maxHeight = Math.max(1, workArea.height - reserve);
+  return { maxWidth, maxHeight, minWidth: Math.min(880, maxWidth), minHeight: Math.min(660, maxHeight) };
+}
 
 // 文件写完当前块后才向界面要下一块，提前关闭端口会触发导入回滚。
 async function* audioChunks(port, signal) {
@@ -175,19 +185,22 @@ export class Dashboard {
     });
   }
   // 工作区缩小或所在显示器断开时，让标题栏和底部操作都留在可访问范围内。
-  fitWindow(window) {
+  fitWindow(window, initialDisplay) {
     if (window.isDestroyed() || window.isMinimized() || window.isMaximized() || window.isFullScreen()) return;
     const bounds = window.getBounds();
-    const area = screen.getDisplayMatching(bounds).workArea;
-    const minWidth = Math.min(880, area.width), minHeight = Math.min(660, area.height);
+    const display = initialDisplay ?? screen.getDisplayMatching(bounds);
+    const area = display.workArea;
+    const { minWidth, minHeight, maxWidth, maxHeight } = dashboardLimits(display);
     const [oldWidth, oldHeight] = window.getMinimumSize();
     if (oldWidth !== minWidth || oldHeight !== minHeight) window.setMinimumSize(minWidth, minHeight);
     // 用户横跨两屏摆放的窗口仍有可见标题栏时，保留其摆放意图。
     const displays = screen.getAllDisplays().filter(({ workArea: a }) => bounds.x < a.x + a.width && bounds.x + bounds.width > a.x
       && bounds.y < a.y + a.height && bounds.y + bounds.height > a.y);
-    if (displays.length > 1 && displays.some(({ workArea: a }) => bounds.y >= a.y && bounds.y + 32 <= a.y + a.height)) return;
-    const width = clamp(bounds.width, minWidth, area.width), height = clamp(bounds.height, minHeight, area.height);
-    const x = clamp(bounds.x, area.x, area.x + area.width - width), y = clamp(bounds.y, area.y, area.y + area.height - height);
+    if (!initialDisplay && displays.length > 1 && displays.some(({ workArea: a }) => bounds.y >= a.y && bounds.y + 32 <= a.y + a.height)) return;
+    const width = bounds.width > area.width ? maxWidth : Math.max(bounds.width, minWidth);
+    const height = bounds.height > area.height ? maxHeight : Math.max(bounds.height, minHeight);
+    const x = bounds.width > area.width ? area.x : clamp(bounds.x, area.x, area.x + area.width - width);
+    const y = bounds.height > area.height ? area.y : clamp(bounds.y, area.y, area.y + area.height - height);
     if (x !== bounds.x || y !== bounds.y || width !== bounds.width || height !== bounds.height)
       window.setBounds({ x, y, width, height });
   }
@@ -202,6 +215,8 @@ export class Dashboard {
 
   // 连续点击托盘时共用一次页面加载；最小化的管理窗口先恢复，再请求键盘焦点。
   async open() {
+    // close 到 closed 之间旧窗口尚未销毁，托盘重开不能再复用它。
+    while (this.closing) await this.closing;
     if (this.stopping) return;
     this.startup?.retain();
     // 新开或切回管理窗口时检查过期的发布信息。
@@ -216,11 +231,12 @@ export class Dashboard {
     }
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const area = display.workArea;
+    const { minWidth, minHeight } = dashboardLimits(display);
     const width = Math.min(1160, area.width), height = Math.min(820, area.height);
     const theme = resolveDashboardTheme(this.monitor.settings.dashboardTheme, nativeTheme.shouldUseDarkColors);
     const window = this.window = new BrowserWindow({
       x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2),
-      width, height, minWidth: Math.min(880, area.width), minHeight: Math.min(660, area.height),
+      width, height, minWidth, minHeight,
       title: t('ui.gpt-dragongirl-usage-manager'),
       // macOS 保留原生窗口按钮，由管理页面绘制标题栏并使用系统给出的安全区。
       ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden', titleBarOverlay: true } : {}),
@@ -236,6 +252,8 @@ export class Dashboard {
       },
     });
     window.setMenuBarVisibility(false);
+    // 初次创建的边框尺寸可能与请求值不同，在首次显示前校正。
+    if (process.platform === 'win32') this.fitWindow(window, display);
     // 原生隐藏和最小化时立即通知页面，页面可见性可能因系统或调试焦点而延迟变化。
     const publishVisibility = () => {
       const visible = window.isVisible() && !window.isMinimized();
@@ -266,7 +284,21 @@ export class Dashboard {
         window.webContents.send('dg:dashboard-system-theme', nativeTheme.shouldUseDarkColors);
     };
     nativeTheme.on('updated', publishSystemTheme);
+    // 主动关闭和取消关闭都需要唤醒等待重开的调用者。
+    let finishClose;
+    const releaseClose = () => {
+      finishClose?.();
+      finishClose = null;
+      if (this.window === window) this.closing = null;
+    };
+    window.on('close', event => {
+      if (this.window !== window || this.closing) return;
+      this.closing = new Promise(resolve => { finishClose = resolve; });
+      // 关闭被后续监听器取消时仍可使用原窗口。
+      queueMicrotask(() => { if (event.defaultPrevented) releaseClose(); });
+    });
     window.once('closed', () => {
+      releaseClose();
       screen.removeListener('display-removed', fit);
       screen.removeListener('display-metrics-changed', fit);
       nativeTheme.removeListener('updated', publishSystemTheme);
@@ -277,16 +309,20 @@ export class Dashboard {
         this.resets?.setVisible(false);
       }
     });
+    // 主动关闭会中断导航，loadURL 可能在原生窗口发出 closed 之前就以 ERR_FAILED 结束。
+    const inactive = () => !!this.closing || this.stopping || this.window !== window || window.isDestroyed();
     this.opening = window.loadURL(DASHBOARD_URL).then(async () => {
-      if (this.stopping || window.isDestroyed()) return;
-      recoverWindowRenderer(window, DASHBOARD_URL, () => this.stopping);
+      if (inactive()) return;
+      recoverWindowRenderer(window, DASHBOARD_URL, inactive);
       window.show();
       // Windows 的 SW_HIDE 启动参数可能覆盖首次 show()，即使 Electron 已发出 show 事件。
-      if (process.platform !== 'win32' || window.isDestroyed() || window.isVisible() || window.isMinimized()) return;
+      if (process.platform !== 'win32' || inactive() || window.isVisible() || window.isMinimized()) return;
       await new Promise(resolve => setImmediate(resolve));
-      if (!this.stopping && !window.isDestroyed() && !window.isVisible() && !window.isMinimized()) window.show();
+      if (!inactive() && !window.isVisible() && !window.isMinimized()) window.show();
     }).catch(error => {
-      if (!window.isDestroyed()) { window.destroy(); throw error; }
+      if (inactive()) return;
+      window.destroy();
+      throw error;
     }).finally(() => {
       if (this.window === window) this.opening = null;
     });
@@ -358,7 +394,7 @@ export class Dashboard {
             quotas: quotaDisplayWindows(quotas, planType, this.monitor.settings.showProFiveHourQuota),
             quotaNote: quotas.length ? '' : quota,
             tokens: vars.tokens,
-            timezone: this.monitor.settings.timezone,
+            timezone: this.monitor.timezone,
           }
         : null,
     };
@@ -384,7 +420,6 @@ export class Dashboard {
     const settings = this.monitor.settings,
       selected = this.selected();
     this.primary.instanceId = selected?.id;
-    this.primary.instanceName = selected ? instanceLabel(selected, settings) : undefined;
     this.primary.home = selected?.home;
     // 共用账户目录的多个进程失去前台时，继续跟随刚才使用的那一个。
     const primaryProcess = followProcess(this.monitor.processes, selected?.home, this.primary.followPID);
@@ -396,8 +431,9 @@ export class Dashboard {
               p.pid !== primaryProcess?.pid && this.latest?.instances.some((i) => i.home === p.home),
           )
         : [];
+    // 进程号可能被另一实例复用，此时不能继续使用旧目录的状态和位置。
     for (const [pid, pet] of this.pets)
-      if (!extra.some((p) => p.pid === pid)) {
+      if (!extra.some((p) => p.pid === pid && p.home === pet.home)) {
         await pet.stop();
         this.pets.delete(pid);
       }
@@ -423,6 +459,7 @@ export class Dashboard {
     if (this.stopping || this.monitor.stopped) return;
     for (const pet of [this.primary, ...this.pets.values()]) {
       const i = this.latest?.instances.find((i) => i.id === pet.instanceId);
+      pet.instanceName = i ? instanceLabel(i, settings) : undefined;
       const appearance = companionAppearance(settings, this.assetDirectory, i?.taskState || 'idle');
       const key = JSON.stringify(appearance);
       if (key !== pet.appearanceKey) {
@@ -489,7 +526,7 @@ export class Dashboard {
   // 跟随模式取所属宿主，桌面模式优先取前台 Codex，找不到有效窗口时不创建特效层。
   prayerWaveTarget(pet) {
     const hosts = this.monitor.processes;
-    const linked = hosts.find((host) => host.pid === pet.followPID);
+    const linked = hosts.find((host) => host.pid === pet.followPID && host.home === pet.home);
     const frame = pet.followMode ? codexWindowFrame(linked)
       : codexWindowFrame(hosts.find((host) => host.frontmost)) || codexWindowFrame(linked);
     return frame && { frame, order: this.monitor.windowOrder, normalWindows: this.monitor.normalWindows };
@@ -514,7 +551,7 @@ export class Dashboard {
         pet.syncPrayerWave();
         continue;
       }
-      const frame = codexWindowFrame(this.monitor.processes.find((p) => p.pid === pet.followPID));
+      const frame = codexWindowFrame(this.monitor.processes.find((p) => p.pid === pet.followPID && p.home === pet.home));
       pet.followFrame(frame, this.pendingFollowOffsets.get(pet.home) || settings.followOffsets[pet.home] || { x: 1, y: 1 }, {
         order: this.monitor.windowOrder, normalWindows: this.monitor.normalWindows,
       });
@@ -575,8 +612,10 @@ export class Dashboard {
   }
   // 导出通过系统保存框选择目标，CSV 对电子表格公式前缀做转义。
   async exportData(type, filter) {
+    // 保存对话框可能跨过午夜或系统切换时区，沿用打开时对应的统计口径。
+    const timezone = this.monitor.timezone;
     const result = await dialog.showSaveDialog(this.window, {
-      defaultPath: t('dashboard.dragongirl-usage', { 0: new Date().toISOString().slice(0, 10), 1: type }),
+      defaultPath: t('dashboard.dragongirl-usage', { 0: dayKey(Date.now(), timezone), 1: type }),
       filters: [{ name: type === 'csv' ? t('dashboard.spreadsheet') : t('dashboard.data-file'), extensions: [type] }],
     });
     if (result.canceled) return false;
@@ -584,7 +623,7 @@ export class Dashboard {
     let body = JSON.stringify(
       {
         scope: t('dashboard.local-usage'),
-        timezone: this.monitor.settings.timezone,
+        timezone,
         exportedAt: new Date().toISOString(),
         rows,
       },
@@ -714,6 +753,8 @@ export class Dashboard {
       const persist = (settings) => this.monitor.saveSettings(command === 'replace-settings'
         ? settings : (current) => ({
             ...settings,
+            // 添加目录单独即时保存，普通表单的旧草稿不能撤销它。导入和重置仍可整体替换。
+            manualHomes: current.manualHomes,
             followOffsets: current.followOffsets,
             kannaOutfitId: current.kannaOutfitId,
             maroOutfitId: current.maroOutfitId,
@@ -754,13 +795,15 @@ export class Dashboard {
         properties: ['openDirectory'],
         message: t('dashboard.select-a-codex-data-folder-containing-sessions'),
       });
-      if (result.canceled) return false;
-      await this.monitor.saveSettings({
-        ...this.monitor.settings,
-        manualHomes: [...this.monitor.settings.manualHomes, result.filePaths[0]],
-        hiddenHomes: this.monitor.settings.hiddenHomes.filter((h) => h !== result.filePaths[0]),
-      });
-      return true;
+      if (result.canceled || !result.filePaths.length) return false;
+      // 隐藏列表和实例发现使用真实路径，选择目录链接时也应能恢复显示。
+      const home = await fs.realpath(result.filePaths[0]);
+      await this.monitor.saveSettings((current) => ({
+        ...current,
+        manualHomes: [...current.manualHomes, home],
+        hiddenHomes: current.hiddenHomes.filter((h) => h !== home),
+      }));
+      return home;
     }
     if (command === 'import-character') return this.importCharacter();
     // 音效库独立于设置草稿，导入、重命名和升级都沿用同一个片段编号。

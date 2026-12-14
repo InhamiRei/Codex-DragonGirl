@@ -101,6 +101,7 @@
     "ui.standard": "標準",
     "ui.fast": "快速",
     "ui.flex": "彈性",
+    "ui.batch": "批次處理",
     "ui.ultra-fast": "極速",
     "ui.unrecorded": "未紀錄",
     "ui.date-range": "日期範圍",
@@ -284,7 +285,15 @@
     "ui.log-check-interval": "日誌檢查間隔",
     "ui.how-often-to-check-for-new-log": "只讀取新增內容，不重復掃描歷史。",
     "ui.ledger-time-zone": "帳本時區",
-    "ui.daily-totals-start-at-midnight-in-this": "每日統計以此時區的零點為邊界。",
+    "ui.system-time-zone": "跟隨系統 · {zone}",
+    "ui.search-time-zone": "搜尋城市英文名稱或時區",
+    "select.no-matches": "找不到符合的時區",
+    "ui.daily-totals-start-at-midnight-in-this": "額度重設時間與每日用量皆依此時區顯示。",
+    "ui.dragon-frame-rate": "龍娘動畫影格率",
+    "ui.dragon-frame-rate-hint": "調整眼睛跟隨和髮梢動畫的更新頻率，點擊、拖曳和眨眼不受影響。",
+    "ui.frame-rate-auto": "自動 · 跟隨 60，呼吸 30 FPS",
+    "ui.frame-rate-native": "跟隨螢幕更新率",
+    "ui.frame-rate-eco": "省電 · 最高 30 FPS",
     "ui.beijing": "北京時間",
     "ui.utc": "協調世界時",
     "ui.tokyo": "東京時間",
@@ -895,6 +904,13 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.9": [
+      "時區選擇與龍娘動畫最佳化",
+      "在「系統設定 → 統計」中跟隨系統時區，或搜尋城市英文名稱和時區。升級時會保留已選的固定時區。",
+      "減少龍娘眼睛跟隨時的重複運算。在「系統設定 → 外觀」中可選擇自動、跟隨螢幕更新率或省電模式。",
+      "修正帳本跨日篩選、部分紀錄去重和自訂費率計算。新增資料夾後儲存別名時會保留資料夾。",
+      "修正管理視窗快速重開與 Windows 縮放時超出螢幕的問題。感謝 zozoshine、Furinasd 的回報及 Hust-wzw 的貢獻（#35、#36）。"
+    ],
     "1.9.8": [
       "四個角色的所有服飾都能切換畫風",
       "在「陪伴設定」點選左側中間的「畫風」。龍娘的 10 套服飾都能搭配 6 種髮型。每個角色都會記住自己的畫風，換裝後也會保留。",

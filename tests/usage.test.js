@@ -50,9 +50,17 @@ test('自动发现五个目录并按 realpath 去重', async (t) => {
     await fs.mkdir(path.join(root, '.cockpit_tools/instances/codex', String(i)), { recursive: true });
   const link = path.join(root, 'alias');
   await fs.symlink(path.join(root, '.codex'), link, process.platform === 'win32' ? 'junction' : 'dir');
-  const homes = await discoverHomes(normalizeSettings({ manualHomes: [link] }), [], root);
+  const home = await fs.realpath(path.join(root, '.codex'));
+  const running = [{ home, pid: 101 }, { home: link, pid: 102 }];
+  const homes = await discoverHomes(normalizeSettings({ manualHomes: [link] }), running, root);
   assert.equal(homes.length, 5);
   assert.equal(new Set(homes.map((h) => h.id)).size, 5);
+  assert.deepEqual(homes.find(h => h.home === home).processes.map(p => p.pid), [101, 102]);
+  // 重选默认目录或选中它的链接，不应把默认实例改名为目录名或链接名。
+  for (const manualHomes of [[link], [home]]) {
+    const [first] = await discoverHomes(normalizeSettings({ manualHomes }), running, root);
+    assert.deepEqual([first.name, first.origin], ['默认 Codex', '默认目录']);
+  }
 });
 
 // 真正的服务端窗口必须保留；只有周窗口时不会补出伪造 5h。
@@ -362,6 +370,27 @@ test('请求记录去重，混合格式不丢旧用量', async (t) => {
   assert.equal(ledger.report().total, 140);
 });
 
+// 交叉验证普通请求与完整请求在有无账号标识时的去重范围。
+test('无账号标识时请求只覆盖本目录的累计快照，同一已知账号仍跨目录去重', async (t) => {
+  const { dir, ledger } = await fixture(t);
+  const usage = { input_tokens: 50, total_tokens: 50 };
+  for (const [i, account] of ['', 'known', '', 'known'].entries()) {
+    const meta = event('session_meta', { id: 'thread-' + i, creator_account_id: account }, 0);
+    const legacy = path.join(dir, 'legacy-' + i + '.jsonl');
+    const native = path.join(dir, 'native-' + i + '.jsonl');
+    await fs.writeFile(legacy, [meta, count(50, 2)].map(JSON.stringify).join('\n') + '\n');
+    await ledger.scanFile(legacy, 'old-' + i);
+    const request = event('token_usage_record', {
+      response_id: 'response-' + i, usage,
+      ...(i >= 2 ? { turn_token_usage: usage, thread_token_usage: usage } : {}),
+    }, 2);
+    await fs.writeFile(native, [meta, request].map(JSON.stringify).join('\n') + '\n');
+    await ledger.scanFile(native, 'new-' + i);
+    assert.equal(ledger.report({ home: 'old-' + i }).total, account ? 0 : 50);
+    assert.equal(ledger.report({ home: 'new-' + i }).total, 50);
+  }
+});
+
 // 文件被重写时从新内容重建，同一请求的归档副本不被误删。
 test('截断重建保留其他副本的事件', async (t) => {
   const { dir, ledger } = await fixture(t);
@@ -544,8 +573,8 @@ test('6.3 Astra 按发布日、上下文和实际档位计价', () => {
 
 // 亚洲时区与夏令时切换日使用自然日跨度，避免漏记凌晨请求。
 test('日期筛选与跨午夜免打扰', () => {
-  assert.equal(dayKey(Date.parse('2026-10-27T16:00:00Z')), '2026-10-28');
-  assert.equal(midnight('2026-10-28'), Date.parse('2026-10-27T16:00:00Z'));
+  assert.equal(dayKey(Date.parse('2026-10-27T16:00:00Z'), 'Asia/Shanghai'), '2026-10-28');
+  assert.equal(midnight('2026-10-28', 'Asia/Shanghai'), Date.parse('2026-10-27T16:00:00Z'));
   assert.equal(
     midnight(nextDay('2026-11-01'), 'America/Los_Angeles') -
       midnight('2026-11-01', 'America/Los_Angeles'),
@@ -553,7 +582,7 @@ test('日期筛选与跨午夜免打扰', () => {
   );
   assert.equal(
     isQuiet(
-      normalizeSettings({ quietStart: '23:00', quietEnd: '08:00' }),
+      normalizeSettings({ timezone: 'Asia/Shanghai', quietStart: '23:00', quietEnd: '08:00' }),
       new Date('2026-10-28T17:00:00Z'),
     ),
     true,

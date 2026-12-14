@@ -101,6 +101,7 @@
     "ui.standard": "標準",
     "ui.fast": "高速",
     "ui.flex": "Flex",
+    "ui.batch": "バッチ",
     "ui.ultra-fast": "超高速",
     "ui.unrecorded": "記録なし",
     "ui.date-range": "日付範囲",
@@ -284,7 +285,15 @@
     "ui.log-check-interval": "ログの確認間隔",
     "ui.how-often-to-check-for-new-log": "新しいログの記録を確認する間隔です。",
     "ui.ledger-time-zone": "台帳のタイムゾーン",
-    "ui.daily-totals-start-at-midnight-in-this": "このタイムゾーンの午前0時を集計日の開始とします。",
+    "ui.system-time-zone": "システム · {zone}",
+    "ui.search-time-zone": "英語の都市名またはタイムゾーンで検索",
+    "select.no-matches": "一致するタイムゾーンがありません",
+    "ui.daily-totals-start-at-midnight-in-this": "利用枠のリセット時刻と日別使用量に適用します。",
+    "ui.dragon-frame-rate": "龍娘のフレームレート",
+    "ui.dragon-frame-rate-hint": "視線の追従と毛先の動きに適用します。クリック、ドラッグ、まばたきは変わりません。",
+    "ui.frame-rate-auto": "自動 · 視線 60、呼吸 30 fps",
+    "ui.frame-rate-native": "画面のリフレッシュレートに合わせる",
+    "ui.frame-rate-eco": "省電力 · 最大 30 fps",
     "ui.beijing": "北京",
     "ui.utc": "UTC",
     "ui.tokyo": "東京",
@@ -895,6 +904,13 @@
     "ui.tokens": "トークン"
   },
   "releases": {
+    "1.9.9": [
+      "タイムゾーンの選択と龍娘の描画の改善",
+      "統計設定でシステムのタイムゾーンを使うか、英語の都市名やタイムゾーンで検索できます。設定済みのタイムゾーンは引き継がれます。",
+      "視線の追従に必要な計算を減らしました。外観設定で自動、画面に合わせる、省電力のいずれかを選べます。",
+      "日付をまたぐ絞り込み、重複した記録の集計、カスタム料金の計算を修正しました。別名を保存しても追加したフォルダーが残ります。",
+      "管理画面をすぐに開き直す際の不具合と Windows の表示倍率によるはみ出しを修正しました。ご報告いただいた zozoshine さんと Furinasd さん、修正にご協力いただいた Hust-wzw さんに感謝します（#35、#36）。"
+    ],
     "1.9.8": [
       "4 人全員のすべての衣装で画風を変更可能に",
       "「キャラ設定」の左列中央にある「画風」から選べます。龍娘の衣装 10 種類はすべて、髪型 6 種類と組み合わせられます。画風はキャラクターごとに保存され、着替えても変わりません。",

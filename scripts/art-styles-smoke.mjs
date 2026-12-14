@@ -76,10 +76,11 @@ async function waitForLook({ id, image }, style, hair, outfit) {
   const clothes = outfit ? '[data-outfit="' + outfit.id + '"]' : '';
   const preview = dashboard.locator('#dragon-config-portrait' + tags + clothes);
   const isMaro = id === 'maro';
-  const desktop = pet.locator(isMaro ? '#character[data-sprite-state="idle"]' + clothes + ' .character-sprites' : '#portrait' + tags + clothes);
-  await Promise.all([
-    preview.waitFor(), desktop.waitFor(), pet.locator('#portrait' + tags).waitFor({ state: 'attached' }),
-  ]);
+  // 麻吕切回原版时旧画布仍带相同的服装编号。必须在同一时刻匹配新画风、待机和可见动作画布。
+  const desktop = pet.locator(isMaro
+    ? '#character[data-sprite-state="idle"]' + clothes + ':has(#portrait' + tags + ') .character-sprites:not([hidden])'
+    : '#portrait' + tags + clothes);
+  await Promise.all([preview.waitFor(), desktop.waitFor()]);
   return { preview, desktop };
 }
 
@@ -237,8 +238,11 @@ async function previewAction(id, name) {
 // 预览完成、失败与角色专属动作。换回待机时必须恢复同一套衣服、原生像素和材质。
 async function verifyActions(actor, style, hair, outfit) {
   const { id } = actor;
-  const { desktop } = await waitForLook(actor, style, hair, outfit);
+  const { desktop, preview } = await waitForLook(actor, style, hair, outfit);
   const before = await fingerprint(desktop, {});
+  // 动作前再核对配置页，避免把刚换下的画布当作后续动作恢复的基准。
+  if (id === 'maro') assert.deepEqual(before, await fingerprint(preview, { originalMaro: style === 'original' }),
+    actor.name + ' ' + style + ' 动作前画布与当前配置不符');
   await actionsEnabled(true);
   const eyeClass = id === 'dragon' ? '.eye-layer' : '.' + id + '-eye-layer';
   await pet.locator(eyeClass).nth(1).waitFor({ state: 'attached' });

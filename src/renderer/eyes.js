@@ -1,4 +1,4 @@
-import { requestMotionFrame, cancelMotionFrame } from './motion-frame.js';
+import { requestMotionFrame, cancelMotionFrame, dragonFrameDue } from './motion-frame.js';
 import { EYE_ARTWORK, eyeTrackingEnabled, eyeWarpWeight, gazeTarget, stepGaze, bodyFollowPose } from '../shared/gaze.js';
 import { isDragonAsset } from '../shared/characters.js';
 import { BLINK_DURATION, blinkAmount, nextBlinkDelay, blinkColumn, blinkSourceY, blinkSkinCoverage } from '../shared/blink.js';
@@ -25,6 +25,53 @@ function faceEdgeAt(edge, y) {
   while (next < edge.length - 1 && y > edge[next][0]) next += 1;
   const [top, start] = edge[next - 1], [bottom, end] = edge[next];
   return start + (y - top) * (end - start) / (bottom - top);
+}
+
+// 独立缓存带眼睑素材的睁眼视线，静态颜色和透明度只写一次，保留原来的双精度权重。
+function prepareOpenGaze({ context, width, height, source, eye, pixels }) {
+  const image = context.createImageData(width, height);
+  const weights = new Float64Array(width * height);
+  const start = new Uint16Array(height).fill(width);
+  const end = new Uint16Array(height);
+  for (const { index, gazeWeight, x, y } of pixels) {
+    if (eye.fixedFaceEdge && !gazeWeight) continue;
+    if (gazeWeight) {
+      start[y] = Math.min(start[y], x);
+      end[y] = Math.max(end[y], x + 1);
+    }
+    weights[index / 4] = gazeWeight;
+    for (let channel = 0; channel < 3; channel++) image.data[index + channel] = source[index + channel];
+    image.data[index + 3] = 255;
+  }
+  return { image, weights, start, end };
+}
+
+// 仅在每行会移动的区间做双线性采样，表情与眨眼使用独立缓冲区。
+function paintOpenGaze(patch, dx, dy) {
+  const { source, width, height, foreground } = patch;
+  const { weights, image, start, end } = patch.openGaze ??= prepareOpenGaze(patch);
+  const target = image.data;
+  const stride = width * 4;
+  for (let y = 0; y < height; y++) {
+    for (let x = start[y], pos = y * width + x; x < end[y]; x++, pos++) {
+      const w = weights[pos];
+      if (w === 0) continue;
+      const sx = Math.max(0, Math.min(width - 1, x - dx * w));
+      const sy = Math.max(0, Math.min(height - 1, y - dy * w));
+      const ix = Math.min(width - 2, Math.floor(sx)), fx = sx - ix;
+      const iy = Math.min(height - 2, Math.floor(sy)), fy = sy - iy;
+      const at = iy * width + ix;
+      const top = at * 4, bottom = top + stride, index = pos * 4;
+      const contribution = foreground ? (foreground[at] >= 0.5 ? 0 : 1 - foreground[pos]) : 1;
+      for (let c = 0; c < 3; c++) {
+        const value = (source[top + c] * (1 - fx) + source[top + 4 + c] * fx) * (1 - fy)
+          + (source[bottom + c] * (1 - fx) + source[bottom + 4 + c] * fx) * fy;
+        const original = source[index + c];
+        target[index + c] = original + (value - original) * contribution;
+      }
+    }
+  }
+  patch.context.putImageData(image, 0, 0);
 }
 
 // 按角色标定绘制视线与眨眼，支持整眼联动和固定眼眶的小幅虹膜活动。
@@ -86,6 +133,8 @@ export class EyeTracker {
     if (this.pose && (this.pose.scaleX < 0) !== (pose.scaleX < 0)) this.body.x *= -1;
     this.pose = pose;
     const settings = model.appearance?.settings || {};
+    // 其它角色的独立眨眼与拖拽交互沿用屏幕帧率。
+    this.frameMode = !pressed && isDragonAsset(model.asset) ? settings.dragonFrameRate : 'native';
     const expressionsEnabled = this.supportsExpressions && settings.expressionsEnabled !== false;
     const featuresEnabled = reducedMotion ? !!this.onFace && expressionsEnabled
       : settings.eyeTracking !== false || settings.blinkEnabled !== false || expressionsEnabled;
@@ -337,6 +386,11 @@ export class EyeTracker {
       canvas.hidden = gazeCovered || preview
         || (Math.hypot(this.current.x, this.current.y) < 0.002 && blink === 0 && amount === 0);
       if (canvas.hidden) continue;
+      if (patch.fittedBlink && !this.gazeMask && blink === 0 && amount === 0) {
+        paintOpenGaze(patch, this.current.x * this.artwork.travel.x * scaleX,
+          this.current.y * this.artwork.travel.y * scaleY);
+        continue;
+      }
       // 眼皮在上层单独播放。若瞳孔朝向未变，可直接显示上次绘好的眼区。
       if (this.gazeOnly) {
         if (patch.paintedGaze?.x === this.current.x && patch.paintedGaze.y === this.current.y) continue;
@@ -419,6 +473,11 @@ export class EyeTracker {
 
   // 眼睛先看过去，身体稍慢跟上；两者收敛后一起停止动画，身体帧不重复重绘眼区。
   animate(time) {
+    // 跳过重复绘制时不修改上次时间，下一次按真实间隔推进。眨眼和表情始终逐帧播放。
+    if (this.blinkStarted === null && this.expressionStarted === null && !dragonFrameDue(time, this.frameMode)) {
+      this.frame = requestMotionFrame(next => this.animate(next));
+      return;
+    }
     const seconds = (time - this.previousTime) / 1000;
     const previous = this.current;
     const previousBlink = this.blink;

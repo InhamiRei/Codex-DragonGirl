@@ -101,6 +101,7 @@
     "ui.standard": "표준",
     "ui.fast": "빠름",
     "ui.flex": "Flex",
+    "ui.batch": "배치",
     "ui.ultra-fast": "초고속",
     "ui.unrecorded": "기록 없음",
     "ui.date-range": "날짜 범위",
@@ -284,7 +285,15 @@
     "ui.log-check-interval": "로그 확인 간격",
     "ui.how-often-to-check-for-new-log": "새 로그 기록을 확인하는 간격입니다.",
     "ui.ledger-time-zone": "장부 시간대",
-    "ui.daily-totals-start-at-midnight-in-this": "이 시간대의 자정을 하루의 시작으로 집계합니다.",
+    "ui.system-time-zone": "시스템 · {zone}",
+    "ui.search-time-zone": "영문 도시 이름 또는 시간대 검색",
+    "select.no-matches": "일치하는 시간대가 없습니다",
+    "ui.daily-totals-start-at-midnight-in-this": "한도 초기화 시각과 일별 사용량에 이 시간대를 적용합니다.",
+    "ui.dragon-frame-rate": "드래곤걸 애니메이션 속도",
+    "ui.dragon-frame-rate-hint": "시선 추적과 머리카락의 프레임 수를 조절합니다. 클릭, 드래그, 눈 깜박임은 그대로 유지됩니다.",
+    "ui.frame-rate-auto": "자동 · 시선 60, 호흡 30fps",
+    "ui.frame-rate-native": "화면 주사율에 맞춤",
+    "ui.frame-rate-eco": "절전 · 최대 30fps",
     "ui.beijing": "베이징",
     "ui.utc": "UTC",
     "ui.tokyo": "도쿄",
@@ -895,6 +904,13 @@
     "ui.tokens": "토큰"
   },
   "releases": {
+    "1.9.9": [
+      "시간대 선택과 드래곤걸 애니메이션 개선",
+      "통계 설정에서 시스템 시간대를 따르거나 영문 도시 이름과 시간대로 검색할 수 있습니다. 업데이트해도 기존 시간대는 유지됩니다.",
+      "시선 추적 중 반복 계산을 줄였습니다. 외관 설정에서 자동, 화면 주사율에 맞춤, 절전 모드를 선택할 수 있습니다.",
+      "날짜가 바뀔 때의 필터, 중복 사용량 처리, 사용자 지정 요금 계산을 수정했습니다. 별칭을 저장해도 새로 추가한 폴더가 유지됩니다.",
+      "관리 창을 빠르게 다시 열 때 발생하는 오류와 Windows 배율에 따른 창 넘침을 수정했습니다. 제보해 주신 zozoshine 님과 Furinasd 님, 기여해 주신 Hust-wzw 님께 감사드립니다(#35, #36)."
+    ],
     "1.9.8": [
       "네 캐릭터의 모든 의상에 그림체 적용",
       "‘캐릭터 설정’의 왼쪽 가운데에 있는 ‘그림체’를 선택하세요. 드래곤걸의 의상 10벌은 모두 헤어스타일 6종과 조합할 수 있습니다. 그림체는 캐릭터별로 저장되며 옷을 갈아입어도 유지됩니다.",

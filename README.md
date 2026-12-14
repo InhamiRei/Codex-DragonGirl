@@ -34,13 +34,14 @@ DragonGirl is a desktop companion and a **dashboard for Codex quotas and local u
 - **Maro.** Maro blinks, follows the pointer, smiles with closed eyes on clicks and task completion, and wears a bandage on task failure. Her five-second hair-brushing animation uses 30 transparent frames at 1254 × 1254. Preview it from **Actions → Brush hair**. The original outfit, caramel cardigan, and red bean bun hoodie follow every expression and animation.
 - **Kokkoro.** Her transparent portrait sways gently and leans after her gaze follows the pointer. She smiles and nods when the main task finishes and opens her eyes wide if it fails. Both expressions are available in the **Actions** menu.
 - **Kanna.** Her tilted portrait follows the pointer with her eyes and body. Her blue eyes brighten on a tap or main-task completion, and tears appear when it fails. Companion Setup shows her horns, eyes, and hair beads. She has her original outfit, school uniform, sports uniform, and festival hydrangea yukata. All outfits share the original linework and expressions.
+- **DragonGirl animation rate.** In System Settings → Appearance, Auto runs gaze and hair movement at up to 60 fps and idle breathing at up to 30 fps. Match the display refresh rate for full-speed motion, or use Power saver for a 30 fps limit. Clicks, drags, blinks, and expressions keep their usual timing.
 - **Auto-facing, gaze, and blinking.** The companion faces inward after a drag or as the followed window moves across the screen. The mirror transition takes about 0.3 seconds. Adjust **Auto-facing**, **Eye tracking**, **Natural blinking**, and **Motion feedback** separately in **System Settings → Appearance**. Manual flip is available. Built-in companions pause blinking while hidden or dragged, and respect the system's reduced-motion preference.
 - **Completion and failure expressions.** Tapping DragonGirl or finishing a main task adds soft stars to her purple irises and a small bounce for about two seconds. A failed main task makes her lower her eyelids and shed a tear before recovering in about six seconds. Canceling a task, a failed subagent, or a quota query error does not trigger the sad expression. **Animated expressions** controls these reactions.
 - **Action previews and Prayer Coding.** Preview heart eyes, spiral eyes, omurice, glowing, crying, praying, or a stunned expression from **Actions**. Maro can preview completion, failure, and hair brushing. Action previews use **Animated expressions**, and hair brushing also uses **Motion feedback**. Choose **Prayer coding** from DragonGirl's menu to see a prayer build in the bubble and a ripple travel across the current Codex window. Click the companion or bubble to stop reading.
 - **Window following.** DragonGirl tracks the current Codex window's position and stacking order. You can enable a companion per running instance. She stays visible where the window is exposed and hides when it is minimized. File dialogs on macOS and modal dialogs that block their parent on Windows temporarily hide the companion and bubble. Follow positions save per account. **Return to lower-right corner** resets the current account's follow position, while standalone desktop mode remembers its own position.
 - **Quota bubble.** A ten-segment battery shows the remaining quota and reset time, with today's Tokens below. When a weekly quota is exhausted, the 5-hour window in the same bucket shows 0% until the weekly limit resets. Pro accounts that report only a weekly quota can show an optional **Unlimited** 5-hour row whose progress follows the weekly quota. Reset times use the reporting time zone, and background updates preserve the reading position.
 - **Dialogue and sounds.** Tap once for usage, again for dialogue, and a third time to close. You can also click the open bubble for the last two steps. DragonGirl has 50 everyday lines, and Maro, Kokkoro, and Kanna each have 24. Each companion has 10 additional task lines. Assign sounds and volume per event, set quiet hours, or add your own audio clips.
-- **Accounts, local ledger, and tests.** Discover default and Cockpit instance folders or add a folder manually. Shared-account quotas are marked. The ledger includes date, instance, model, and source filters, a model breakdown, a yearly heatmap, session details, and CSV or JSON export. Account tests compare the same prompt across accounts and support shared models, reasoning effort, concurrency, cancellation, previews, and local history.
+- **Accounts, local ledger, and tests.** Discover default and Cockpit instance folders or add a folder manually. Shared-account quotas are marked. The ledger includes date, instance, project, model, source, and speed filters, a model breakdown, a yearly heatmap, session details, and CSV or JSON export. Account tests compare the same prompt across accounts and support shared models, reasoning effort, concurrency, cancellation, previews, and local history.
 - **Task and budget alerts.** Task notifications read session logs independently of the ledger. The default check interval is 2 seconds, adjustable from 2–60 seconds in **System Settings → Sound**. Optional subagent completion alerts are shown individually and give main tasks priority. Low quota, token budget, and estimated-cost alerts are also available.
 - **Reset tracker.** See public Codex reset statistics, a calendar, and announcements. Use **Refresh** to check for new posts and **System Settings → Sound** to enable Tibo alerts. [Data from Codex Resets](https://codex-resets.com/)
 - **Local data.** Settings and statistics stay on this device. You can import or export settings, back up the ledger, and rebuild the index.
@@ -66,11 +67,11 @@ Run one of these from the download directory. Substitute the version you downloa
 
 ```sh
 # Ubuntu / Debian
-sudo apt install ./Codex-DragonGirl-1.9.8-Linux-x64.deb
+sudo apt install ./Codex-DragonGirl-1.9.9-Linux-x64.deb
 
 # Portable AppImage
-chmod +x ./Codex-DragonGirl-1.9.8-Linux-x64.AppImage
-./Codex-DragonGirl-1.9.8-Linux-x64.AppImage
+chmod +x ./Codex-DragonGirl-1.9.9-Linux-x64.AppImage
+./Codex-DragonGirl-1.9.9-Linux-x64.AppImage
 ```
 
 Linux supports standalone desktop mode, character interactions, quota bubbles, local usage, and task alerts. Quota checks use an installed Codex CLI that is already signed in. On Wayland, run the app through XWayland. Window following is available on Windows and macOS. Tray availability depends on your desktop environment, and launching the app again opens the existing manager.
@@ -126,6 +127,8 @@ New tests default to GPT-6 Astra, medium reasoning effort, and one concurrent ru
 <summary>How usage is counted and stored</summary>
 
 ### Usage accounting
+
+In System Settings → Statistics → Ledger time zone, follow the system or search by city or time zone, such as `Asia/Singapore`. New installations follow the system. Upgrades keep your saved time zone. The ledger, daily totals, quota reset times, and quiet hours use the same zone. Presets such as Today roll over at midnight. Manually selected dates stay fixed. JSON exports include the time zone used for filtering. CSV timestamps remain in UTC.
 
 - **Account quotas** come from the official account interface and preserve the returned buckets, window lengths, reset times, and reset credits. Unknown, offline, stale, and actual zero values are shown separately.
 - **Local usage** comes from logs and Zstandard archives in `sessions/` and `archived_sessions/`. Request records and changes in legacy totals are supported. Cached and reasoning tokens are not counted twice.
@@ -205,6 +208,8 @@ For a release, synchronize the app and lockfile with `npm version <version> --no
 Attach only the six installable packages, including portable builds, from the **Release** workflow artifact to the draft GitHub Release. The workflow verifies each package’s version, size, and SHA-256 digest. After upload, confirm that GitHub’s SHA-256 digest matches the local digest for each file before publishing with the `v<version>` tag. Keep checksum files such as `SHA256SUMS.txt`, build manifests, build reports, and verification reports locally or in the platform workflow artifacts.
 
 ## Assets and credits
+
+Thanks to [zozoshine](https://github.com/InhamiRei/Codex-DragonGirl/issues/37) for requesting time zone options and [Furinasd](https://github.com/InhamiRei/Codex-DragonGirl/issues/34) for profiling CPU usage. Hust-wzw contributed dashboard, multi-instance, and ledger fixes in [PR #35](https://github.com/InhamiRei/Codex-DragonGirl/pull/35) and optimized eye tracking in [PR #36](https://github.com/InhamiRei/Codex-DragonGirl/pull/36).
 
 Thanks to [Hust-wzw](https://github.com/Hust-wzw) for the five new art styles, idle action cycle, and fixes for eye animations and stalls when switching windows in [PR #33](https://github.com/InhamiRei/Codex-DragonGirl/pull/33).
 

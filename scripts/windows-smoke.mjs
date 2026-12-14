@@ -98,9 +98,34 @@ try {
   const saved = JSON.parse(await fs.readFile(path.join(env.DRAGONGIRL_DATA_DIR, 'settings.json'), 'utf8'));
   assert.equal(saved.mode, 'desktop');
   assert.equal(saved.volume, 0.2);
+  // 表单中已有未保存的别名时新增目录，只替换原生选择器，验证界面、主进程和持久化。
+  const extra = path.join(temp, 'extra');
+  await fs.mkdir(extra);
+  await page.locator('[data-tab="settings"]').click();
+  await page.locator('[data-settings-tab="instances"]').click();
+  await page.locator('.instance-setting input').first().fill('fixture alias');
+  await application.evaluate(({ dialog }, home) => {
+    const original = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => {
+      dialog.showOpenDialog = original;
+      return { canceled: false, filePaths: [home] };
+    };
+  }, extra);
+  await page.locator('#settings-add-home').click();
+  await until(() => page.locator('.instance-setting').count().then(count => count === 2), '新目录未出现在表单中');
+  assert.equal(await page.locator('#selected-home option').count(), 3);
+  assert.equal(await page.locator('.instance-setting input').first().inputValue(), 'fixture alias');
+  await page.locator('#save-settings').click();
+  await until(() => page.locator('#dirty-hint').getAttribute('data-dirty').then(value => value === 'false'), '未保存目录别名');
+  await until(() => page.locator('.instance-setting > div').first().evaluate(el => el.firstChild.textContent === 'fixture alias'),
+    '保存别名后目录标题未更新');
+  assert.equal(await page.locator('#selected-home option').nth(1).textContent(), 'fixture alias');
+  const config = JSON.parse(await fs.readFile(path.join(env.DRAGONGIRL_DATA_DIR, 'settings.json'), 'utf8'));
+  assert.deepEqual(config.manualHomes, [await fs.realpath(extra)]);
+  assert.equal(config.aliases[await fs.realpath(path.join(env.DRAGONGIRL_FIXTURE_HOME, '.codex'))], 'fixture alias');
   assert.deepEqual(errors, []);
   await fs.mkdir(path.join(root, '.artifacts'), { recursive: true });
-  const report = { passed: true, packaged: !!executablePath, platform: process.platform, checks: ['界面启动', '目录发现', '统计进程', '系统托盘', '透明角色', '内置九段原声', '点击音效', '离线音效修复', '气泡', '设置保存'], errors };
+  const report = { passed: true, packaged: !!executablePath, platform: process.platform, checks: ['界面启动', '目录发现', '统计进程', '系统托盘', '透明角色', '内置九段原声', '点击音效', '离线音效修复', '气泡', '设置保存', '添加目录后保存别名'], errors };
   await fs.writeFile(path.join(root, '.artifacts/windows-smoke.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {

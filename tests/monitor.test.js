@@ -10,6 +10,31 @@ import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE } from '../src/core/rpc.js';
 import { normalizeSettings } from '../src/core/settings.js';
 import { supportsNativeDesktop } from '../src/core/platform.js';
 
+// 人工控制发现任务完成时机，验证保存后不会只得到旧目录。
+test('添加目录撞上旧的实例发现时，保存完成前用最新配置再发现一次', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-discovery-'));
+  const monitor = new Monitor(folder, { testMode: true });
+  t.after(async () => {
+    clearInterval(monitor.scanTimer);
+    clearTimeout(monitor.publishTimer);
+    await fs.rm(folder, { recursive: true, force: true });
+  });
+  monitor.settings = normalizeSettings();
+  monitor.worker = { postMessage() {} };
+  const calls = [];
+  const gate = Promise.withResolvers();
+  monitor.discoverInstances = async () => {
+    calls.push(monitor.settings.manualHomes);
+    await gate.promise;
+  };
+  const pending = monitor.discover();
+  const saving = monitor.saveSettings({ ...monitor.settings, manualHomes: [folder] });
+  await monitor.settingsStore.flush();
+  gate.resolve();
+  await Promise.all([pending, saving]);
+  assert.deepEqual(calls, [[], [folder]]);
+});
+
 // 单独保存主题、桌宠开关和气泡只更新配置与快照，账本和实例发现继续按原来的调度运行。
 test('保存主题、桌宠开关和气泡显示偏好不重扫账本或发现实例', async (t) => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-monitor-theme-'));
@@ -375,4 +400,58 @@ test('空闲扫描不重复汇总，新增日志和偏好变化会更新数据',
   await fs.rm(path.join(folder, '64.jsonl'));
   await monitor.request('scan');
   assert.equal(monitor.activeTasks.size, 0, '已移除日志的任务状态没有释放');
+});
+
+// 只改变动画档位不重扫账本，新增目录和更改费率同次保存只发出一份最终目录配置。
+test('绘制偏好不重扫，批量保存目录和费率只扫描新集合一次', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-ledger-settings-'));
+  const monitor = new Monitor(folder, { testMode: true });
+  const messages = [];
+  t.after(async () => {
+    clearInterval(monitor.scanTimer);
+    clearTimeout(monitor.publishTimer);
+    await fs.rm(folder, { recursive: true, force: true });
+  });
+  monitor.worker = { postMessage: message => messages.push(message) };
+  monitor.settings = normalizeSettings();
+  monitor.configured = true;
+  t.mock.method(monitor, 'startTaskWorker', () => {});
+  for (const dragonFrameRate of ['native', 'eco', 'auto']) {
+    const saved = await monitor.saveSettings({ ...monitor.settings, dragonFrameRate });
+    assert.equal(saved.dragonFrameRate, dragonFrameRate);
+  }
+  assert.equal(normalizeSettings({ dragonFrameRate: 'unsupported' }).dragonFrameRate, 'auto');
+  assert.equal(messages.length, 0);
+  const base = await fs.realpath(folder);
+  await monitor.saveSettings({ ...monitor.settings, manualHomes: [base], timezone: 'Pacific/Chatham',
+    prices: { test: { input: 2, cached: 0, output: 3 } } });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].type, 'configure');
+  assert.deepEqual(messages[0].instances.map(item => item.home), [base]);
+  assert.deepEqual(Object.keys(messages[0].settings).sort(), ['prices', 'retentionDays', 'timezone']);
+  assert.equal(messages[0].settings.timezone, 'Pacific/Chatham');
+  assert.equal(messages[0].settings.prices.test.input, 2);
+  await monitor.saveSettings({ ...monitor.settings, aliases: { [base]: '测试实例' } });
+  assert.equal(monitor.instances[0].name, '测试实例');
+  assert.equal(messages.length, 1);
+});
+
+// 模拟最慢扫描周期内跨过当地午夜，不扫描磁盘也要更新今日汇总。
+test('切换自然日后实例发现心跳只重算一次今日统计', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-midnight-'));
+  const monitor = new Monitor(folder, { testMode: true });
+  t.after(async () => {
+    clearTimeout(monitor.publishTimer);
+    await fs.rm(folder, { recursive: true, force: true });
+  });
+  monitor.settings = normalizeSettings({ timezone: 'UTC', scanSeconds: 300 });
+  monitor.configured = true;
+  monitor.dataRevision = monitor.summaryRevision = 12;
+  monitor.summaryDay = '2001-01-01';
+  const refresh = t.mock.method(monitor, 'updateSummary', async () => {});
+  await monitor.discover();
+  await monitor.discover();
+  await monitor.summaryPromise;
+  assert.equal(refresh.mock.callCount(), 1);
+  assert.equal(monitor.summaryDay, new Date().toISOString().slice(0, 10));
 });

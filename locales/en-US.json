@@ -101,6 +101,7 @@
     "ui.standard": "Standard",
     "ui.fast": "Fast",
     "ui.flex": "Flex",
+    "ui.batch": "Batch",
     "ui.ultra-fast": "Ultra-fast",
     "ui.unrecorded": "Unrecorded",
     "ui.date-range": "Date range",
@@ -284,7 +285,15 @@
     "ui.log-check-interval": "Log check interval",
     "ui.how-often-to-check-for-new-log": "How often to check for new log entries.",
     "ui.ledger-time-zone": "Ledger time zone",
-    "ui.daily-totals-start-at-midnight-in-this": "Daily totals start at midnight in this time zone.",
+    "ui.system-time-zone": "System · {zone}",
+    "ui.search-time-zone": "Search by city or time zone",
+    "select.no-matches": "No matching time zones",
+    "ui.daily-totals-start-at-midnight-in-this": "Quota reset times and daily usage use this time zone.",
+    "ui.dragon-frame-rate": "DragonGirl animation rate",
+    "ui.dragon-frame-rate-hint": "Adjust eye tracking and hair animation. Clicks, dragging, and blinking keep their usual timing.",
+    "ui.frame-rate-auto": "Auto · 60 fps gaze, 30 fps breathing",
+    "ui.frame-rate-native": "Match display refresh rate",
+    "ui.frame-rate-eco": "Power saver · up to 30 fps",
     "ui.beijing": "Beijing",
     "ui.utc": "UTC",
     "ui.tokyo": "Tokyo",
@@ -895,6 +904,13 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.9": [
+      "Time zones and smoother DragonGirl animations",
+      "Use the system time zone or search for a city or time zone under System Settings → Statistics. Upgrades keep your saved time zone.",
+      "DragonGirl reuses more of each eye image. Choose automatic, display refresh rate, or power saver under System Settings → Appearance.",
+      "Fixed date filters across midnight, usage deduplication, and custom rates. Saving aliases now keeps newly added folders.",
+      "Fixed reopening the dashboard and fitting windows on scaled Windows displays. Thanks to zozoshine and Furinasd for reporting issues and Hust-wzw for contributions in #35 and #36."
+    ],
     "1.9.8": [
       "Art styles for every outfit on all four characters",
       "Choose Art style in the left column of Companion Setup. All 10 DragonGirl outfits work with all six hairstyles. Each companion keeps its own style when you change outfits.",

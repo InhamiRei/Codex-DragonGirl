@@ -101,6 +101,7 @@
     "ui.standard": "标准",
     "ui.fast": "快速",
     "ui.flex": "弹性",
+    "ui.batch": "批处理",
     "ui.ultra-fast": "极速",
     "ui.unrecorded": "未记录",
     "ui.date-range": "日期范围",
@@ -284,7 +285,15 @@
     "ui.log-check-interval": "日志检查间隔",
     "ui.how-often-to-check-for-new-log": "只读取新增内容，不重复扫描历史。",
     "ui.ledger-time-zone": "账本时区",
-    "ui.daily-totals-start-at-midnight-in-this": "每日统计以此时区的零点为边界。",
+    "ui.system-time-zone": "跟随系统 · {zone}",
+    "ui.search-time-zone": "搜索城市英文名或时区",
+    "select.no-matches": "未找到匹配的时区",
+    "ui.daily-totals-start-at-midnight-in-this": "额度重置时间和每日用量都按这个时区显示。",
+    "ui.dragon-frame-rate": "龙娘动画帧率",
+    "ui.dragon-frame-rate-hint": "调整眼睛跟随和发梢动画的刷新频率，点击、拖动和眨眼不受影响。",
+    "ui.frame-rate-auto": "自动 · 跟随 60，呼吸 30 帧",
+    "ui.frame-rate-native": "跟随屏幕刷新率",
+    "ui.frame-rate-eco": "节能 · 最高 30 帧",
     "ui.beijing": "北京时间",
     "ui.utc": "协调世界时",
     "ui.tokyo": "东京时间",
@@ -895,6 +904,13 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.9": [
+      "时区选择与龙娘动画优化",
+      "在「系统设置 → 统计」中跟随系统时区，或搜索城市英文名和时区。升级会保留已选的固定时区。",
+      "减少龙娘眼睛跟随时的重复计算。在「系统设置 → 外观」中可切换自动、跟随屏幕刷新率或节能模式。",
+      "修复账本跨日筛选、部分记录去重和自定义费率计算。新增目录后保存别名不会再丢失目录。",
+      "修复管理窗口快速重开和 Windows 缩放时的越界问题。感谢 zozoshine、Furinasd 的反馈和 Hust-wzw 的贡献（#35、#36）。"
+    ],
     "1.9.8": [
       "四个角色的所有服饰都能切换画风",
       "在「陪伴配置」中点击左侧中间的「画风」。龙娘的 10 套服饰都能搭配 6 种发型。画风按角色保存，换装后仍会保留。",

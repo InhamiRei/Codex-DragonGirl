@@ -12,7 +12,7 @@ import { readRecentQuota } from '../core/log-snapshot.js';
 import { instanceLabel } from '../shared/presentation.js';
 import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR, readAccount, rpcError } from '../core/rpc.js';
 import { normalizeQuota, AlertTracker } from '../core/quota.js';
-import { dayKey, midnight, nextDay } from '../shared/time.js';
+import { dayKey, midnight, nextDay, resolveTimeZone, systemTimeZone } from '../shared/time.js';
 import { digest } from '../core/usage-parser.js';
 import { desktopCapabilities, nativeBridgePath } from '../core/platform.js';
 import { followProcess } from '../shared/follow-window.js';
@@ -22,6 +22,16 @@ const QUOTA_FRESH_MS = 120000;
 const CLI_RETRY_MS = 5000;
 // 现有原声最长约 1.66 秒，队列留出完整播放和阅读气泡的时间。
 const TASK_NOTICE_GAP_MS = 1750;
+
+// 只有会影响目录发现结果的字段需要重新查找实例。
+function instanceSettingsChanged(previous, saved) {
+  return ['manualHomes', 'hiddenHomes', 'aliases'].some(key => !isDeepStrictEqual(previous[key], saved[key]));
+}
+
+// 逐个比较真实路径，路径中的分隔字符不能影响目录集合的判断。
+function homesChanged(previous, next) {
+  return previous.length !== next.length || previous.some((item, index) => item.home !== next[index].home);
+}
 
 // 多实例采集调度器：原生窗口、官方额度、历史索引彼此独立，任一路失败不阻塞其他数据。
 export class Monitor extends EventEmitter {
@@ -34,6 +44,7 @@ export class Monitor extends EventEmitter {
     this.nativeDesktop = this.capabilities.nativeDesktop;
     this.accountReader = accountReader;
     this.settingsStore = new SettingsStore(directory, this.capabilities);
+    this.systemZone = systemTimeZone();
     this.instances = [];
     this.processes = [];
     this.readings = new Map();
@@ -202,6 +213,23 @@ export class Monitor extends EventEmitter {
     this.emit('windows', { ...state, processes });
     if (changed) this.publish();
   }
+  // 时区偏好留在设置里，实际时区由主进程统一提供给所有显示和统计端。
+  get timezone() {
+    return resolveTimeZone(this.settings.timezone, this.systemZone);
+  }
+
+  // 只传账本需要的设置。切换统计口径直接重算汇总，不必遍历历史日志。
+  configureLedger(rescan) {
+    if (this.stopped || this.workerUnavailable) return;
+    const { prices, retentionDays } = this.settings;
+    this.summaryRevision = null;
+    this.worker.postMessage({
+      type: rescan ? 'configure' : 'preferences',
+      ...(rescan ? { instances: this.instances.map(({ id, home }) => ({ id, home })) } : {}),
+      settings: { prices, retentionDays, timezone: this.timezone },
+    });
+  }
+
   // 目录映射变化才重新配置索引，稳定时无需重扫历史。
   discover() {
     if (this.discoveryPromise) return this.discoveryPromise;
@@ -216,25 +244,27 @@ export class Monitor extends EventEmitter {
     // 成品桌面测试可以保留后台刷新路径，同时显式隔离真实用户目录。
     const fixtureHome = (this.testMode || process.env.DRAGONGIRL_TEST === '1') && process.env.DRAGONGIRL_FIXTURE_HOME;
     const userHome = fixtureHome || (this.testMode ? path.join(this.directory, 'empty-home') : undefined);
+    const settings = this.settings;
     const next = await discoverHomes(
-      this.settings,
+      settings,
       this.processes,
       userHome,
       !userHome && process.platform === 'linux' ? process.env.CODEX_HOME : undefined,
     );
-    if (this.stopped) return;
-    const changed = next.map((i) => i.home).join('|') !== this.instances.map((i) => i.home).join('|');
+    // 保存目录时会再发起一次发现，不发布慢查询返回的旧别名和已隐藏实例。
+    if (this.stopped || (settings !== this.settings && instanceSettingsChanged(settings, this.settings))) return;
+    const changed = homesChanged(this.instances, next);
+    const previousZone = this.timezone;
+    this.systemZone = systemTimeZone();
     this.instances = next;
     if (changed || !this.configured) {
       this.configured = true;
       if (this.taskWorker) this.configureTaskWorker();
       else if (!this.taskWorkerRetry) this.startTaskWorker();
-      if (!this.workerUnavailable) this.worker.postMessage({
-        type: 'configure',
-        instances: next.map(({ id, home }) => ({ id, home })),
-        settings: this.settings,
-      });
-    }
+      this.configureLedger(true);
+    } else if (previousZone !== this.timezone) this.configureLedger(false);
+    // 扫描周期最长可达五分钟。复用目录心跳识别跨日，令气泡和总览及时切换今日用量。
+    else if (this.summaryDay && this.summaryRevision != null) this.scheduleSummary(this.dataRevision);
     this.publish();
   }
   // 独立的只读 Worker 与所有实例共用，崩溃重启仍沿用本次应用启动时间和主进程去重记录。
@@ -513,27 +543,34 @@ export class Monitor extends EventEmitter {
     if (m.type === 'indexed') {
       this.indexedAt = m.at;
       this.dataRevision = m.revision;
-      const today = dayKey(Date.now(), this.settings.timezone);
-      // 空闲扫描不重复汇总全部历史；跨日、价格或时区变化仍会更新。
-      if (m.revision === undefined || m.revision !== this.summaryRevision || today !== this.summaryDay) {
-        this.summaryRevision = m.revision;
-        this.summaryDay = today;
-        this.summaryPromise = (this.summaryPromise || Promise.resolve()).then(() => this.updateSummary());
-      }
+      this.scheduleSummary(m.revision);
     }
     this.publish();
+  }
+  // 空闲扫描不重复汇总全部历史，跨日和统计口径变化则顺序重算。
+  scheduleSummary(revision) {
+    const today = dayKey(Date.now(), this.timezone);
+    if (revision !== undefined && revision === this.summaryRevision && today === this.summaryDay) return;
+    this.summaryRevision = revision;
+    this.summaryDay = today;
+    this.summaryPromise = (this.summaryPromise || Promise.resolve()).then(() => this.updateSummary());
   }
   // 汇总按应用设定的时区取本地今天，预算提醒与页面一致。
   async updateSummary() {
     try {
-      this.summary = await this.request('report', {});
-      const today = dayKey(Date.now(), this.settings.timezone);
-      this.today = await this.request('report', {
+      const timezone = this.timezone;
+      const today = dayKey(Date.now(), timezone);
+      const summary = await this.request('report', {});
+      const daily = await this.request('report', {
         filter: {
-          from: midnight(today, this.settings.timezone),
-          to: midnight(nextDay(today), this.settings.timezone),
+          from: midnight(today, timezone),
+          to: midnight(nextDay(today), timezone),
         },
       });
+      // 放弃中途切换时区的结果，避免发送上一时区的预算提醒。
+      if (timezone !== this.timezone || today !== dayKey(Date.now(), timezone)) return;
+      this.summary = summary;
+      this.today = daily;
       this.indexError = null;
       for (const instance of this.instances) {
         const usage = this.today.threads.filter((t) => t.home === instance.id),
@@ -653,6 +690,7 @@ export class Monitor extends EventEmitter {
     const now = Date.now();
     return {
       settings: this.settings,
+      systemZone: this.systemZone,
       ...this.capabilities,
       instances: this.instances.map((i) => {
         const r = this.readings.get(i.id) || {},
@@ -719,23 +757,24 @@ export class Monitor extends EventEmitter {
     if (saved.locale !== previous.locale) this.emit('locale', saved.locale);
     if (saved.taskCheckSeconds !== previous.taskCheckSeconds) this.configureTaskWorker();
     if (!saved.subagentNotifications) this.subagentTaskNotices.length = 0;
-    // 桌宠开关单独保存在位置文件，表单值不变或只改显示选项时无需重新发现实例和扫描账本。
-    const independent = ['taskCheckSeconds', 'subagentNotifications', 'snowEnabled', 'snowSpeed', 'snowStyle',
-      'locale', 'dashboardTheme', 'showProFiveHourQuota', 'bubbleSeconds', 'pinnedBubble', 'bubbleTemplate'];
-    if (refreshUsage && Object.keys(saved).some(key => !independent.includes(key) && !isDeepStrictEqual(previous[key], saved[key]))) {
-      // 修改预算等偏好后重新评估提醒，即使日志本身没有新增也要生效。
-      this.summaryRevision = null;
+    // 只有扫描周期变动时才重置计时器，换装和调整显示偏好都不打断扫描。
+    if (refreshUsage && saved.scanSeconds !== previous.scanSeconds) {
       clearInterval(this.scanTimer);
       this.scanTimer = setInterval(() => {
         if (!this.scanning) this.worker.postMessage({ type: 'scan' });
       }, this.settings.scanSeconds * 1000);
-      this.worker.postMessage({
-        type: 'configure',
-        instances: this.instances.map(({ id, home }) => ({ id, home })),
-        settings: this.settings,
-      });
+    }
+    // 已在读取的目录使用旧设置，不能让它代替本次保存后的发现。
+    const previousInstances = this.instances;
+    if (refreshUsage && instanceSettingsChanged(previous, saved)) {
+      if (this.discoveryPromise) await this.discoveryPromise;
       await this.discover();
     }
+    // 新目录的 configure 消息已带最新偏好，避免再按旧目录安排一次扫描。
+    const remapped = homesChanged(previousInstances, this.instances);
+    if (refreshUsage && !remapped && ['timezone', 'prices', 'tokenBudget', 'costBudget', 'retentionDays'].some(
+      key => !isDeepStrictEqual(previous[key], saved[key]),
+    )) this.configureLedger(previous.retentionDays !== saved.retentionDays);
     this.publish();
     return this.settings;
   }

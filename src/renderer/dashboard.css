@@ -1423,6 +1423,25 @@ input[type='range']::-webkit-slider-thumb {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.select-popup:has(.select-search) {
+  scroll-padding-top: calc(var(--control-height) + 8px);
+}
+.select-search {
+  position: sticky;
+  top: 0;
+  margin-bottom: 4px;
+  z-index: 1;
+  box-shadow: 0 -5px 0 5px var(--surface-raised);
+}
+.select-empty {
+  padding: 12px 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+#timezone-list .option-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .select-option {
   display: flex;
   align-items: center;

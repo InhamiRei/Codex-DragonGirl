@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dialogueLine } from '../src/shared/dialogue.js';
 import { dayKey, midnight } from '../src/shared/time.js';
-const root = fileURLToPath(new URL('../', import.meta.url)),
+const root = path.resolve(fileURLToPath(new URL('../', import.meta.url))),
   temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-app-')),
   user = path.join(temp, 'user'),
   data = path.join(temp, 'data');
@@ -23,6 +23,8 @@ await fs.writeFile(
   path.join(data, 'settings.json'),
   JSON.stringify({
     locale: 'zh-CN',
+    // 重置日历基准按北京时间构造，测试机位于其它时区时也要核对同一个自然日。
+    timezone: 'Asia/Shanghai',
     bubbleTemplate: '{实例} · {套餐}\n{额度}\n今日 {今日用量} 词元 · {任务状态}',
     // 加入隐藏目录和自定义价格，覆盖有数据时才显示的操作。
     hiddenHomes: [path.join(user, 'hidden-instance')],
@@ -113,6 +115,63 @@ async function choose(selector, choice) {
   assert.equal(await popup.isVisible(), false);
 }
 
+// 验证旧配置、搜索键盘操作、空结果、切换设置、落盘以及按所选时区导出。
+async function verifyTimeZone() {
+  const trigger = page.locator('[data-select="timezone"]');
+  const select = page.locator('#timezone');
+  const search = page.locator('.select-search');
+  assert.equal(await select.inputValue(), 'Asia/Shanghai');
+  const zones = await select.locator('option').evaluateAll(items => items.map(item => item.value));
+  assert.deepEqual(zones.slice(0, 6), ['system', 'Asia/Shanghai', 'UTC', 'Asia/Tokyo', 'America/Los_Angeles', 'Europe/London']);
+  assert.equal(new Set(zones).size, zones.length);
+  assert.ok(zones.length > 350);
+  await trigger.click();
+  await search.fill('no-such-zone');
+  assert.ok(await page.locator('.select-empty').isVisible());
+  await search.press('Enter');
+  assert.equal(await select.inputValue(), 'Asia/Shanghai');
+  await search.press('Escape');
+  assert.ok(await search.isHidden());
+  await trigger.click();
+  await search.fill('new york');
+  await search.press('Enter');
+  assert.equal(await select.inputValue(), 'America/New_York');
+  await page.locator('#cancel-settings').click();
+  assert.equal(await select.inputValue(), 'Asia/Shanghai');
+  await trigger.click();
+  await search.fill('Pacific/Chatham');
+  await page.locator('#timezone-list [data-value="Pacific/Chatham"]').click();
+  await page.locator('[data-settings-tab="appearance"]').click();
+  await choose('#dragon-frame-rate', 'eco');
+  await page.locator('#save-settings').click();
+  await until(async () => await page.locator('#dirty-hint').getAttribute('data-dirty') === 'false', '时区和动画偏好未保存');
+  const settings = JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8'));
+  assert.equal(settings.timezone, 'Pacific/Chatham');
+  assert.equal(settings.dragonFrameRate, 'eco');
+  await page.locator('[data-tab="usage"]').click();
+  const file = path.join(temp, 'zone.json');
+  // 保留真实导出逻辑，保存框只返回隔离目录内的路径。
+  await application.evaluate(({ dialog }, filePath) => {
+    const original = dialog.showSaveDialog;
+    dialog.showSaveDialog = async () => {
+      dialog.showSaveDialog = original;
+      return { canceled: false, filePath };
+    };
+  }, file);
+  await page.locator('#export-json').click();
+  await until(async () => (await fs.stat(file).catch(() => null))?.size > 0, '时区切换后的账本导出失败');
+  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).timezone, 'Pacific/Chatham');
+  await page.locator('[data-tab="settings"]').click();
+  await page.locator('[data-settings-tab="statistics"]').click();
+  await trigger.click();
+  await page.locator('#timezone-list [data-value="system"]').click();
+  await page.locator('#save-settings').click();
+  await until(async () => await page.locator('#dirty-hint').getAttribute('data-dirty') === 'false', '自动时区未保存');
+  assert.equal(JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8')).timezone, 'system');
+  const zone = await application.evaluate(() => globalThis.__dragonGirlApp.monitor.timezone);
+  assert.ok((await trigger.textContent()).includes(zone));
+}
+
 // 用「导出设置」实测的左边缘核对各分类按钮，双按钮行以整组首个按钮为准。
 async function verifySettingsActionColumn(width) {
   await page.locator('[data-settings-tab="data"]').click();
@@ -138,6 +197,19 @@ async function verifySettingsActionColumn(width) {
   }
 }
 
+// setSize 调整的是含原生边框的外框，页面视口需与实际内容区比较。
+async function resizeDashboard(size) {
+  const { outer, content } = await application.evaluate((_, size) => {
+    const window = globalThis.__dragonGirlApp.dashboard.window;
+    window.setSize(...size);
+    return { outer: window.getSize(), content: window.getContentSize() };
+  }, size);
+  assert.ok(outer.every((value, i) => Math.abs(value - size[i]) < 4), '管理窗口未调整到验收尺寸');
+  await until(() => page.evaluate(([width, height]) => innerWidth === width && innerHeight === height, content),
+    '管理页视口与原生窗口内容区不一致');
+  return content;
+}
+
 // 在宽窄窗口中检查导航、设置行与弹层，覆盖用户反馈的对齐和定位问题。
 async function verifyLayout() {
   await page.locator('.main-nav [data-tab="settings"]').click();
@@ -146,14 +218,7 @@ async function verifyLayout() {
     [1160, 820],
     [1440, 900],
   ]) {
-    await application.evaluate(
-      (_, size) => globalThis.__dragonGirlApp.dashboard.window.setSize(...size),
-      size,
-    );
-    await until(
-      () => page.evaluate((width) => Math.abs(window.innerWidth - width) < 4, size[0]),
-      '窗口没有调整到验收尺寸',
-    );
+    await resizeDashboard(size);
     await verifySettingsActionColumn(size[0]);
     await page.locator('[data-settings-tab="appearance"]').click();
     const geometry = await page.evaluate(() => {
@@ -310,22 +375,18 @@ async function verifyAccountHeader() {
 async function verifyAccountHeaderWidths() {
   const first = page.locator('.account').first().locator('.reset-credits'), tooltip = page.locator('#chart-tooltip');
   for (const size of [[880, 660], [1160, 820], [1440, 900]]) {
-    await application.evaluate((_, size) => {
-      const window = globalThis.__dragonGirlApp.dashboard.window;
-      window.setSize(...size);
-      window.focus();
-    }, size);
-    await until(() => page.evaluate((width) => Math.abs(innerWidth - width) < 4, size[0]), '账户卡片窗口未调整');
+    const [width, height] = await resizeDashboard(size);
+    await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.focus());
     await page.evaluate(() => { document.getElementById('content-scroll').scrollTop = 0; });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('.account-head, .account-meta')].some((element) => element.scrollWidth > element.clientWidth + 1)), false, '账户卡片顶部信息出现横向溢出');
-    await page.mouse.move(size[0] - 20, 40);
+    await page.mouse.move(width - 20, 40);
     await hoverHint(first, '调整窗口后重置卡悬停未显示详情');
     const bounds = await tooltip.boundingBox();
-    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size[0] && bounds.y + bounds.height <= size[1], '重置卡提示超出窗口');
+    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height, '重置卡提示超出窗口');
     if (size[0] === 880)
       await page.screenshot({ animations: 'disabled', path: path.join(root, '.artifacts/accounts-header-narrow.png') });
-    await page.mouse.move(size[0] - 20, 40);
+    await page.mouse.move(width - 20, 40);
   }
   await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.setSize(1160, 820));
 }
@@ -351,13 +412,18 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 `, { mode: 0o755 });
   for (const [index, home] of homes.entries())
     await fs.writeFile(path.join(home, 'fixture.json'), JSON.stringify({ fail: index === 3 }));
-  await application.evaluate((_, appPath) => {
+  await application.evaluate((_, { appPath, node, executable }) => {
     const m = globalThis.__dragonGirlApp.monitor;
     clearInterval(m.scanTimer);
+    // Windows 不执行脚本首行的解释器声明。显式运行临时脚本，避免回退到机器上的 CLI。
+    if (node) {
+      const read = m.accountReader;
+      m.accountReader = (home, options) => read(home, { ...options, executable: node, prefixArgs: [executable] });
+    }
     m.processes = m.instances.map((i) => ({ home: i.home, pid: 9000, appPath, windows: [] }));
     const limited = m.instances.at(-1);
     m.readings.set(limited.id, { ...m.readings.get(limited.id), error: '查询被限流，稍后自动重试', attemptedAt: Date.now(), retryMs: 300000 });
-  }, fixtureApp);
+  }, { appPath: fixtureApp, node: process.platform === 'win32' ? process.execPath : null, executable });
   // 新增四十个会话，其中最后一个位于第三页，用于验证跨页搜索和尾页边界。
   for (let index = 0; index < 40; index++) {
     const timestamp = new Date(Date.UTC(2026, 0, 1 + index * 7, 2)).toISOString();
@@ -416,8 +482,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   assert.match(await page.locator('#activity-summary').textContent(), /按周累计/);
   await page.locator('[data-activity-mode="daily"]').click();
   for (const size of [[880, 660], [1160, 820], [1440, 900]]) {
-    await application.evaluate((_, size) => globalThis.__dragonGirlApp.dashboard.window.setSize(...size), size);
-    await until(() => page.evaluate((width) => Math.abs(innerWidth - width) < 4, size[0]), '账本验收窗口未调整');
+    await resizeDashboard(size);
     assert.equal(await page.evaluate(() => {
       const el = document.getElementById('content-scroll');
       return el.scrollWidth > el.clientWidth + 1;
@@ -1407,8 +1472,7 @@ async function verifyDashboard() {
         .then((n) => n === 5),
     '全部会话筛选未恢复',
   );
-  await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.setSize(880, 660));
-  await until(() => page.evaluate(() => Math.abs(innerWidth - 880) < 4), '窄窗口未就绪');
+  await resizeDashboard([880, 660]);
   assert.equal(
     await page.evaluate(() =>
       [...document.querySelectorAll('#usage-metrics .metric-value')].some(
@@ -1418,8 +1482,7 @@ async function verifyDashboard() {
     false,
     '窄窗口中的指标文字溢出',
   );
-  await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.setSize(1160, 820));
-  await until(() => page.evaluate(() => Math.abs(innerWidth - 1160) < 4), '默认窗口未恢复');
+  await resizeDashboard([1160, 820]);
   await page.screenshot({ animations: 'disabled', path: path.join(root, '.artifacts/usage.png') });
   await verifyUsageRefresh();
   await page.locator('.main-nav [data-tab="settings"]').click();
@@ -1435,6 +1498,7 @@ async function verifyDashboard() {
     animations: 'disabled',
     path: path.join(root, '.artifacts/model-prices.png'),
   });
+  await verifyTimeZone();
   assert.equal(await page.locator('.main-nav button').count(), dashboardTabs.length);
   assert.doesNotMatch(
     await page.locator('body').innerText(),
@@ -1459,6 +1523,7 @@ async function verifyDashboard() {
         pagedThreads: 45,
         checks: [
           '侧栏显示实际应用版本号',
+          '保留原时区、全球时区搜索和取消、自动时区、账本导出与动画帧率保存',
           '通栏日历与 X 跳转、来源统计原值、双语公告、刷新和缺失状态、桌面提醒设置',
           'Plus、Pro 100、Pro 200、Pro 500 原名与未知套餐保留',
           '重置卡悬停与键盘明细、轻微滚动和后台刷新保持、滚出视区收起',
