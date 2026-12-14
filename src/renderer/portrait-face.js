@@ -7,9 +7,10 @@ const ACTIONS = { happy: 2200, sad: 3200 };
 
 export class PortraitFace {
   // 每次选中角色才使用它的脸部标定，画布和表情都延迟到需要时加载。
-  constructor(character, onPose, artwork) {
+  constructor(character, onPose, artwork, material = 'original') {
     this.character = character;
     this.artwork = artwork;
+    this.material = material;
     this.frameKey = artwork.id + 'Frame';
     this.expressionKey = artwork.id + 'Expression';
     this.motion = new PortraitMotion(onPose, artwork);
@@ -29,7 +30,7 @@ export class PortraitFace {
     this.view = { image, model, pose, reducedMotion, pressed };
     const visible = model.visible !== false && !document.hidden && !pressed;
     this.allowed = visible && settings.expressionsEnabled !== false;
-    this.ready = visible && image.src === this.artwork.asset
+    this.ready = visible && (image.src === this.artwork.asset || image.dataset.asset === this.artwork.asset)
       && image.naturalWidth === this.artwork.width && image.naturalHeight === this.artwork.height;
     if (!this.allowed) {
       this.pending = null;
@@ -54,7 +55,7 @@ export class PortraitFace {
     if (needBlink) names.push('half', 'closed');
     if (needActions) names.push('happy', 'sad');
     for (const name of names) this.frames.set(name, null);
-    loadPortraitFrames(this.artwork, names).then((frames) => {
+    loadPortraitFrames(this.artwork, names, this.material).then((frames) => {
       if (this.destroyed) return;
       for (const [name, layer] of frames) this.frames.set(name, layer);
       if (this.frames.get(this.pending)) this.play(this.pending);
@@ -88,12 +89,12 @@ export class PortraitFace {
     this.eyes.configure(image, { ...model, appearance }, pose, reducedMotion, pressed);
   }
 
-  // 切换眼皮并告诉视线控制器是否遮住瞳孔。康娜的半闭眼仍露出当前朝向的虹膜。
+  // 仅康娜原版半闭眼使用跟随中的虹膜，其余半闭帧已包含对应画风的瞳孔。
   paintBlink(amount) {
     if (this.action) return true;
     const frame = amount >= 0.82 ? 'closed' : amount >= 0.15 ? 'half' : null;
     this.showFrame(frame);
-    return this.artwork.blinkOverGaze ? frame === 'closed' : amount > 0;
+    return this.material === 'original' && this.artwork.blinkOverGaze ? frame === 'closed' : amount > 0;
   }
 
   // 一次只显示一张表情帧，按同一坐标跟随角色缩放或镜像。

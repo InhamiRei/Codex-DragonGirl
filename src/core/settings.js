@@ -6,7 +6,7 @@ import path from 'node:path';
 import { characterById } from '../shared/characters.js';
 import { DEFAULT_DRAGON_EYE_COLOR, dragonHairstyle, dragonOutfit, parseDragonEyeColor } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
-import { normalizeWhiteArtStyle } from '../shared/white-art-style.js';
+import { ART_STYLE_KEYS, normalizeArtStyle } from '../shared/art-styles.js';
 import { maroOutfit } from '../shared/maro-outfits.js';
 import { desktopCapabilities } from './platform.js';
 import { DEFAULT_DASHBOARD_THEME, normalizeDashboardTheme } from '../shared/dashboard-theme.js';
@@ -69,7 +69,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maroOutfitId: maroOutfit().id,
   dragonHairstyleId: dragonHairstyle().id,
   dragonOutfitId: dragonOutfit().id,
-  whiteArtStyle: 'original',
+  // 初次选择每个角色时都显示原版，不继承其它角色的偏好。
+  ...Object.fromEntries(Object.values(ART_STYLE_KEYS).map((key) => [key, 'original'])),
   dragonEyeId: 'purple',
   dragonEyeColor: DEFAULT_DRAGON_EYE_COLOR,
   manualHomes: [],
@@ -177,7 +178,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
   // 两个部件独立校验，旧版用户保留已选发型并穿原版白衣。
   d.dragonHairstyleId = dragonHairstyle(v.dragonHairstyleId).id;
   d.dragonOutfitId = dragonOutfit(v.dragonOutfitId).id;
-  d.whiteArtStyle = normalizeWhiteArtStyle(v.whiteArtStyle);
+  for (const key of Object.values(ART_STYLE_KEYS)) d[key] = normalizeArtStyle(v[key]);
   const legacyEyeColor = LEGACY_DRAGON_EYE_COLORS.get(v.dragonEyeId);
   const eyeColor = legacyEyeColor ?? parseDragonEyeColor(v.dragonEyeColor);
   d.dragonEyeColor = eyeColor ?? DEFAULT_DRAGON_EYE_COLOR;

@@ -15,12 +15,13 @@ import { completionBubble, planLabel, instanceLabel, quotaAvailableWindows, quot
 import { Companion, companionAppearance } from './companion.js';
 import { followWindowFrame, followProcess } from '../shared/follow-window.js';
 import { clamp } from '../shared/geometry.js';
+import { COMPANION_SWITCHES } from '../shared/state.js';
 import { recoverWindowRenderer } from './window-recovery.js';
 import { AccountTests } from '../core/account-tests.js';
 import { extractTestHtml } from '../shared/account-tests.js';
 import { CHARACTERS } from '../shared/characters.js';
+import { ART_STYLE_KEYS } from '../shared/art-styles.js';
 import { DRAGON_GEAR, parseDragonEyeColor } from '../shared/dragon-gear.js';
-import { WHITE_ART_STYLES } from '../shared/white-art-style.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { findMaroOutfit } from '../shared/maro-outfits.js';
 import { resolveDashboardTheme } from '../shared/dashboard-theme.js';
@@ -416,7 +417,7 @@ export class Dashboard {
         pet.followPID = process.pid;
         this.pets.set(process.pid, pet);
         // 附属角色只完成一半加载时回收已创建的窗口，下次同步仍可重新创建该实例。
-        try { await pet.start(); }
+        try { await pet.start(this.primary.state); }
         catch (error) { this.pets.delete(process.pid); await pet.stop(); throw error; }
       }
     if (this.stopping || this.monitor.stopped) return;
@@ -442,28 +443,25 @@ export class Dashboard {
   }
 
   // 只允许装备清单中的选项；固定部件无需写入设置。
-  async selectDragonGear({ slotId, itemId, color } = {}) {
-    // 仅接受内置龙娘穿白衣时的画风请求，拒绝切换角色后迟到的操作。
-    if (slotId === 'white-art') {
-      if (!WHITE_ART_STYLES.includes(itemId)) throw new Error(t('dashboard.dragongirl-accessory-not-found'));
-      const settings = await this.monitor.saveSettings((current) => {
-        if (current.characterId !== 'dragon' || current.characterAsset || current.dragonOutfitId !== 'white')
-          throw new Error(t('dashboard.dragongirl-accessory-not-found'));
-        return { ...current, whiteArtStyle: itemId };
-      }, { refreshUsage: false });
-      await this.updatePets();
-      return settings;
-    }
+  async selectDragonGear({ slotId, itemId, color, characterId = 'dragon' } = {}) {
     const slot = DRAGON_GEAR.find(({ id }) => id === slotId);
     const item = slot?.choices.find(({ id }) => id === itemId);
-    if (!slot?.setting || !item) throw new Error(t('dashboard.dragongirl-accessory-not-found'));
-    const change = { [slot.setting]: item.id };
+    // 画风与其它装备共用提交顺序，旧版不带角色编号的画风请求只作用于龙娘。
+    const style = slotId === 'white-art';
+    if (!slot?.setting || !item || (style ? !Object.hasOwn(ART_STYLE_KEYS, characterId) : characterId !== 'dragon'))
+      throw new Error(t(style ? 'dashboard.art-style-unavailable' : 'dashboard.dragongirl-accessory-not-found'));
+    const change = { [style ? ART_STYLE_KEYS[characterId] : slot.setting]: item.id };
     if (slotId === 'eyes' && itemId === 'custom') {
       const picked = parseDragonEyeColor(color);
       if (!picked) throw new Error(t('dashboard.enter-a-six-digit-hexadecimal-eye-color'));
       change.dragonEyeColor = picked;
     }
-    const settings = await this.monitor.saveSettings((current) => ({ ...current, ...change }), { refreshUsage: false });
+    const settings = await this.monitor.saveSettings((current) => {
+      // 以实际写入时的角色为准，拒绝切换角色或导入自定义图后迟到的画风请求。
+      if (style && (current.characterId !== characterId || current.characterAsset))
+        throw new Error(t('dashboard.art-style-unavailable'));
+      return { ...current, ...change };
+    }, { refreshUsage: false });
     await this.updatePets();
     return settings;
   }
@@ -721,7 +719,7 @@ export class Dashboard {
             maroOutfitId: current.maroOutfitId,
             dragonHairstyleId: current.dragonHairstyleId,
             dragonOutfitId: current.dragonOutfitId,
-            whiteArtStyle: current.whiteArtStyle,
+            ...Object.fromEntries(Object.values(ART_STYLE_KEYS).map(key => [key, current[key]])),
             dragonEyeId: current.dragonEyeId,
             dragonEyeColor: current.dragonEyeColor,
           }));
@@ -730,15 +728,26 @@ export class Dashboard {
         : persist(value);
     }
     if (command === 'appearance') {
-      // 相同的值无需重算角色位置、停止手势或写入位置文件。
-      if (Number.isFinite(value?.scale))
-        for (const pet of [this.primary, ...this.pets.values()])
-          if (pet.state.scale !== value.scale) pet.setScale(value.scale);
-      if (typeof value?.snapEnabled === 'boolean' && this.primary.state.snapEnabled !== value.snapEnabled) {
-        this.primary.state.snapEnabled = value.snapEnabled;
-        this.primary.persist();
+      // 切换多开模式可能正在加载附属角色，等各自的偏好读完再应用本次改动。
+      await this.petUpdate;
+      const switches = COMPANION_SWITCHES.filter(key => typeof value?.[key] === 'boolean');
+      // 按开关单独记住已应用的全局选择，不扫描或改写暂时关闭的实例目录。
+      const primary = this.primary.state;
+      if (switches.length) primary.sharedSwitches = [...new Set([...(primary.sharedSwitches ?? []), ...switches])];
+      for (const pet of [this.primary, ...this.pets.values()]) {
+        for (const key of switches) {
+          pet.state[key] = value[key];
+          if (key === 'speechEnabled' && !value[key] && pet.bubbleVisible && pet.bubbleKind !== 'prayer') pet.hideBubble();
+        }
+        // 已统一的开关以主偏好为准，只有大小变化才需重算位置并分别写盘。
+        if (Number.isFinite(value?.scale) && pet.state.scale !== value.scale) pet.setScale(value.scale);
+        else if (pet === this.primary && switches.length) pet.persist();
       }
-      return this.primary.state;
+      // 持久化失败时交给表单提示，保留草稿供重试。
+      if (switches.length) await this.primary.store.flush().catch(() => {
+        throw new Error(t('companion.dragongirl-settings-could-not-be-saved-check'));
+      });
+      return primary;
     }
     if (command === 'add-home') {
       const result = await dialog.showOpenDialog(this.window, {

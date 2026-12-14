@@ -1,15 +1,3 @@
-.dragon-white-style:not([hidden]) {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-  margin-top: 16px;
-  color: var(--gear-card-text);
-  font-size: 14px;
-}
-.dragon-white-style .select-control {
-  width: min(13rem, 55%);
-}
 .companion-chooser {
   display: flex;
   flex-wrap: wrap;
@@ -185,6 +173,20 @@
 .dragon-gear-option {
   width: var(--gear-option-width);
   min-height: 88px;
+}
+.dragon-gear-picker[data-art-styles] {
+  scroll-margin-bottom: 12px;
+}
+.dragon-gear-picker[data-art-styles] .dragon-gear-option {
+  flex: 1 1 88px;
+  max-width: var(--gear-option-width);
+}
+.dragon-gear-picker[data-art-styles] .dragon-gear-visual {
+  width: 60px;
+  height: 54px;
+}
+.dragon-gear-visual img.art-preview-sheet {
+  object-fit: cover;
 }
 .dragon-gear-picker[data-outfits] {
   --outfit-page-size: 36px;

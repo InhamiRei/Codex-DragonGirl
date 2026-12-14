@@ -4,8 +4,8 @@ import {
   DRAGON_HAIRSTYLES, DRAGON_OUTFIT_HEM_Y, DRAGON_TEMPLE_RECT, dragonOutfit,
 } from '../shared/dragon-gear.js';
 import { tintIris } from '../shared/dragon-iris.js';
-import { whiteArtStyleFor } from '../shared/white-art-style.js';
-import { loadWhiteEyelids, loadWhitePlate, tintWhiteArtEyes } from './white-art.js';
+import { normalizeArtStyle } from '../shared/art-styles.js';
+import { loadLayer, loadWhiteEyelids, loadWhitePlate, prepareIrisMask, tintWhiteArtEyes } from './white-art.js';
 
 // 分层原画与眼区、表情和命中判定共用一套原生坐标。
 const root = new URL('../../', import.meta.url);
@@ -15,16 +15,6 @@ const PORTRAIT_CACHE_SIZE = 3;
 const portraits = new Map();
 const loadingPortraits = new Map();
 let foreground;
-
-// 解码后要求图层与原画坐标严格对应，避免合成时重采样透明描边。
-async function loadLayer(asset, width = EYE_ARTWORK.width, height = EYE_ARTWORK.height) {
-  const image = new Image();
-  image.src = asset;
-  await image.decode();
-  if (image.naturalWidth !== width || image.naturalHeight !== height)
-    throw new Error(`龙娘图层尺寸应为 ${width} × ${height}：${asset}`);
-  return image;
-}
 
 // 统一创建用于配置、桌宠和动作取样的原生尺寸画布。
 function portraitCanvas() {
@@ -54,33 +44,46 @@ function sharedForeground() {
   return foreground;
 }
 
-// 在发型原画上套用已按龙角、前发和下巴开好遮挡的服饰，供配置、桌宠和动作共同取样。
-export function loadDragonPortrait(asset, outfit = dragonOutfit(), requestedStyle = 'original') {
-  const material = whiteArtStyleFor(outfit.id, requestedStyle);
-  const key = asset + '|' + outfit.id + '|' + material;
+// 色调只影响最后两块虹膜，拖动色盘时复用同一张立绘。默认瞳色无需解析原版虹膜。
+export async function loadDragonPortrait(asset, outfit = dragonOutfit(), requestedStyle = 'original', { preview = false, tone = null } = {}) {
+  const hair = hairstyles.get(asset);
+  if (!hair) throw new Error('未知的龙娘发型地址');
+  const material = normalizeArtStyle(requestedStyle);
+  if (material === 'original') return cachedPortrait(hair, outfit, material, preview);
+  try {
+    const [portrait] = await Promise.all([
+      cachedPortrait(hair, outfit, material, preview), tone === null ? null : prepareIrisMask(),
+    ]);
+    return portrait;
+  } catch (error) {
+    console.warn('画风素材暂不可用，本次显示原画：', error.message);
+    return cachedPortrait(hair, outfit, 'original', preview);
+  }
+}
+
+// 正在解码的请求单独去重，只有成功的画布才进入最近三套缓存。
+function cachedPortrait(hair, outfit, material, preview) {
+  const key = [hair.id, outfit.id, material, preview].join('|');
   const cached = portraits.get(key);
   if (cached) {
     portraits.delete(key);
     portraits.set(key, cached);
-    return Promise.resolve(cached);
+    return cached;
   }
-  const loading = loadingPortraits.get(key);
-  if (loading) return loading;
-  const style = hairstyles.get(asset);
-  if (!style) return Promise.reject(new Error('未知的龙娘发型地址'));
-  // 白衣新画风按发型解码，共用最近三套缓存，失败时恢复同发型原画。
-  if (material !== 'original') {
-    const request = loadWhitePlate(material, style.id).then(canvas => {
-      portraits.set(key, canvas);
-      if (portraits.size > PORTRAIT_CACHE_SIZE) portraits.delete(portraits.keys().next().value);
-      return canvas;
-    }).catch(error => {
-      console.warn('白衣画稿暂不可用，本次显示原画：', error.message);
-      return loadDragonPortrait(asset, outfit);
-    }).finally(() => loadingPortraits.delete(key));
-    loadingPortraits.set(key, request);
-    return request;
-  }
+  if (loadingPortraits.has(key)) return loadingPortraits.get(key);
+  const layers = material === 'original'
+    ? loadOriginalPortrait(hair, outfit, preview) : loadWhitePlate(material, hair.id, outfit, preview);
+  const request = layers.then(canvas => {
+    portraits.set(key, canvas);
+    if (portraits.size > PORTRAIT_CACHE_SIZE) portraits.delete(portraits.keys().next().value);
+    return canvas;
+  }).finally(() => loadingPortraits.delete(key));
+  loadingPortraits.set(key, request);
+  return request;
+}
+
+// 原版衣帽按龙角、前发和下巴开好遮挡，静态配置页无需加载眨眼贴图。
+function loadOriginalPortrait(style, outfit, preview) {
   const artwork = loadLayer(new URL(style.artwork, root).href);
   const [left, top, patchWidth, patchHeight] = DRAGON_TEMPLE_RECT;
   const [shoulderX, shoulderY, shoulderWidth, shoulderHeight] = DRAGON_BODICE_RECT;
@@ -94,12 +97,12 @@ export function loadDragonPortrait(asset, outfit = dragonOutfit(), requestedStyl
     outfit.replacesHairpin ? loadLayer(new URL(style.temple, root).href, patchWidth, patchHeight) : null,
     outfit.replacesBodice ? loadLayer(new URL(style.bodice, root).href, shoulderWidth, shoulderHeight) : null,
     outfit.hat ? loadLayer(new URL(DRAGON_CROWN_MASK, root).href, width, DRAGON_CROWN_HEIGHT) : null,
-    outfit.id === 'white' ? loadWhiteEyelids('original', style.id).catch(error => {
+    !preview && outfit.id === 'white' ? loadWhiteEyelids('original', style.id).catch(error => {
       console.warn('原版白衣眼睑暂不可用，沿用内置眨眼：', error.message);
       return null;
     }) : null,
   ]);
-  const request = layers.then(([rear, front, clothing, hem, temple, bodice, crown, eyelids]) => {
+  return layers.then(([rear, front, clothing, hem, temple, bodice, crown, eyelids]) => {
     const canvas = portraitCanvas();
     const context = canvas.getContext('2d');
     // 耳侧或肩颈需要露出后发时，先恢复前发和耳朵，再从背面补入当前发型。
@@ -140,13 +143,8 @@ export function loadDragonPortrait(asset, outfit = dragonOutfit(), requestedStyl
       context.drawImage(clothing, 0, 0);
     }
     if (eyelids) Object.assign(canvas, eyelids);
-    // 正在解码的请求单独去重，完成后才进入缓存。
-    portraits.set(key, canvas);
-    if (portraits.size > PORTRAIT_CACHE_SIZE) portraits.delete(portraits.keys().next().value);
     return canvas;
-  }).finally(() => loadingPortraits.delete(key));
-  loadingPortraits.set(key, request);
-  return request;
+  });
 }
 
 // 在目标画布的原生尺寸绘制立绘，自选色只重绘两处虹膜区域。
@@ -154,7 +152,7 @@ export function paintDragonPortrait(canvas, image, tone) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0);
-  if (image.dataset?.whiteArtStyle && image.dataset.whiteArtStyle !== 'original') tintWhiteArtEyes(context, tone);
+  if (image.dataset?.artStyle && image.dataset.artStyle !== 'original') tintWhiteArtEyes(context, tone);
   else tintDragonEyes(context, tone);
 }
 

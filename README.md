@@ -20,10 +20,10 @@ DragonGirl is a desktop companion and a **dashboard for Codex quotas and local u
 
 ## Features
 
-- **Desktop companion.** Drag, snap, resize, or flip the character. Transparent areas let clicks pass through. Import a custom character image or tap the built-in companions to interact.
+- **Desktop companion.** Drag, snap, resize, or flip the character. Transparent areas let clicks pass through. Import a custom character image or tap the built-in companions to interact. In **System Settings**, find **Snap to edges** under **Appearance** and **Show bubble on click** under **Bubble**. Turning off **Show bubble on click** also hides task and quota alert bubbles. Changing either switch applies it to all instances, including those you open later.
 - **Four companions.** Choose DragonGirl, Maro, Kokkoro, or Kanna. Start in **Companion Setup**, choose **Switch companion** from the context menu or tray, or select a built-in companion in **System Settings**. DragonGirl's hair ornament opens the same menu. The app remembers your choice through upgrades.
 - **Appearance and outfits.** DragonGirl's six hairstyles work with the GPT white outfit, Halloween and Christmas costumes, Year of the Sheep outfits, and the Plump Fish costume. Hairstyles, outfits, and eye colors save independently and sync to the desktop. The fish hood and the two sheep hats show both horns. The Pine Green Plaid and Midnight Duffle hoods tuck them in. Kokkoro's original accessories can be expanded in Companion Setup.
-- In **Companion Setup**, choose DragonGirl and select **Outfit → GPT white outfit** to reveal the **Art style** selector. All six hairstyles are supported. Switching back to this outfit restores your last style. The styles shown below, left to right across each row, are Original (default), Colored pencil, Layered cardstock, Fluffy wool felt, Fine-knit appliqué, and Cloisonné enamel.
+- In **Companion Setup**, choose a character and click **Art style** in the middle of the left column. Pick a style below the portrait. All six styles work with DragonGirl’s 10 outfits and six hairstyles, Maro’s three outfits, Kokkoro’s original outfit, and Kanna’s four outfits. Each character remembers their style through outfit changes, hairstyle changes, and restarts. The GPT white outfit below shows Original (default), Colored pencil, Layered cardstock, Fluffy wool felt, Fine-knit appliqué, and Cloisonné enamel, in reading order.
 
   ![DragonGirl with loose hair in all six white outfit art styles](assets/readme/white-outfit-art-styles.webp)
 
@@ -192,6 +192,7 @@ npm run test:sad
 npm run test:characters
 npm run test:kanna
 npm run test:dragon-config
+npm run test:art-styles  # Compare every outfit and style with the desktop, including actions and restart checks
 npm run test:accounts
 npm run package:mac
 npm run verify:package
@@ -227,6 +228,6 @@ Playback keeps the original speed and full recording. Only the chosen volume cha
 
 ## Interface languages
 
-By default, DragonGirl follows the system language at startup. It uses Simplified or Traditional Chinese on Chinese-language systems and English elsewhere. To set a language manually, open **System Settings → Appearance**, select an **Interface language**, and save. Your choice applies to the interface, Changelog, companion menus, and bubbles. The available languages are Simplified Chinese, English, Traditional Chinese for Hong Kong and Taiwan, Japanese, and Korean.
+By default, DragonGirl follows the system language at startup. It matches Simplified or Traditional Chinese, Japanese, and Korean, and uses English for other system languages. To set a language manually, open **System Settings → Appearance**, select an **Interface language**, and save. Your choice applies to the interface, Changelog, companion menus, and bubbles. The available languages are Simplified Chinese, English, Traditional Chinese for Hong Kong and Taiwan, Japanese, and Korean.
 
 Each JSON file in `locales/` provides one language. Use its standard language tag as the filename, such as `ja-JP.json`. Set the display `name` and translate `messages`, `releases`, and `dialogues`. Keep keys and placeholders such as `{name}`. The new language appears after restarting the app. Missing entries fall back to Simplified Chinese.

@@ -719,11 +719,10 @@ export class Monitor extends EventEmitter {
     if (saved.locale !== previous.locale) this.emit('locale', saved.locale);
     if (saved.taskCheckSeconds !== previous.taskCheckSeconds) this.configureTaskWorker();
     if (!saved.subagentNotifications) this.subagentTaskNotices.length = 0;
-    // 只改界面或任务提醒时，保存并推送偏好即可，无需重新扫描账本。
-    const independent = ['taskCheckSeconds', 'subagentNotifications', 'snowEnabled', 'snowSpeed', 'snowStyle', 'locale', 'dashboardTheme'];
-    const onlyIndependent = independent.some(key => previous[key] !== saved[key]) &&
-      Object.keys(saved).every(key => independent.includes(key) || isDeepStrictEqual(previous[key], saved[key]));
-    if (refreshUsage && !onlyIndependent) {
+    // 桌宠开关单独保存在位置文件，表单值不变或只改显示选项时无需重新发现实例和扫描账本。
+    const independent = ['taskCheckSeconds', 'subagentNotifications', 'snowEnabled', 'snowSpeed', 'snowStyle',
+      'locale', 'dashboardTheme', 'showProFiveHourQuota', 'bubbleSeconds', 'pinnedBubble', 'bubbleTemplate'];
+    if (refreshUsage && Object.keys(saved).some(key => !independent.includes(key) && !isDeepStrictEqual(previous[key], saved[key]))) {
       // 修改预算等偏好后重新评估提醒，即使日志本身没有新增也要生效。
       this.summaryRevision = null;
       clearInterval(this.scanTimer);

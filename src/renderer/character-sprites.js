@@ -5,6 +5,7 @@ import { spritePalette, spriteColorLookup, applySpritePalette, spriteLandmarks,
 import { MARO_OUTFIT_OFFSETS, maroGroomingPose, maroOutfit } from '../shared/maro-outfits.js';
 import { createMaroEyes } from './maro-eyes.js';
 import { loadMaroOutfitLayer, paintMaroOutfitLayer } from './maro-outfit.js';
+import { paintMaroFace, paintMaroPose } from './maro-art.js';
 
 const ROOT = 'dragon://app/assets/characters/maro/';
 const SIZE = MARO_FRAME_SIZE;
@@ -34,6 +35,40 @@ export class CharacterSprites {
     this.pendingExpression = null;
     this.eyes = createMaroEyes(character);
     this.outfit = maroOutfit();
+    this.artImage = null;
+  }
+
+  // 原版使用逐帧素材，其他材质使用服饰图集。换装不重启正在播放的表情。
+  setArtImage(image) {
+    if (this.artImage === image) return;
+    const switchRenderer = Boolean(this.artImage) !== Boolean(image);
+    this.eyes.reset();
+    if (switchRenderer) {
+      this.cancel();
+      this.releaseHair();
+      this.state = 'idle';
+      this.pendingExpression = null;
+      for (const patch of this.eyes.patches) patch.canvas.remove();
+      this.eyes = createMaroEyes(this.character, image ? amount => this.paintBlink(amount) : undefined);
+      this.canvas.hidden = true;
+      this.portrait.style.visibility = '';
+    }
+    this.artImage = image;
+    this.lastPaint = null;
+    this.blinkPose = null;
+    this.outfitRequest = this.outfitLayers = null;
+    this.outfit = maroOutfit();
+  }
+
+  // 新画风的闭眼帧自带材质，眼皮覆盖瞳孔时暂停额外的视线图层。
+  paintBlink(amount) {
+    if (!this.artImage || this.state !== 'idle') return true;
+    const name = amount >= .82 ? 'closed' : amount >= .15 ? 'half' : null;
+    if (name !== this.blinkPose) {
+      paintMaroFace(this.context, this.artImage, name);
+      this.blinkPose = name;
+    }
+    return Boolean(name);
   }
 
   // 解码前验证每张图的原生尺寸，高清源图和显示画布都保持 1254 像素。
@@ -107,17 +142,23 @@ export class CharacterSprites {
       }
     }
     else context.drawImage(image, 0, 0);
-    const maskCanvas = document.createElement('canvas');
-    maskCanvas.width = maskCanvas.height = 256;
+    return { canvas, pose, pixels: pose === 'idle' ? context.getImageData(0, 0, SIZE, SIZE).data : null,
+      mask: this.frameMask(canvas) };
+  }
+
+  // 所有画风共用小尺寸透明度命中图，复用临时画布避免动作中逐帧分配。
+  frameMask(canvas) {
+    const maskCanvas = this.maskCanvas ??= document.createElement('canvas');
+    if (maskCanvas.width !== 256) maskCanvas.width = maskCanvas.height = 256;
     const maskContext = maskCanvas.getContext('2d', { willReadFrequently: true });
+    maskContext.clearRect(0, 0, 256, 256);
     maskContext.drawImage(canvas, 0, 0, 256, 256);
     const rgba = maskContext.getImageData(0, 0, 256, 256).data;
     const alpha = new Uint8Array(256 * 256);
     for (let index = 0; index < alpha.length; index += 1) alpha[index] = rgba[index * 4 + 3];
     if (!alpha.some((value) => value > 24) || !alpha.some((value) => value === 0))
       throw new Error('麻吕素材缺少真实透明区域');
-    return { canvas, pose, pixels: pose === 'idle' ? context.getImageData(0, 0, SIZE, SIZE).data : null,
-      mask: { width: 256, height: 256, alpha } };
+    return { width: 256, height: 256, alpha };
   }
 
   // 原图共用配色和头部尺寸，轻微低头沿统一轨迹播放；分批解码避免展开三十份原始像素。
@@ -125,15 +166,21 @@ export class CharacterSprites {
     const idle = this.stills.idle;
     const referencePalette = spritePalette(idle.pixels);
     const reference = spriteLandmarks(idle.pixels, SIZE, SIZE);
-    this.hair = new Array(HAIR_FRAMES);
+    const frames = this.hair = new Array(HAIR_FRAMES);
     this.calibration = new Array(HAIR_FRAMES);
-    let next = 0;
+    // 首尾本来就是待机原图，直接复用其校准数据，省去两次整图解码和配色处理。
+    for (const index of [0, HAIR_FRAMES - 1]) {
+      frames[index] = idle;
+      this.calibration[index] = { index, sourceWidth: SIZE, sourceHeight: SIZE, headOffsetY: 0,
+        placement: spriteRegistration(reference, reference, { headOffsetY: 0 }), landmarks: reference };
+    }
+    let next = 1;
     // 每个解码任务完成后让出事件循环，加载过程中菜单仍能记录用户的预览请求。
     const worker = async () => {
-      while (next < HAIR_FRAMES && !this.destroyed) {
+      while (next < HAIR_FRAMES - 1 && frames === this.hair) {
         const index = next++;
         const image = await this.loadImage(MARO_HAIR_ASSETS[index]);
-        if (this.destroyed) return;
+        if (frames !== this.hair) return;
         const { canvas, context, rgba } = this.rawFrame(image);
         const lookup = spriteColorLookup(spritePalette(rgba.data), referencePalette, referencePalette);
         applySpritePalette(rgba.data, lookup);
@@ -143,9 +190,7 @@ export class CharacterSprites {
         const placement = spriteRegistration(reference, landmarks, { headOffsetY });
         this.calibration[index] = { index, sourceWidth: image.naturalWidth, sourceHeight: image.naturalHeight,
           headOffsetY, placement, landmarks };
-        // 首尾直接使用待机原画，进入和退出动作时不会切换脸型、位置或清晰度。
-        this.hair[index] = index === 0 || index === HAIR_FRAMES - 1
-          ? idle : this.makeFrame(canvas, placement, maroGroomingPose(index));
+        frames[index] = this.makeFrame(canvas, placement, maroGroomingPose(index));
         canvas.width = canvas.height = 1;
         image.src = '';
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -157,9 +202,18 @@ export class CharacterSprites {
     if (failure) throw failure.reason;
   }
 
+  // 离开原版麻吕时释放 28 张全幅捋发画布，正在解码的旧帧也会按引用失效。
+  releaseHair() {
+    if (!this.hair) return;
+    for (const frame of this.hair.slice(1, -1)) {
+      if (frame) frame.canvas.width = frame.canvas.height = 1;
+    }
+    this.hair = this.hairLoading = this.calibration = null;
+  }
+
   // 隐藏、切换角色、按压或关闭动画时及时取消任务；过期解码结果不会重新唤醒旧角色。
   configure(model, reducedMotion, pressed, pose = { scaleX: 1, scaleY: 1, angle: 0 }) {
-    if (this.destroyed) return;
+    if (this.destroyed || (!this.enabled && model?.asset !== MARO_ASSET)) return;
     this.model = model;
     this.reducedMotion = reducedMotion;
     this.pressed = pressed;
@@ -170,6 +224,7 @@ export class CharacterSprites {
     if (!this.enabled) {
       this.eyes.reset();
       this.cancel();
+      this.releaseHair();
       this.state = 'idle';
       this.canvas.hidden = true;
       this.portrait.style.visibility = '';
@@ -182,8 +237,12 @@ export class CharacterSprites {
       this.onMask(null);
       return;
     }
-    this.configureOutfit();
-    if (!this.loaded) {
+    if (!this.artImage) {
+      this.configureOutfit();
+      // 在等待衣料时换回原版或已缓存的衣服，不会再有异步回调唤醒预览。
+      if (this.loaded) this.resumeHair();
+    }
+    if (!this.loaded && !this.artImage) {
       if (!this.preparing) {
         this.preparing = true;
         void this.prepare().then(() => {
@@ -210,20 +269,23 @@ export class CharacterSprites {
     this.scheduleIdle();
   }
 
-  // 所有换装帧到齐后一次提交；加载期间继续显示上一套，正在播放的动作保持进度。
+  // 待机只加载三张常用衣料。首次捋发与原画并行补齐中间帧，换装期间继续显示上一套。
   configureOutfit() {
     const outfit = maroOutfit(this.model.appearance?.settings?.maroOutfitId);
-    if (this.outfitRequest?.outfit === outfit) return;
-    const request = { outfit };
+    const full = Boolean(this.hair);
+    if (this.outfitRequest?.outfit === outfit && this.outfitRequest.full === full) return;
+    const request = { outfit, full };
     this.outfitRequest = request;
-    if (outfit === this.outfit) return;
     if (!outfit.layerDirectory) {
       this.outfit = outfit;
       this.outfitLayers = null;
       return;
     }
-    const poses = Object.keys(MARO_OUTFIT_OFFSETS);
-    void Promise.all(poses.map(async (pose) => [pose, await loadMaroOutfitLayer(outfit, pose)]))
+    const poses = full ? Object.keys(MARO_OUTFIT_OFFSETS) : Object.values(STILL_POSES);
+    const cached = this.outfit === outfit ? this.outfitLayers : null;
+    if (cached?.size === poses.length) return;
+    request.loading = true;
+    void Promise.all(poses.map(async pose => [pose, cached?.get(pose) ?? await loadMaroOutfitLayer(outfit, pose)]))
       .then((layers) => {
         if (this.destroyed || this.outfitRequest !== request) return;
         this.outfit = outfit;
@@ -231,13 +293,54 @@ export class CharacterSprites {
         if (this.loaded) this.paintCurrent();
       })
       .catch((error) => {
-        if (this.outfitRequest === request) console.warn('麻吕服装素材暂不可用：', error.message);
+        if (this.outfitRequest !== request) return;
+        console.warn('麻吕服装素材暂不可用：', error.message);
+        // 不能在捋发中途露出另一套衣服。下次交互再试，原有待机和任务表情仍可用。
+        this.outfitRequest = null;
+        this.pendingExpression = null;
+        this.scheduleIdle();
+      }).finally(() => {
+        request.loading = false;
+        if (this.outfitRequest === request) this.resumeHair();
       });
+  }
+
+  // 原画与衣料都到齐后才响应最后一次捋发请求，迟到的加载不能覆盖更新的任务表情。
+  resumeHair() {
+    if (this.hairLoading || this.outfitRequest?.loading || this.pendingExpression?.name !== 'hair') return;
+    const { source } = this.pendingExpression;
+    this.pendingExpression = null;
+    this.showExpression('hair', { source });
   }
 
   // 应用服饰和普通布局更新都使用同一幅当前帧，完成与失败的停留时间沿用原计时器。
   paintCurrent() {
+    if (this.artImage) {
+      this.paintArt();
+      return;
+    }
     this.paint(this.state === 'hair' ? this.hair[this.hairIndex] : this.stills[this.state]);
+  }
+
+  // 画风立绘在同一画布绘制，只有捋发改变外轮廓时重新采样命中范围。
+  paintArt() {
+    const hair = this.state === 'hair';
+    const key = hair ? this.hairIndex : this.state;
+    if (key !== this.lastPaint) {
+      const wasHair = typeof this.lastPaint === 'number';
+      this.canvas.hidden = false;
+      this.portrait.style.visibility = 'hidden';
+      this.character.dataset.spriteState = this.state;
+      this.character.dataset.outfit = this.artImage.maroArt.outfit.id;
+      if (hair) this.character.dataset.spriteFrame = String(this.hairIndex);
+      else delete this.character.dataset.spriteFrame;
+      this.lastPaint = key;
+      this.blinkPose = null;
+      paintMaroPose(this.context, this.artImage, this.state, this.hairIndex);
+      if (hair) this.onMask(this.frameMask(this.canvas));
+      else if (wasHair) this.onMask(null);
+    }
+    this.syncEyes();
   }
 
   // 主进程发送的全屏鼠标坐标同样传给麻吕，包含窗口外和副屏负坐标。
@@ -248,11 +351,11 @@ export class CharacterSprites {
 
   // 只有睁眼待机使用眼区动画，捋发、完成和失败期间由原画控制表情。
   syncEyes() {
-    if (!this.loaded || !this.enabled || !this.visible || this.state !== 'idle' || this.destroyed) {
+    if ((!this.loaded && !this.artImage) || !this.enabled || !this.visible || this.state !== 'idle' || this.destroyed) {
       this.eyes.reset();
       return;
     }
-    this.eyes.configure(this.idleImage, this.model, this.pose, this.reducedMotion, this.pressed);
+    this.eyes.configure(this.artImage ?? this.idleImage, this.model, this.pose, this.reducedMotion, this.pressed);
     this.eyes.follow(this.point);
   }
 
@@ -266,7 +369,8 @@ export class CharacterSprites {
 
   // 首次出现稍早展示一次，之后采用较长随机间隔；空闲时不维持动画帧循环。
   scheduleIdle() {
-    if (!this.loaded || this.state !== 'idle' || !this.canGroom() || this.idleTimer || this.hairLoading) return;
+    if ((!this.loaded && !this.artImage) || this.state !== 'idle' || !this.canGroom() || this.idleTimer
+      || this.hairLoading || this.pendingExpression) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = 0;
       this.firstIdle = false;
@@ -280,28 +384,34 @@ export class CharacterSprites {
     if (!this.visible || this.model?.appearance?.settings?.expressionsEnabled === false) return true;
     if (name === 'hair' && !this.canGroom(source)) return true;
     if (!['happy', 'sad', 'hair'].includes(name)) return true;
-    if (!this.loaded) {
+    if (!this.loaded && !this.artImage) {
       this.pendingExpression = { name, source };
       return true;
     }
     // 自动触发和连续预览共享一次帧准备，期间仍能正常显示待机与其他表情。
-    if (name === 'hair' && (this.hairLoading || !this.hair)) {
+    if (!this.artImage && name === 'hair') {
+      if (!this.hair) {
+        const loading = this.hairLoading = this.prepareHair();
+        // 按本轮任务校验，旧解码完成时不能夺走新画风的预览。
+        void loading.then(() => {
+          if (this.hairLoading !== loading) return;
+          this.hairLoading = null;
+          this.resumeHair();
+          this.scheduleIdle();
+        }).catch(error => {
+          if (this.hairLoading !== loading) return;
+          this.releaseHair();
+          this.pendingExpression = null;
+          this.scheduleIdle();
+          console.warn('麻吕捋发素材暂不可用：', error.message);
+        });
+      }
+      this.configureOutfit();
+    }
+    if (name === 'hair' && (this.hairLoading || this.outfitRequest?.loading)) {
       clearTimeout(this.idleTimer);
       this.idleTimer = 0;
       this.pendingExpression = { name, source };
-      if (!this.hairLoading) {
-        this.hairLoading = this.prepareHair().catch((error) => {
-          this.hair = null;
-          this.calibration = null;
-          console.warn('麻吕捋发素材暂不可用：', error.message);
-        }).then(() => {
-          this.hairLoading = null;
-          const pending = this.pendingExpression;
-          this.pendingExpression = null;
-          if (this.hair && pending?.name === 'hair') this.showExpression(pending.name, { source: pending.source });
-          this.scheduleIdle();
-        });
-      }
       return true;
     }
     this.pendingExpression = null;
@@ -311,16 +421,16 @@ export class CharacterSprites {
       this.hairSource = source === 'preview' ? 'preview' : 'idle';
       this.started = performance.now();
       this.hairIndex = 0;
-      this.paint(this.hair[0]);
+      this.paintCurrent();
       this.frame = requestAnimationFrame((time) => this.animate(time));
     } else {
-      this.paint(this.stills[name]);
+      this.paintCurrent();
       this.expressionTimer = setTimeout(() => this.restore(), name === 'sad' ? 6000 : 2400);
     }
     return true;
   }
 
-  // 按真实时间播放三十帧，不补间、不叠影；一次动作结束即停止请求动画帧。
+  // 各种画风都按真实时间播放三十帧，一次动作结束即停止请求动画帧。
   animate(time) {
     this.frame = 0;
     const elapsed = time - this.started;
@@ -328,8 +438,12 @@ export class CharacterSprites {
       this.restore();
       return;
     }
-    this.hairIndex = hairFrameAt(elapsed);
-    this.paint(this.hair[this.hairIndex]);
+    // 显示器刷新快于原画切帧时，保留当前帧，不重复写入状态和重置眼区。
+    const index = hairFrameAt(elapsed);
+    if (index !== this.hairIndex) {
+      this.hairIndex = index;
+      this.paintCurrent();
+    }
     this.frame = requestAnimationFrame((next) => this.animate(next));
   }
 
@@ -360,7 +474,7 @@ export class CharacterSprites {
   restore() {
     this.cancel();
     this.state = 'idle';
-    if (this.enabled && this.loaded && !this.destroyed) this.paint(this.stills.idle);
+    if (this.enabled && (this.loaded || this.artImage) && !this.destroyed) this.paintCurrent();
     this.scheduleIdle();
   }
 
@@ -380,9 +494,11 @@ export class CharacterSprites {
     this.pendingExpression = null;
     this.outfitRequest = this.outfitLayers = null;
     this.cancel();
-    for (const frame of new Set([...(this.hair || []), ...Object.values(this.stills || {})])) {
+    this.artImage = null;
+    this.releaseHair();
+    for (const frame of Object.values(this.stills || {})) {
       if (frame) frame.canvas.width = frame.canvas.height = 1;
     }
-    this.hair = this.stills = null;
+    this.stills = null;
   }
 }

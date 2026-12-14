@@ -6,6 +6,28 @@ import path from 'node:path';
 import { StateStore } from '../src/main/state-store.js';
 import { DEFAULT_STATE } from '../src/shared/state.js';
 
+// 离线实例无需批量改写旧文件，保存过的全局开关按项生效，位置与缩放不受影响。
+test('重启后只同步在系统设置里改过的开关，保留其余旧版实例偏好', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dragongirl-switches-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const main = new StateStore(path.join(directory, 'preferences.json'));
+  const offline = new StateStore(path.join(directory, 'pets', 'extra', 'preferences.json'));
+  const old = { ...DEFAULT_STATE, scale: 0.75, placement: {
+    displayId: '2', horizontal: { edge: null, ratio: 0.6 }, vertical: { edge: 'end', ratio: 1 },
+  } };
+  const primary = { ...DEFAULT_STATE, scale: 1.5, snapEnabled: false, speechEnabled: false };
+  await offline.save(old);
+  await main.save(primary);
+  assert.deepEqual(await offline.load(await main.load()), old);
+  await main.save({ ...primary, sharedSwitches: ['speechEnabled', 'scale', 'speechEnabled'] });
+  const saved = await main.load();
+  assert.deepEqual(saved.sharedSwitches, ['speechEnabled']);
+  assert.deepEqual(await offline.load(saved), { ...old, speechEnabled: false });
+  await main.save({ ...saved, sharedSwitches: ['speechEnabled', 'snapEnabled'] });
+  assert.deepEqual(await offline.load(await main.load()), { ...old, speechEnabled: false, snapEnabled: false });
+  assert.deepEqual(await offline.load(), old);
+});
+
 // 连续更新与立即退出模拟真实拖动、缩放和关闭的时序。
 test('连续保存串行完成，最后一次设置在重新打开后仍存在', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dragongirl-state-'));

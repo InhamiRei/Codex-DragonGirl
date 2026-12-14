@@ -151,8 +151,17 @@ async function verifyFallSpeed() {
   let reference;
   for (const [speed, multiplier] of [['slow', 1], ['normal', 2], ['fast', 4]]) {
     await save(true, speed, 'dots');
-    await page.clock.runFor(500);
-    const { current, previous, time, previousTime } = await page.evaluate(() => window.snowFrames);
+    // 仅取样时暂停自动走时，避免 tick 和 clearRect 两次读数跨过毫秒边界。
+    // 主动推进十帧后再读最后两帧，跳到暂停点时的首帧不参与测速。
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+    let frames;
+    try {
+      await page.clock.runFor(500);
+      frames = await page.evaluate(() => window.snowFrames);
+    } finally {
+      await page.clock.resume();
+    }
+    const { current, previous, time, previousTime } = frames;
     assert.ok(current.length > 1 && current.length === previous.length);
     const radii = current.map(flake => flake.radius);
     const interval = (time - previousTime) / 1000;

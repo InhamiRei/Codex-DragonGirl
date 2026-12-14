@@ -2,7 +2,7 @@
   "name": "codex-dragongirl",
   "productName": "Codex DragonGirl",
   "desktopName": "dragongirl.desktop",
-  "version": "1.9.7",
+  "version": "1.9.8",
   "author": "Hey、小怪兽",
   "homepage": "https://github.com/InhamiRei/Codex-DragonGirl",
   "repository": {
@@ -53,6 +53,7 @@
     "test:sad": "node scripts/sad-smoke.mjs",
     "test:characters": "node scripts/character-smoke.mjs",
     "test:dragon-config": "node scripts/dragon-config-smoke.mjs",
+    "test:art-styles": "node scripts/art-styles-smoke.mjs",
     "test:character-frames": "node scripts/maro-frame-audit.mjs",
     "test:maro-interaction": "node scripts/maro-interaction-smoke.mjs",
     "test:maro-gaze-pixels": "node scripts/maro-gaze-audit.mjs",

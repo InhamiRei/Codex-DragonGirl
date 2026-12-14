@@ -37,13 +37,15 @@ export function normalizeLocale(value, fallback = SYSTEM_LOCALE) {
   return locale && locale !== SYSTEM_LOCALE && catalogFor(locale) ? locale : fallback;
 }
 
-// Linux 优先读取消息语言环境，其他平台使用系统首选语言；只为中文自动选择地区译文。
+// Linux 优先读取消息语言环境，中文区分地区，日语和韩语使用各自的内置译文。
 export function systemLocaleFor(preferredLanguage, environment = {}) {
   const languageTag = environment.LC_ALL || environment.LC_MESSAGES || environment.LANG || preferredLanguage;
   // 去掉 POSIX 语言环境的编码及修饰符，C 与未识别语言统一选英文。
   const canonical = canonicalLocale(String(languageTag ?? '').trim().split(/[.@]/, 1)[0]);
   if (!canonical) return ENGLISH_LOCALE;
   const { language, script, region } = new Intl.Locale(canonical);
+  if (language === 'ja') return 'ja-JP';
+  if (language === 'ko') return 'ko-KR';
   if (language !== 'zh' && language !== 'yue') return ENGLISH_LOCALE;
   if (script !== 'Hans') {
     if (region === 'HK' || region === 'MO') return 'zh-HK';

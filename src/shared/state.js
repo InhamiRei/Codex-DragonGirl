@@ -9,18 +9,29 @@ export const DEFAULT_STATE = Object.freeze({
   placement: null,
 });
 
-// 只接收明确支持的字段，损坏、过期或手改的配置不会把窗口移到非法位置。
-export function normalizeState(input) {
-  if (!input || input.version !== 1) return structuredClone(DEFAULT_STATE);
-  return {
+// 系统设置中单独保存到桌宠偏好文件的开关。
+export const COMPANION_SWITCHES = Object.freeze(['snapEnabled', 'speechEnabled']);
+
+// 首次升级保留旧开关。主角色只记录用户明确统一过的项目，离线实例下次加载也能同步。
+export function normalizeState(input, primary) {
+  if (input?.version !== 1) input = {};
+  const state = {
     version: 1,
     scale: Number.isFinite(input.scale)
       ? clamp(input.scale, MIN_CHARACTER_SCALE, MAX_CHARACTER_SCALE)
-      : 1,
-    snapEnabled: typeof input.snapEnabled === 'boolean' ? input.snapEnabled : true,
-    speechEnabled: typeof input.speechEnabled === 'boolean' ? input.speechEnabled : true,
+      : DEFAULT_STATE.scale,
     placement: normalizePlacement(input.placement),
   };
+  for (const key of COMPANION_SWITCHES) {
+    const fallback = typeof primary?.[key] === 'boolean' ? primary[key] : DEFAULT_STATE[key];
+    state[key] = typeof input[key] === 'boolean' && !primary?.sharedSwitches?.includes(key) ? input[key] : fallback;
+  }
+  // 只保留有明确布尔值的合法项目，附属角色不复制主角色的同步标记。
+  if (!primary && Array.isArray(input.sharedSwitches)) {
+    const keys = COMPANION_SWITCHES.filter(key => input.sharedSwitches.includes(key) && typeof input[key] === 'boolean');
+    if (keys.length) state.sharedSwitches = keys;
+  }
+  return state;
 }
 
 // 分别校验两个轴，缺少任意一项时回退到默认位置。

@@ -113,7 +113,7 @@ export class SadEyes {
     }
   }
 
-  // 白衣使用当前立绘的眼睑与泪池，其余服饰沿用含泪贴图。
+  // 有独立眼睑的画风使用当前立绘与泪池，其余服饰沿用含泪贴图。
   illuminate(original, amount, elapsed) {
     const { context, width, height, eye, texture } = this;
     texture.data.set(original);

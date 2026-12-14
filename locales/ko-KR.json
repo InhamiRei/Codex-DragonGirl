@@ -195,7 +195,7 @@
     "ui.companion-size": "캐릭터 크기",
     "ui.resize-the-companion-and-keep-the-bubble": "말풍선 글자 크기는 유지하고 캐릭터만 조절합니다.",
     "ui.snap-to-edges": "화면 가장자리에 붙이기",
-    "ui.snap-to-a-nearby-screen-edge-after": "드래그를 마치면 가까운 화면 가장자리에 붙습니다.",
+    "ui.snap-to-a-nearby-screen-edge-after": "드래그를 마치면 가까운 화면 가장자리에 붙습니다. 변경 사항은 모든 인스턴스에 적용됩니다.",
     "ui.auto-facing": "자동 방향 전환",
     "ui.face-inward-after-dragging-in-follow-mode": "드래그를 마치면 안쪽을 바라봅니다. 따라가기 모드에서는 대상 창 위치에 맞춥니다.",
     "ui.flip-manually": "수동 반전",
@@ -262,6 +262,8 @@
     "ui.daily-cost-budget": "일일 비용 예산",
     "ui.notify-when-the-estimated-cost-reaches-this": "추정 비용이 예산에 도달하면 알립니다. 0이면 알림이 꺼집니다.",
     "ui.usd": "USD",
+    "ui.show-bubble-on-click": "클릭하면 말풍선 표시",
+    "ui.show-bubble-on-click-description": "캐릭터를 클릭하면 사용량이 표시됩니다. 끄면 작업 및 할당량 알림 말풍선도 표시되지 않습니다. 변경 사항은 모든 인스턴스에 적용됩니다.",
     "ui.bubble-duration": "말풍선 표시 시간",
     "ui.time-before-the-bubble-dismisses-itself": "말풍선이 자동으로 닫히기까지 걸리는 시간입니다.",
     "ui.keep-bubble-visible": "말풍선 계속 표시",
@@ -656,8 +658,6 @@
     "companion.standard-100": "표준 · 100%",
     "companion.larger-125": "조금 크게 · 125%",
     "companion.large-150": "크게 · 150%",
-    "companion.snap-to-screen-edges": "화면 가장자리에 붙이기",
-    "companion.show-bubble-on-click": "클릭하면 말풍선 표시",
     "companion.return-to-lower-right-corner": "오른쪽 아래로 돌아가기",
     "companion.show-hide-d": "표시/숨기기 ⌘⌥⇧D",
     "companion.show-hide-ctrl-alt-shift-d": "표시/숨기기 Ctrl+Alt+Shift+D",
@@ -671,6 +671,7 @@
     "dashboard.no-quota-data": "한도 데이터 없음",
     "dashboard.working-2": "작업 중",
     "dashboard.waiting-for-an-update": "갱신 대기",
+    "dashboard.art-style-unavailable": "현재 캐릭터에 이 그림체를 적용할 수 없습니다. 다시 선택해 주세요.",
     "dashboard.dragongirl-accessory-not-found": "드래곤걸 장식을 찾을 수 없습니다",
     "dashboard.enter-a-six-digit-hexadecimal-eye-color": "눈 색상을 6자리 16진수로 입력하세요",
     "dashboard.kanna-outfit-not-found": "칸나 의상을 찾을 수 없습니다",
@@ -894,6 +895,12 @@
     "ui.tokens": "토큰"
   },
   "releases": {
+    "1.9.8": [
+      "네 캐릭터의 모든 의상에 그림체 적용",
+      "‘캐릭터 설정’의 왼쪽 가운데에 있는 ‘그림체’를 선택하세요. 드래곤걸의 의상 10벌은 모두 헤어스타일 6종과 조합할 수 있습니다. 그림체는 캐릭터별로 저장되며 옷을 갈아입어도 유지됩니다.",
+      "오른쪽 클릭 메뉴의 두 설정을 ‘시스템 설정’으로 옮겼습니다. ‘화면 가장자리에 붙이기’는 ‘외관’에서, ‘클릭하면 말풍선 표시’는 ‘말풍선’에서 조정할 수 있습니다.",
+      "시스템 언어가 일본어나 한국어이면 해당 언어로 자동 표시됩니다. 직접 선택한 언어가 우선 적용됩니다."
+    ],
     "1.9.7": [
       "새 그림체 5종과 대기 동작 반복",
       "캐릭터 설정에서 드래곤걸에게 GPT 흰옷을 입히면 굵은 색연필, 두꺼운 종이 공예, 보송한 양모 펠트, 촘촘한 니트 아플리케, 유선 칠보를 선택할 수 있습니다. 여섯 가지 머리 모양을 모두 지원하며 기본값은 원본입니다.",

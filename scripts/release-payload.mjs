@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AUDIO_FILES } from '../src/shared/audio-library.js';
 import { CHARACTERS } from '../src/shared/characters.js';
+import { ART_STYLES, artPreviewSheet, artStyleSlot, companionArtFile, dragonArtFile, whiteEyelidBase } from '../src/shared/art-styles.js';
 import { DRAGON_CROWN_MASK, DRAGON_FOREGROUND, DRAGON_GEAR, DRAGON_HAIRSTYLES, DRAGON_OUTFITS, DRAGON_PRAYER_EYES } from '../src/shared/dragon-gear.js';
 import { KANNA_OUTFITS, KANNA_OUTFIT_REGION } from '../src/shared/kanna-outfits.js';
 import { MARO_OUTFITS, MARO_OUTFIT_OFFSETS, maroOutfitLayer } from '../src/shared/maro-outfits.js';
@@ -64,18 +65,76 @@ async function listFiles(root, directory, pattern) {
   return files;
 }
 
+// 每种非默认穿搭都有一张与实际立绘对应的画风预览图集。
+export function* artPreviewSheets() {
+  for (const hair of DRAGON_HAIRSTYLES) {
+    for (const outfit of DRAGON_OUTFITS) {
+      const file = artPreviewSheet('dragon', hair, outfit);
+      if (file) yield file;
+    }
+  }
+  for (const [id, outfits] of [['maro', MARO_OUTFITS], ['kanna', KANNA_OUTFITS]]) {
+    for (const outfit of outfits) {
+      const file = artPreviewSheet(id, null, outfit);
+      if (file) yield file;
+    }
+  }
+}
+
+// 从衣柜清单推导所有换装和表情文件，新增衣服忘记补某种画风时在打包前报错。
+export function* styledArtwork() {
+  const actors = { maro: MARO_OUTFITS, kokkoro: [{ id: 'original' }], kanna: KANNA_OUTFITS };
+  for (const id of Object.keys(actors)) {
+    for (const { icon } of artStyleSlot(id).choices) yield icon;
+  }
+  for (const style of ART_STYLES) {
+    if (style === 'original') continue;
+    for (const { id, overlay } of DRAGON_OUTFITS) if (overlay) yield dragonArtFile(style, id);
+    for (const part of ['temples', 'crown', 'lining']) yield dragonArtFile(style, part);
+    for (const [id, outfits] of Object.entries(actors)) {
+      for (const outfit of outfits) {
+        yield companionArtFile(id, style, outfit.id);
+        if (id === 'maro') yield companionArtFile(id, style, 'groom-' + outfit.id);
+      }
+      for (const frame of ['half', 'closed', 'happy', 'sad']) yield companionArtFile(id, style, frame);
+    }
+  }
+}
+
+// 龙娘的眼睑按前发共用，动作只需要双手和道具，不再收录旧的整幅表情图。
+export function* dragonStyleLayers() {
+  for (const style of ART_STYLES) {
+    const folder = 'assets/characters/white-art/' + style + '/';
+    const bases = new Set();
+    for (const { id } of DRAGON_HAIRSTYLES) {
+      if (style !== 'original') yield folder + id + '.webp';
+      bases.add(whiteEyelidBase(style, id));
+    }
+    for (const base of bases) {
+      yield folder + base + '-blink.webp';
+      yield folder + base + '-clean.webp';
+    }
+    if (style === 'original') continue;
+    if (['pencil', 'papercut', 'wool'].includes(style)) yield folder + 'straight-bangs-forelock.webp';
+    for (const part of ['prayer-hands', 'plate', 'bottle']) yield folder + part + '.webp';
+  }
+}
+
 // 构建和验收共用收录规则。独立桌面版不打包其他系统的原生组件。
 async function releaseFiles(root, nativeExtension) {
-  const folders = await Promise.all(runtimeFolders.map(([folder, pattern]) => listFiles(root, folder, pattern)));
+  const files = (await Promise.all(runtimeFolders.map(([folder, pattern]) => listFiles(root, folder, pattern)))).flat();
   // 安装包必须包含完整立绘、角色头像、分层发型素材以及配置页使用的部件缩略图。
   const gearArtwork = new Set([
     ...CHARACTERS.flatMap(({ image, avatar }) => [image, avatar]),
+    ...styledArtwork(),
+    ...artPreviewSheets(),
+    ...dragonStyleLayers(),
     DRAGON_FOREGROUND,
     DRAGON_PRAYER_EYES,
     DRAGON_CROWN_MASK,
     ...DRAGON_HAIRSTYLES.flatMap(({ image, artwork, temple, bodice }) => [image, artwork, temple, bodice]),
     ...DRAGON_OUTFITS.flatMap(({ overlay, shortHem }) => overlay ? [overlay, shortHem] : []),
-    ...DRAGON_GEAR.flatMap(({ choices }) => choices.map(({ icon }) => icon)),
+    ...DRAGON_GEAR.flatMap(({ icon, choices }) => [icon, ...choices.map((choice) => choice.icon)].filter(Boolean)),
     KANNA_OUTFIT_REGION.mask,
     ...KANNA_OUTFITS.map(({ icon }) => icon),
     ...KANNA_OUTFITS.flatMap(({ image }) => image ? [image] : []),
@@ -84,9 +143,12 @@ async function releaseFiles(root, nativeExtension) {
     ...MARO_OUTFITS.filter(({ layerDirectory }) => layerDirectory).flatMap((outfit) =>
       Object.keys(MARO_OUTFIT_OFFSETS).map((pose) => maroOutfitLayer(outfit, pose))),
   ]);
-  await Promise.all([...gearArtwork].map((file) => fs.access(path.join(root, file))));
+  // 复用实际目录清单，避免重复访问数百个文件，也能在大小写不敏感的系统发现拼写错误。
+  const included = new Set(files);
+  const missing = [...gearArtwork].filter(file => !included.has(path.normalize(file)));
+  if (missing.length) throw new Error('发布包缺少角色素材：' + missing.join(', '));
   return [
-    ...folders.flat(),
+    ...files,
     ...audioFiles.map((name) => path.join('assets/audio', name)),
     ...(nativeExtension === null ? [] : ['dragongirl-native', 'dragongirl-startup']
       .map((name) => path.join('native/bin', name + nativeExtension))),

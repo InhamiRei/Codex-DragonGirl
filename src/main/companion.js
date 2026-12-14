@@ -114,8 +114,8 @@ export class Companion {
   }
 
   // 首次显示要等素材解码和命中图准备完成，避免短暂出现白块或不可操作的角色。
-  async start() {
-    this.state = await this.store.load();
+  async start(primaryState) {
+    this.state = await this.store.load(primaryState);
     const defaultImage = path.join(ROOT, CHARACTERS[0].image);
     // 内置龙娘的尺寸按原画标定，窗口布局可以直接使用。
     const image = nativeImage.createFromPath(isDragonAsset(this.appearance.asset) ? defaultImage : this.appearance.assetPath || defaultImage);
@@ -930,27 +930,6 @@ export class Companion {
           click: () => this.setScale(scale),
         })),
       },
-      {
-        label: t('companion.snap-to-screen-edges'),
-        type: 'checkbox',
-        checked: this.state.snapEnabled,
-        click: (item) => {
-          this.state.snapEnabled = item.checked;
-          this.persist();
-          this.updateMenu();
-        },
-      },
-      {
-        label: t('companion.show-bubble-on-click'),
-        type: 'checkbox',
-        checked: this.state.speechEnabled,
-        click: (item) => {
-          this.state.speechEnabled = item.checked;
-          this.hideBubble();
-          this.persist();
-          this.updateMenu();
-        },
-      },
       { label: t('companion.return-to-lower-right-corner'), click: () => this.resetPosition() },
       { type: 'separator' },
       {
@@ -969,8 +948,7 @@ export class Companion {
   updateMenu() {
     if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
     const key = JSON.stringify([locale, this.instanceName, !!this.delegate, this.visible, this.state.scale,
-      this.state.snapEnabled, this.state.speechEnabled, this.shortcutRegistered,
-      this.appearance.asset, this.appearance.settings?.expressionsEnabled]);
+      this.shortcutRegistered, this.appearance.asset, this.appearance.settings?.expressionsEnabled]);
     if (key === this.menuKey) return;
     this.tray.setContextMenu(this.buildMenu());
     this.menuKey = key;

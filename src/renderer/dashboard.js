@@ -11,6 +11,7 @@ import { SoundEngine } from './audio.js';
 import { dayKey, midnight, nextDay, formatterForZone } from '../shared/time.js';
 import { activityCalendar, activityLevel } from '../shared/activity.js';
 import { CHARACTERS } from '../shared/characters.js';
+import { COMPANION_SWITCHES, DEFAULT_STATE } from '../shared/state.js';
 import { PRICE_DATE } from '../shared/pricing.js';
 import { AccountTestsView } from './account-tests.js';
 import { CompanionConfigView } from './companion-config.js';
@@ -926,10 +927,13 @@ function fillSettings(settings) {
   form.elements.selectedHome.value = draft.selectedHome;
   syncSnowControls(form);
   form.elements.scale.value = appearance?.scale || 1;
-  form.elements.snapEnabled.checked = appearance?.snapEnabled ?? true;
   // 以控件填入的值为草稿基线，保存别的设置时不会把旧的桌宠外观写回。
   form.elements.scale.defaultValue = form.elements.scale.value;
-  form.elements.snapEnabled.defaultChecked = form.elements.snapEnabled.checked;
+  for (const key of COMPANION_SWITCHES) {
+    const field = form.elements[key];
+    field.checked = appearance?.[key] ?? DEFAULT_STATE[key];
+    field.defaultChecked = field.checked;
+  }
   $('#scale-label').textContent = `${Math.round(form.elements.scale.value * 100)}%`;
   $('#permission-status').textContent = state.screenPermission
     ? t('dashboard.window-information-access-granted')
@@ -1188,10 +1192,11 @@ async function start() {
     },
     // 换装独立保存，偏好页里还没提交的表单草稿不随之重置。
     saveGear: async ({ characterId, ...selection }) => {
-      const command = { kanna: 'kanna-outfit', maro: 'maro-outfit' }[characterId];
+      // 非龙娘角色的衣服用自己的换装指令，画风始终携带目标角色走共用装备指令。
+      const command = selection.slotId === 'clothes' && { kanna: 'kanna-outfit', maro: 'maro-outfit' }[characterId];
       state.settings = command
         ? await call(command, selection.itemId)
-        : await call('dragon-equipment', selection);
+        : await call('dragon-equipment', { ...selection, characterId });
       return state.settings;
     },
     toast,
@@ -1314,10 +1319,13 @@ async function start() {
     $('#save-settings').disabled = true;
     try {
       // 只提交表单里真正修改的桌宠字段，避免改主题时重新摆放桌宠。
-      const { scale, snapEnabled } = event.currentTarget.elements;
+      const { elements } = event.currentTarget;
+      const { scale } = elements;
       const changes = {};
       if (scale.value !== scale.defaultValue) changes.scale = scale.valueAsNumber;
-      if (snapEnabled.checked !== snapEnabled.defaultChecked) changes.snapEnabled = snapEnabled.checked;
+      for (const key of COMPANION_SWITCHES) {
+        if (elements[key].checked !== elements[key].defaultChecked) changes[key] = elements[key].checked;
+      }
       const settings = await call(replaceSettings ? 'replace-settings' : 'settings', readDraft());
       if (Object.keys(changes).length) appearance = await call('appearance', changes);
       state.settings = settings;
@@ -1334,6 +1342,8 @@ async function start() {
   action('#cancel-settings', () => fillSettings(state.settings));
   action('#reset-settings', async () => {
     fillSettings(await call('default-settings'));
+    // 只恢复草稿，取消时仍能取回已保存的桌宠开关。
+    for (const key of COMPANION_SWITCHES) $('#settings-form').elements[key].checked = DEFAULT_STATE[key];
     replaceSettings = true;
     markDirty();
     $('#dirty-hint').textContent = t('dashboard.defaults-restored-in-the-draft-save-to');

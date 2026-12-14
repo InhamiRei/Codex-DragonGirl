@@ -21,6 +21,20 @@ export const MARO_EYE_ARTWORK = Object.freeze({
   ],
 });
 
+// 新画风共享原生眼位，眼眶上缘分别绕开左眼外侧和右眼中间的刘海。
+// 固定边界避免把羊毛纤维、暖色皮肤和珐琅金边误认为相连的头发。
+export const MARO_STYLED_EYE_ARTWORK = Object.freeze({
+  ...MARO_EYE_ARTWORK,
+  eyes: [
+    { ...MARO_EYE_ARTWORK.eyes[0],
+      aperture: [[338, 629], [358, 622], [392, 651], [395, 605], [456, 596], [476, 633],
+        [477, 644], [461, 657], [441, 664], [403, 666], [372, 661], [351, 653]] },
+    { ...MARO_EYE_ARTWORK.eyes[1],
+      aperture: [[619, 598], [683, 595], [693, 631], [715, 598], [747, 602], [748, 644],
+        [734, 655], [710, 663], [677, 663], [650, 655], [631, 644]] },
+  ],
+});
+
 // 视线只在眼白内部移动虹膜，眼睑、眼眶和脸部边界的位移严格为零。
 export function maroGazeWeight(x, y, eye) {
   let inside = false, distanceSquared = Infinity;

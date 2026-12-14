@@ -469,12 +469,13 @@
                   <div class="setting-row">
                     <div class="setting-copy">
                       <label for="snap-enabled" data-i18n="ui.snap-to-edges"></label>
-                      <p data-i18n="ui.snap-to-a-nearby-screen-edge-after"></p>
+                      <p id="snap-enabled-hint" data-i18n="ui.snap-to-a-nearby-screen-edge-after"></p>
                     </div>
                     <div class="setting-control">
                       <input
                         id="snap-enabled"
                         name="snapEnabled"
+                        aria-describedby="snap-enabled-hint"
                         type="checkbox"
                         class="switch"
                         role="switch"
@@ -807,6 +808,17 @@
                       >
                     </div>
                   </div>
+                  <!-- 点击气泡与提醒气泡沿用同一个桌宠偏好，保存后一起生效。 -->
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <label for="speech-enabled" data-i18n="ui.show-bubble-on-click"></label>
+                      <p id="speech-enabled-hint" data-i18n="ui.show-bubble-on-click-description"></p>
+                    </div>
+                    <div class="setting-control">
+                      <input id="speech-enabled" name="speechEnabled" type="checkbox" class="switch"
+                        role="switch" aria-describedby="speech-enabled-hint" />
+                    </div>
+                  </div>
                   <div class="setting-row">
                     <div class="setting-copy">
                       <label for="bubble-seconds" data-i18n="ui.bubble-duration"></label>
@@ -1073,10 +1085,6 @@
           </section>
           <section id="dragon-config" class="view" aria-labelledby="title" hidden>
             <div class="companion-chooser" id="companion-chooser" role="group" data-i18n-aria-label="ui.switch-desktop-companion"></div>
-            <div class="dragon-white-style" hidden>
-              <label for="dragon-white-art-style" data-i18n="white-art.label"></label>
-              <select id="dragon-white-art-style"></select>
-            </div>
             <!-- 两组部件卡围绕当前立绘，选项在下方展开。 -->
             <div class="dragon-wardrobe">
               <div class="dragon-equipment" id="dragon-equipment-left" role="group" data-i18n-aria-label="ui.left-accessories"></div>

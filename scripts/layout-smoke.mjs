@@ -9,7 +9,7 @@ import { languageFor, languageOptions } from '../src/core/locales.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-layout-'));
-const binary = process.env.DRAGONGIRL_TEST_BINARY;
+const binary = process.env.DRAGONGIRL_TEST_EXECUTABLE || process.env.DRAGONGIRL_TEST_BINARY;
 const screenshots = process.env.DRAGONGIRL_LAYOUT_SCREENSHOTS;
 const cases = [], errors = [];
 let application;
@@ -176,7 +176,8 @@ async function dashboard(page, locale, width) {
     const choice = chooser.nth(index);
     await choice.click();
     await choice.and(page.locator('[aria-pressed="true"]')).waitFor();
-    for (const slot of ['eyes', 'hair', 'clothes']) {
+    // 画风会使用多语言长名称，和其他部件一起核对换行与按钮边界。
+    for (const slot of ['white-art', 'eyes', 'hair', 'clothes']) {
       const gear = page.locator('.dragon-slot[data-slot="' + slot + '"]');
       if (!await gear.count()) continue;
       await gear.click();
@@ -260,7 +261,10 @@ try {
     const env = { ...process.env, DRAGONGIRL_TEST: '1', DRAGONGIRL_MONITOR_TEST: '1', DRAGONGIRL_DATA_DIR: data, DRAGONGIRL_FIXTURE_HOME: user };
     delete env.ELECTRON_RUN_AS_NODE;
     application = await _electron.launch({ cwd: root, env, ...(binary ? { executablePath: binary, args: [] } : { args: [root] }) });
-    const page = await application.waitForEvent('window', { predicate: (window) => window.url().endsWith('/dashboard.html'), timeout: 16000 });
+    // 快速启动时管理窗口可能已存在，不能错过窗口创建事件。
+    const isDashboard = window => window.url().endsWith('/dashboard.html');
+    const page = application.windows().find(isDashboard)
+      ?? await application.waitForEvent('window', { predicate: isDashboard, timeout: 16000 });
     for (const window of application.windows()) window.on('pageerror', (error) => errors.push(error.message));
     await page.locator('#accounts .account').nth(1).waitFor();
     await fixtureReadings();

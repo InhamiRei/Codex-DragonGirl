@@ -195,7 +195,7 @@
     "ui.companion-size": "Companion size",
     "ui.resize-the-companion-and-keep-the-bubble": "Resize the companion and keep the bubble text at the same size.",
     "ui.snap-to-edges": "Snap to edges",
-    "ui.snap-to-a-nearby-screen-edge-after": "Snap to a nearby screen edge after dragging.",
+    "ui.snap-to-a-nearby-screen-edge-after": "Snap to a nearby screen edge after dragging. Changes apply to all instances.",
     "ui.auto-facing": "Auto-facing",
     "ui.face-inward-after-dragging-in-follow-mode": "Face inward after dragging. In follow mode, the host window determines the direction.",
     "ui.flip-manually": "Flip manually",
@@ -262,6 +262,8 @@
     "ui.daily-cost-budget": "Daily cost budget",
     "ui.notify-when-the-estimated-cost-reaches-this": "Notify when the estimated cost reaches this budget. Enter 0 to disable.",
     "ui.usd": "USD",
+    "ui.show-bubble-on-click": "Show bubble on click",
+    "ui.show-bubble-on-click-description": "Click the companion to see usage. Turning this off also hides task and quota alert bubbles. Changes apply to all instances.",
     "ui.bubble-duration": "Bubble duration",
     "ui.time-before-the-bubble-dismisses-itself": "Time before the bubble dismisses itself.",
     "ui.keep-bubble-visible": "Keep bubble visible",
@@ -656,8 +658,6 @@
     "companion.standard-100": "Standard · 100%",
     "companion.larger-125": "Larger · 125%",
     "companion.large-150": "Large · 150%",
-    "companion.snap-to-screen-edges": "Snap to screen edges",
-    "companion.show-bubble-on-click": "Show bubble on click",
     "companion.return-to-lower-right-corner": "Return to lower-right corner",
     "companion.show-hide-d": "Show / hide: ⌘⌥⇧D",
     "companion.show-hide-ctrl-alt-shift-d": "Show / hide: Ctrl+Alt+Shift+D",
@@ -671,6 +671,7 @@
     "dashboard.no-quota-data": "No quota data",
     "dashboard.working-2": "Working",
     "dashboard.waiting-for-an-update": "Waiting for an update",
+    "dashboard.art-style-unavailable": "This art style is unavailable for the current companion. Please choose again.",
     "dashboard.dragongirl-accessory-not-found": "DragonGirl accessory not found",
     "dashboard.enter-a-six-digit-hexadecimal-eye-color": "Enter a six-digit hexadecimal eye color",
     "dashboard.kanna-outfit-not-found": "Kanna outfit not found",
@@ -894,6 +895,12 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.8": [
+      "Art styles for every outfit on all four characters",
+      "Choose Art style in the left column of Companion Setup. All 10 DragonGirl outfits work with all six hairstyles. Each companion keeps its own style when you change outfits.",
+      "Two context menu switches moved to System Settings. Find Snap to edges under Appearance and Show bubble on click under Bubble.",
+      "The interface now follows Japanese and Korean system languages. Your manual language choice still takes priority."
+    ],
     "1.9.7": [
       "Five new art styles and an idle action cycle",
       "Choose the GPT white outfit in Companion Setup to try Colored pencil, Layered cardstock, Fluffy wool felt, Fine-knit appliqué, and Cloisonné enamel. All six hairstyles work with each style. Original remains the default.",

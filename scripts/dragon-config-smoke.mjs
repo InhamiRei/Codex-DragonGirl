@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
 import { CHARACTERS, DEFAULT_CHARACTER_ASSET, KANNA_ASSET, KOKKORO_ASSET, MARO_ASSET } from '../src/shared/characters.js';
 import { DRAGON_HAIRSTYLES, DRAGON_OUTFITS } from '../src/shared/dragon-gear.js';
-import { WHITE_ART_STYLES } from '../src/shared/white-art-style.js';
+import { t } from '../src/shared/i18n.js';
+import { ART_STYLES, artStyleSlot } from '../src/shared/art-styles.js';
 import { KANNA_OUTFITS } from '../src/shared/kanna-outfits.js';
 import { MARO_OUTFITS } from '../src/shared/maro-outfits.js';
 import { prepareHairstyleActions, verifyHairstyleActions } from './dragon-hairstyle-actions.mjs';
@@ -18,6 +19,7 @@ import { readReleaseVersion } from './release-payload.mjs';
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const hairstyleNames = DRAGON_HAIRSTYLES.map(({ name }) => name);
 const outfitNames = DRAGON_OUTFITS.map(({ name }) => name);
+const artStyleNames = ART_STYLES.map((id) => t('white-art.' + id));
 const companionOutfits = { maro: MARO_OUTFITS, kanna: KANNA_OUTFITS };
 // 原薄荷帽尾超出右角的区域，现在应完整露出所选发型的底图。
 const mintHoodTailArea = [1210, 310, 102, 150];
@@ -34,13 +36,16 @@ const ponytailAsset = 'dragon://app/assets/characters/codex-dragon-girl-ponytail
 // 固定部件各有原版缩略图，连线和预览尺寸按每个角色的原图验证。
 const originalCompanions = [
   { id: 'maro', name: '麻吕', asset: MARO_ASSET, size: [1254, 1254], parts: {
-    tuft: ['翘发', [278, 152]], eyes: ['瞳孔', [440, 620]], hair: ['发型', [843, 272]], clothes: ['服饰', [686, 932]],
+    tuft: ['翘发', [278, 152]], 'white-art': ['画风', [260, 448]], eyes: ['瞳孔', [440, 620]],
+    hair: ['发型', [843, 272]], clothes: ['服饰', [686, 932]],
   } },
   { id: 'kokkoro', name: '可可萝', asset: KOKKORO_ASSET, size: [1299, 1211], parts: {
-    hat: ['兔帽', [309, 275]], eyes: ['瞳孔', [393, 734]], accessory: ['发饰', [1012, 680]], clothes: ['服饰', [641, 1174]],
+    hat: ['兔帽', [309, 275]], 'white-art': ['画风', [196, 534]], eyes: ['瞳孔', [393, 734]],
+    accessory: ['发饰', [1012, 680]], clothes: ['服饰', [641, 1174]],
   } },
   { id: 'kanna', name: '康娜', asset: KANNA_ASSET, size: [1254, 1254], parts: {
-    horns: ['龙角', [265, 287]], eyes: ['瞳孔', [452, 682]], beads: ['发珠', [1005, 999]], clothes: ['服饰', [740, 1164]],
+    horns: ['龙角', [265, 287]], 'white-art': ['画风', [252, 510]], eyes: ['瞳孔', [452, 682]],
+    beads: ['发珠', [1005, 999]], clothes: ['服饰', [740, 1164]],
   } },
 ];
 // 验证实际渲染出的连线、悬停和展开高亮使用所选角色的配色。
@@ -132,7 +137,7 @@ async function verifyAdditionalHairstyles(dashboard, pet, options, tone) {
   return pixels;
 }
 
-// 分别检查固定装备、发型和瞳孔的选项数量及排列顺序。
+// 展开部件卡，检查该组的选项数量及排列顺序。
 async function openGearOptions(page, id, ...names) {
   const slot = page.locator('.dragon-slot[data-slot="' + id + '"]');
   if (await slot.getAttribute('aria-expanded') !== 'true') await slot.click();
@@ -143,42 +148,49 @@ async function openGearOptions(page, id, ...names) {
   return options;
 }
 
-// 通过实际选择器试穿，只有穿白衣时能更换画风。切回白衣时预览和桌宠一起恢复。
+// 在红夹克绵羊与白衣之间切换，确认换装保留材质且迟到的其他角色请求被拒绝。
 async function verifyWhiteArtStyles(page, pet) {
-  const select = page.locator('#dragon-white-art-style');
-  const trigger = page.locator('button[data-select="dragon-white-art-style"]');
+  const trigger = page.locator('#dragon-equipment-left button[data-slot="white-art"]');
   const wardrobe = await openGearOptions(page, 'clothes', ...outfitNames);
   // 使用衣柜的真实服饰按钮，避免绕过显示条件。
   const wear = (id) => wardrobe.getByRole('button', { name: DRAGON_OUTFITS.find(outfit => outfit.id === id).name, exact: true }).click();
-  assert.ok(await trigger.isHidden());
+  assert.ok(await trigger.isVisible());
   await assert.rejects(page.evaluate(() => window.dragonGirl.command('dragon-equipment',
-    { slotId: 'white-art', itemId: 'knit' })), /找不到可切换的龙娘装备/);
+    { characterId: 'maro', slotId: 'white-art', itemId: 'knit' })), /当前角色无法使用这个画风/);
+  await assert.rejects(page.evaluate(() => window.dragonGirl.command('dragon-equipment',
+    { slotId: 'white-art', itemId: '../wool' })), /当前角色无法使用这个画风/);
   await wear('white');
   await trigger.waitFor({ state: 'visible' });
-  assert.equal(await page.locator('label[for="dragon-white-art-style"]').textContent(), '画风');
+  await waitForGearLinks(page);
+  const icon = await trigger.locator('img').getAttribute('src');
+  const options = await openGearOptions(page, 'white-art', ...artStyleNames);
+  const selected = options.locator('button[aria-pressed="true"][data-selected]');
   const digests = new Set();
-  for (const style of WHITE_ART_STYLES) {
-    await trigger.click();
-    const options = page.locator('#dragon-white-art-style-list [role="option"]');
-    assert.deepEqual(await options.evaluateAll(items => items.map(item => item.dataset.value)), WHITE_ART_STYLES);
-    await page.locator('#dragon-white-art-style-list [data-value="' + style + '"]').click();
-    const attrs = '[data-outfit="white"][data-white-art-style="' + style + '"]';
+  for (const [index, style] of ART_STYLES.entries()) {
+    const name = artStyleNames[index];
+    await options.getByRole('button', { name, exact: true }).click();
+    const attrs = '[data-outfit="white"][data-art-style="' + style + '"]';
     const preview = page.locator('#dragon-config-portrait' + attrs);
     const portrait = pet.locator('#portrait' + attrs);
     await preview.waitFor({ state: 'visible' });
     await portrait.waitFor({ state: 'visible' });
+    assert.deepEqual(await selected.allTextContents(), [name]);
+    assert.equal(await trigger.locator('img').getAttribute('src'), icon);
     const digest = await portraitDigest(preview);
     assert.deepEqual(await portraitDigest(portrait), digest, style);
     digests.add(digest.join(','));
   }
-  assert.equal(digests.size, WHITE_ART_STYLES.length);
+  assert.equal(digests.size, ART_STYLES.length);
+  await openGearOptions(page, 'clothes', ...outfitNames);
   await wear('berry-lamb');
-  await pet.locator('#portrait[data-outfit="berry-lamb"][data-white-art-style="original"]').waitFor();
-  await trigger.waitFor({ state: 'hidden' });
+  await pet.locator('#portrait[data-outfit="berry-lamb"][data-art-style="enamel"]').waitFor();
+  await page.locator('#dragon-config-portrait[data-outfit="berry-lamb"][data-art-style="enamel"]').waitFor();
+  assert.ok(await trigger.isVisible());
   await wear('white');
-  await pet.locator('#portrait[data-outfit="white"][data-white-art-style="enamel"]').waitFor();
-  await page.locator('#dragon-config-portrait[data-white-art-style="enamel"]').waitFor();
-  assert.equal(await select.inputValue(), 'enamel');
+  await pet.locator('#portrait[data-outfit="white"][data-art-style="enamel"]').waitFor();
+  await page.locator('#dragon-config-portrait[data-art-style="enamel"]').waitFor();
+  await openGearOptions(page, 'white-art', ...artStyleNames);
+  assert.deepEqual(await selected.allTextContents(), [t('white-art.enamel')]);
 }
 
 // 用衣柜内的 GPT 白衣作尺寸参照，核对节日缩略图从领口到下摆连续、居中且高度相近。
@@ -588,8 +600,10 @@ async function waitForChooserTheme(page, fill) {
   }, fill);
 }
 
-// 以原图坐标检查四条线的起点和终点，窗口缩放后也要指向同一部件。
-async function waitForGearLinks(page, targets = { horns: [385, 235], eyes: [420, 746], hair: [1001, 444], clothes: [780, 1130] }) {
+// 以原图坐标检查各条线的起点和终点，窗口缩放后也要指向同一部件。
+async function waitForGearLinks(page, targets = {
+  horns: [385, 235], 'white-art': [278, 554], eyes: [420, 746], hair: [1001, 444], clothes: [780, 1130],
+}) {
   await page.waitForFunction((anchors) => {
     const preview = document.querySelector('#dragon-config-portrait');
     const portrait = preview.getBoundingClientRect();
@@ -646,8 +660,9 @@ async function verifyOriginalCompanion(page, pet, { id, name, asset, size, parts
   for (const [slot, [label]] of Object.entries(parts)) {
     // 核对卡片读取独立的方形缩略图，画布四角保留透明。
     const icon = page.locator('.dragon-slot[data-slot="' + slot + '"] img');
-    const outfits = slot === 'clothes' ? companionOutfits[id] : null;
-    const source = 'dragon://app/' + (outfits?.[0].icon ?? `assets/characters/${id}/gear/${slot}.webp`);
+    const art = slot === 'white-art' ? artStyleSlot(id) : null;
+    const outfits = slot === 'clothes' ? companionOutfits[id] : art?.choices;
+    const source = 'dragon://app/' + (art?.icon ?? outfits?.[0].icon ?? `assets/characters/${id}/gear/${slot}.webp`);
     assert.equal(await icon.evaluate(async (image, source) => {
       await image.decode();
       if (image.src !== source || image.naturalWidth !== 192 || image.naturalHeight !== 192) return false;
@@ -661,6 +676,8 @@ async function verifyOriginalCompanion(page, pet, { id, name, asset, size, parts
     const options = await openGearOptions(page, slot, ...names);
     const choice = options.locator('.dragon-gear-option[data-selected]');
     assert.equal(await choice.count(), 1);
+    // 可切换部件使用带渐变的按钮，等实际过渡结束后再比对完整的主题色。
+    await choice.evaluate(tile => Promise.allSettled(tile.getAnimations().map(animation => animation.finished)));
     assert.equal(await choice.evaluate((tile) => getComputedStyle(tile).backgroundColor), colors.fill);
     assert.equal(await options.locator('button, input, select').count(), outfits?.length ?? 0);
     // 展开后的所有服饰缩略图均要真实解码，并保持清单顺序。
@@ -837,9 +854,10 @@ try {
       return [image.src, image.alt, image.naturalWidth, width, height];
     }))), CHARACTERS.map(({ avatar }) => ['dragon://app/' + avatar, '', 112, 28, 28]));
   assert.equal(await chooser.getByRole('button', { name: '龙娘', exact: true }).getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(await dashboard.locator('#dragon-equipment-left .dragon-slot').allTextContents(), ['龙角', '瞳孔']);
+  assert.equal(await dashboard.locator('#dragon-white-art-style').count(), 0);
+  assert.deepEqual(await dashboard.locator('#dragon-equipment-left .dragon-slot').allTextContents(), ['龙角', '画风', '瞳孔']);
   assert.deepEqual(await dashboard.locator('#dragon-equipment-right .dragon-slot').allTextContents(), ['发型', '服饰']);
-  assert.equal(await dashboard.locator('button.dragon-slot').count(), 4);
+  assert.equal(await dashboard.locator('button.dragon-slot').count(), 5);
   await openGearOptions(dashboard, 'hair', ...hairstyleNames);
   await dashboard.waitForFunction(() => [...document.querySelectorAll('#dragon-gear-options img')]
     .every((image) => image.complete && image.naturalWidth === 192 && image.naturalHeight === 192));
@@ -880,23 +898,34 @@ try {
   await dashboard.waitForFunction(() => innerWidth < 900);
   assert.equal(await dashboard.locator('.dragon-wardrobe').evaluate((wardrobe) => {
     const [left, image, right] = [...wardrobe.children].map((element) => element.getBoundingClientRect());
-    const [topLeft, bottomLeft, topRight, bottomRight] = [...wardrobe.querySelectorAll('.dragon-slot')]
+    const [topLeft, art, bottomLeft, topRight, bottomRight] = [...wardrobe.querySelectorAll('.dragon-slot')]
       .map((element) => element.getBoundingClientRect());
     return left.right < image.left && image.right < right.left && Math.abs(left.top - right.top) < 1
       && Math.abs(topLeft.top - topRight.top) < 1 && Math.abs(bottomLeft.bottom - bottomRight.bottom) < 1
       && topLeft.top < image.top + 24 && bottomLeft.bottom > image.bottom - 24
-      && bottomLeft.top - topLeft.bottom > 40
+      && art.top > topLeft.bottom && bottomLeft.top > art.bottom
+      && Math.abs((art.top - topLeft.bottom) - (bottomLeft.top - art.bottom)) < 1
       && wardrobe.scrollWidth <= wardrobe.clientWidth;
   }), true);
-  // 发型卡允许换行，最小窗口也要完整可见和可点。
-  const compactOptions = await openGearOptions(dashboard, 'hair', ...hairstyleNames);
-  assert.ok(await compactOptions.evaluate((row) => {
-    const { left, right } = row.getBoundingClientRect();
-    return [...row.querySelectorAll('button')].every((button) => {
-      const bounds = button.getBoundingClientRect();
-      return bounds.left >= left && bounds.right <= right && button.clientWidth >= 48;
-    });
-  }));
+  // 最小窗口展开画风后，六张选项卡和名称都应直接出现在视口内。
+  for (const [slot, names] of [['white-art', artStyleNames], ['hair', hairstyleNames]]) {
+    const compactOptions = await openGearOptions(dashboard, slot, ...names);
+    if (slot === 'white-art') {
+      assert.ok(await compactOptions.evaluate((row) => {
+        const viewport = document.querySelector('#content-scroll').getBoundingClientRect();
+        const buttons = [...row.querySelectorAll('button')];
+        return buttons.every((button) => button.offsetTop === buttons[0].offsetTop
+          && button.getBoundingClientRect().top >= viewport.top && button.getBoundingClientRect().bottom <= viewport.bottom);
+      }));
+    }
+    assert.ok(await compactOptions.evaluate((row) => {
+      const { left, right } = row.getBoundingClientRect();
+      return [...row.querySelectorAll('button')].every((button) => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= left && bounds.right <= right && button.clientWidth >= 48;
+      });
+    }));
+  }
   await dashboard.getByRole('button', { name: '发型', exact: true }).click();
   await waitForGearLinks(dashboard);
   await window.evaluate((dashboardWindow) => dashboardWindow.setSize(1160, 820));
@@ -905,6 +934,19 @@ try {
   const artifacts = path.join(root, '.artifacts');
   await fs.mkdir(artifacts, { recursive: true });
   await dashboard.screenshot({ path: path.join(artifacts, 'dragon-config.png'), animations: 'disabled' });
+
+  // 保留原版选中的实机截图，确认六种画风都提供了可解码的独立缩略图。
+  const artOptions = await openGearOptions(dashboard, 'white-art', ...artStyleNames);
+  assert.deepEqual(await artOptions.locator('button[aria-pressed="true"]').allTextContents(), ['原版']);
+  const thumbnails = await artOptions.locator('button img').evaluateAll((images) => Promise.all(images.map(async (image) => {
+    await image.decode();
+    return { width: image.naturalWidth, src: image.src };
+  })));
+  assert.deepEqual(thumbnails.map(({ width }) => width), ART_STYLES.map(() => 192));
+  assert.equal(new Set(thumbnails.map(({ src }) => src)).size, ART_STYLES.length);
+  await dashboard.screenshot({ path: path.join(artifacts, 'dragon-config-white-art.png'), animations: 'disabled' });
+  await dashboard.getByRole('button', { name: '画风', exact: true }).click();
+  assert.ok(await artOptions.isHidden());
 
   // 先用散发和单马尾核对切换后中央预览和桌宠使用同一张立绘。
   const originalDigest = await portraitDigest(original);

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { languageFor, languageOptions, systemLocaleFor } from '../src/core/locales.js';
 import { SYSTEM_LOCALE } from '../src/shared/i18n.js';
+import { ART_STYLES } from '../src/shared/art-styles.js';
 import { RELEASE_DATES } from '../src/shared/release-dates.js';
 import { DASHBOARD_THEMES } from '../src/shared/dashboard-theme.js';
 import { readReleaseVersion } from './release-payload.mjs';
@@ -17,7 +18,7 @@ const previousTag = 'v' + previousVersion;
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-i18n-'));
 const preferences = path.join(directory, 'settings.json');
 const preview = process.env.DRAGONGIRL_CHANGELOG_SCREENSHOT;
-const binary = process.env.DRAGONGIRL_TEST_BINARY;
+const binary = process.env.DRAGONGIRL_TEST_EXECUTABLE || process.env.DRAGONGIRL_TEST_BINARY;
 const env = { ...process.env, DRAGONGIRL_TEST: '1', DRAGONGIRL_MONITOR_TEST: '1',
   DRAGONGIRL_DATA_DIR: directory, DRAGONGIRL_FIXTURE_HOME: directory };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -84,10 +85,10 @@ async function launch() {
   const capture = (page) => page.on('pageerror', (error) => errors.push(error.message));
   application.windows().forEach(capture);
   application.on('window', capture);
-  const page = await application.waitForEvent('window', {
-    predicate: (view) => view.url().endsWith('/dashboard.html'),
-    timeout: 20000,
-  });
+  // 已在启动握手期间完成加载的窗口也需要验收。
+  const dashboard = view => view.url().endsWith('/dashboard.html');
+  const page = application.windows().find(dashboard)
+    ?? await application.waitForEvent('window', { predicate: dashboard, timeout: 20000 });
   await page.locator('#app-version').filter({ hasText: 'v' + version }).waitFor();
   return page;
 }
@@ -122,7 +123,35 @@ async function chooseLanguage(page, value, expected = value) {
   }, before !== expected);
   const menuLabel = catalog.messages['companion.switch-companion'];
   await checkThemeCopy(page, catalog.messages);
+  await checkCompanionCopy(page, catalog.messages);
   assert.ok(menu.includes(menuLabel), `保存后托盘菜单应包含「${menuLabel}」，实际项目：${menu.join('、')}`);
+}
+
+// 使用同一个已打开的窗口验证换语言后的开关说明、画风选项、选中提示和无障碍名称。
+async function checkCompanionCopy(page, messages) {
+  for (const [id, label, hint] of [
+    ['snap-enabled', 'ui.snap-to-edges', 'ui.snap-to-a-nearby-screen-edge-after'],
+    ['speech-enabled', 'ui.show-bubble-on-click', 'ui.show-bubble-on-click-description'],
+  ]) {
+    assert.equal(await page.locator('label[for="' + id + '"]').textContent(), messages[label]);
+    assert.equal(await page.locator('#' + id).getAttribute('aria-describedby'), id + '-hint');
+    assert.equal(await page.locator('#' + id + '-hint').textContent(), messages[hint]);
+  }
+  await page.locator('[data-tab="dragon-config"]').click();
+  const trigger = page.locator('.dragon-slot[data-slot="white-art"]');
+  assert.equal(await trigger.textContent(), messages['white-art.label']);
+  assert.equal(await trigger.getAttribute('title'), messages['white-art.original']);
+  await trigger.click();
+  const choices = page.locator('#dragon-gear-options');
+  assert.equal(await choices.getAttribute('aria-label'),
+    messages['companion-config.choose-part'].replace('{part}', messages['white-art.label']));
+  assert.deepEqual(await choices.locator('button').allTextContents(), ART_STYLES.map(id => messages['white-art.' + id]));
+  // 键盘移动焦点不能提前应用画风，旧角色请求也应返回当前语言的提示。
+  await choices.locator('button').first().press('ArrowRight');
+  assert.equal(await choices.locator('button:focus').textContent(), messages['white-art.' + ART_STYLES[1]]);
+  assert.equal(await choices.locator('[aria-pressed="true"]').textContent(), messages['white-art.original']);
+  await assert.rejects(page.evaluate(() => window.dragonGirl.command('dragon-equipment',
+    { characterId: 'maro', slotId: 'white-art', itemId: 'wool' })), error => error.message.includes(messages['dashboard.art-style-unavailable']));
 }
 
 // 从真实表单读取主题标签、帮助、每个选项和窗口标题，验证换语言时同步刷新。

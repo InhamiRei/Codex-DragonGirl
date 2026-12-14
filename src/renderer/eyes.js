@@ -91,7 +91,7 @@ export class EyeTracker {
       : settings.eyeTracking !== false || settings.blinkEnabled !== false || expressionsEnabled;
     const matchingAsset = this.asset ? model.asset === this.asset : isDragonAsset(model.asset);
     this.enabled = featuresEnabled && matchingAsset
-      && model.visible !== false && !document.hidden && (!image.src || image.src === model.asset)
+      && model.visible !== false && !document.hidden && (!image.src || image.src === model.asset || image.dataset?.asset === model.asset)
       && (image.naturalWidth ?? image.width) === this.artwork.width
       && (image.naturalHeight ?? image.height) === this.artwork.height;
     if (!this.enabled) {
@@ -133,7 +133,7 @@ export class EyeTracker {
       // 瞳色改变时重取当前眼区，含泪表情也沿用所选颜色。
       this.patchImage = image;
       const tone = dragonEyeTone(settings);
-      if (this.sadOriginal && this.sadTone !== tone) {
+      if (!image.whiteBlink && this.sadOriginal && this.sadTone !== tone) {
         this.sadTone = tone;
         this.sadArtwork = tintedDragonPortrait(this.sadOriginal, tone);
       }
@@ -204,7 +204,8 @@ export class EyeTracker {
     canvas.hidden = true;
     this.character.append(canvas);
     const sparkles = this.supportsExpressions ? new EyeSparkles(eye, canvas.width, canvas.height, index) : null;
-    const sad = this.sadArtwork ? new SadEyes(eye, canvas.width, canvas.height, index, this.sadArtwork, image) : null;
+    // 独立眼睑从当前眼区生成泪池，原版其他服饰才使用含泪贴图。
+    const sad = fittedBlink || this.sadArtwork ? new SadEyes(eye, canvas.width, canvas.height, index, this.sadArtwork, image) : null;
     return { canvas, context, source, output, pixels, columns, eye, index, sparkles, sad, foreground, gazeWeights, fittedBlink,
       width: canvas.width, height: canvas.height, scaleX, scaleY };
   }
@@ -255,7 +256,7 @@ export class EyeTracker {
     if (!this.enabled || !this.expressionAllowed
       || (this.reducedMotion && !dragonFace)
       || (dragonFace ? !this.onFace : !['happy', 'sad'].includes(name))
-      || (name === 'sad' && !this.sadArtwork)) return false;
+      || (name === 'sad' && !this.patches[0]?.sad)) return false;
     if (this.expressionName && this.expressionName !== name) {
       this.cancelExpression();
       this.paint();

@@ -1,4 +1,5 @@
 import { localizedFields } from './i18n.js';
+import { artStyleSlot } from './art-styles.js';
 export const DEFAULT_DRAGON_EYE_COLOR = '#a78ade';
 const DRAGON_GEAR_DIR = 'assets/characters/dragon-gear/';
 const OUTFIT_DIR = DRAGON_GEAR_DIR + 'outfits/';
@@ -63,18 +64,19 @@ export const DRAGON_OUTFITS = Object.freeze([
   ...seasonalOutfits,
 ].map((outfit) => Object.freeze(localizedFields(outfit, 'name'))));
 
-// 按左列到右列的顺序列出装备，发型、服饰与瞳孔各自保存。
+// 按左列到右列的顺序列出装备，画风入口固定用调色盘，选项用同一发型展示不同画风。
 export const DRAGON_GEAR = Object.freeze([
   { id: 'horns', label: 'companion-config.horns', choices: [
     { id: 'show', name: 'dragon-gear.gpt-dragon-horns', icon: DRAGON_GEAR_DIR + 'horns.webp' },
   ] },
+  artStyleSlot('dragon'),
   { id: 'eyes', label: 'companion-config.eyes', setting: 'dragonEyeId', choices: [
     { id: 'purple', name: 'dragon-gear.gpt-purple-eyes', icon: EYE_ICON },
     { id: 'custom', name: 'dragon-gear.custom-eye-color', icon: EYE_ICON },
   ] },
   { id: 'hair', label: 'companion-config.hairstyle', setting: 'dragonHairstyleId', choices: DRAGON_HAIRSTYLES },
   { id: 'clothes', label: 'companion-config.outfit', setting: 'dragonOutfitId', choices: DRAGON_OUTFITS },
-].map((slot) => Object.freeze(localizedFields({
+].map((slot) => Object.isFrozen(slot) ? slot : Object.freeze(localizedFields({
   ...slot,
   choices: Object.freeze(slot.choices.map((choice) => Object.isFrozen(choice)
     ? choice : Object.freeze(localizedFields(choice, 'name')))),

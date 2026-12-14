@@ -37,11 +37,12 @@ test('语言目录自动列出已安装语言并覆盖离线发布历史', () =>
 });
 
 // 首选系统语言决定自动用哪套词条，已保存的手动语言优先。
-test('系统默认语言支持简繁中文及非中文环境的英文回落', () => {
+test('跟随系统匹配中日韩语言，其他语言回落英文，手动语言始终优先', () => {
   for (const [language, expected] of [
     ['zh-Hans', 'zh-CN'], ['zh-SG', 'zh-CN'], ['zh-Hant', 'zh-TW'], ['zh-TW', 'zh-TW'],
     ['zh-Hant-HK', 'zh-HK'], ['zh-MO', 'zh-HK'], ['yue-Hant-HK', 'zh-HK'],
-    ['en-GB', 'en-US'], ['ja-JP', 'en-US'], ['ko-KR', 'en-US'], ['fr-CN', 'en-US'],
+    ['en-GB', 'en-US'], ['ja', 'ja-JP'], ['ja-JP', 'ja-JP'], ['ko', 'ko-KR'], ['ko-KR', 'ko-KR'],
+    ['ja_US', 'ja-JP'], ['ko-US', 'ko-KR'], ['fr-CN', 'en-US'],
     ['POSIX', 'en-US'], ['', 'en-US'],
   ]) {
     const systemLocale = systemLocaleFor(language);
@@ -49,6 +50,7 @@ test('系统默认语言支持简繁中文及非中文环境的英文回落', ()
     assert.equal(active.locale, expected, language);
     assert.equal(active.catalog, languageFor(expected).catalog);
     assert.equal(languageFor(normalizeSettings({ locale: 'ja-JP' }).locale, systemLocale).locale, 'ja-JP');
+    assert.equal(languageFor('en-US', systemLocale).locale, 'en-US');
   }
 });
 
@@ -58,6 +60,8 @@ test('Linux 语言读取 LC_ALL、LC_MESSAGES、LANG 并接受 POSIX 标签', ()
   assert.equal(systemLocaleFor('zh-CN', { LC_ALL: 'C.UTF-8' }), 'en-US');
   assert.equal(systemLocaleFor('en-US', { LC_ALL: '', LC_MESSAGES: 'zh_HK.UTF-8', LANG: 'fr_FR.UTF-8' }), 'zh-HK');
   assert.equal(systemLocaleFor('en-US', { LANG: 'zh_TW.UTF-8@traditional' }), 'zh-TW');
+  assert.equal(systemLocaleFor('en-US', { LC_MESSAGES: 'ja_JP.UTF-8', LANG: 'ko_KR.UTF-8' }), 'ja-JP');
+  assert.equal(systemLocaleFor('en-US', { LANG: 'ko_KR.UTF-8' }), 'ko-KR');
 });
 
 // 同一份旧缓存切换语言后立即按当前语言显示，账号别名保持用户输入。

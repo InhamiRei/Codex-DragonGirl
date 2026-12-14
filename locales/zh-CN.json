@@ -195,7 +195,7 @@
     "ui.companion-size": "角色大小",
     "ui.resize-the-companion-and-keep-the-bubble": "调整角色尺寸，气泡文字大小保持不变。",
     "ui.snap-to-edges": "贴边吸附",
-    "ui.snap-to-a-nearby-screen-edge-after": "拖动后自动吸附到附近的屏幕边缘。",
+    "ui.snap-to-a-nearby-screen-edge-after": "拖动后自动吸附到附近的屏幕边缘。修改后对所有实例生效。",
     "ui.auto-facing": "自动朝向",
     "ui.face-inward-after-dragging-in-follow-mode": "拖到左右半边，松手后平滑转向内侧；跟随时按宿主窗口判断。",
     "ui.flip-manually": "手动翻转",
@@ -262,6 +262,8 @@
     "ui.daily-cost-budget": "每日费用预算",
     "ui.notify-when-the-estimated-cost-reaches-this": "参考费用达到预算时提醒，填零关闭。",
     "ui.usd": "美元",
+    "ui.show-bubble-on-click": "点击时显示气泡",
+    "ui.show-bubble-on-click-description": "点击角色查看用量。关闭后也会隐藏任务和额度提醒气泡。修改后对所有实例生效。",
     "ui.bubble-duration": "气泡显示时长",
     "ui.time-before-the-bubble-dismisses-itself": "自动收起前的等待时间。",
     "ui.keep-bubble-visible": "保持气泡显示",
@@ -656,8 +658,6 @@
     "companion.standard-100": "标准 · 100%",
     "companion.larger-125": "稍大 · 125%",
     "companion.large-150": "大号 · 150%",
-    "companion.snap-to-screen-edges": "靠近屏幕边缘时吸附",
-    "companion.show-bubble-on-click": "点击时显示气泡",
     "companion.return-to-lower-right-corner": "回到右下角",
     "companion.show-hide-d": "显示 / 隐藏：⌘⌥⇧D",
     "companion.show-hide-ctrl-alt-shift-d": "显示 / 隐藏：Ctrl+Alt+Shift+D",
@@ -671,6 +671,7 @@
     "dashboard.no-quota-data": "暂无额度数据",
     "dashboard.working-2": "工作中",
     "dashboard.waiting-for-an-update": "状态待更新",
+    "dashboard.art-style-unavailable": "当前角色无法使用这个画风，请重新选择。",
     "dashboard.dragongirl-accessory-not-found": "找不到可切换的龙娘装备",
     "dashboard.enter-a-six-digit-hexadecimal-eye-color": "请输入六位十六进制瞳色",
     "dashboard.kanna-outfit-not-found": "找不到可切换的康娜服饰",
@@ -894,6 +895,12 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.8": [
+      "四个角色的所有服饰都能切换画风",
+      "在「陪伴配置」中点击左侧中间的「画风」。龙娘的 10 套服饰都能搭配 6 种发型。画风按角色保存，换装后仍会保留。",
+      "右键菜单的两个开关移到了「系统设置」。在「外观」里调整「贴边吸附」，在「气泡」里调整「点击时显示气泡」。",
+      "日语和韩语系统现在可自动匹配界面语言，手动选择的语言仍然优先。"
+    ],
     "1.9.7": [
       "龙娘新增五种画风和待机动作循环",
       "在「陪伴配置」为龙娘穿上「GPT白衣」，即可切换粗彩铅、硬卡纸、蓬松羊毛毡、细针织布贴和掐丝珐琅。六种发型都能搭配，默认保留原版。",

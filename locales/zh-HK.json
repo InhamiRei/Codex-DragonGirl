@@ -194,8 +194,8 @@
     "ui.when-pro-reports-only-a-weekly-quota": "Pro 僅有周額度時，在氣泡中多顯示一行，進度與周額度一致。",
     "ui.companion-size": "角色大小",
     "ui.resize-the-companion-and-keep-the-bubble": "調整角色尺寸，氣泡文字大小保持不變。",
-    "ui.snap-to-edges": "貼齊邊緣吸附",
-    "ui.snap-to-a-nearby-screen-edge-after": "拖動後自動吸附到附近的螢幕邊緣。",
+    "ui.snap-to-edges": "吸附至螢幕邊緣",
+    "ui.snap-to-a-nearby-screen-edge-after": "拖動後自動吸附到附近的螢幕邊緣。變更會套用至所有實例。",
     "ui.auto-facing": "自動朝向",
     "ui.face-inward-after-dragging-in-follow-mode": "拖到左右半邊，鬆手後平滑轉向內側；跟隨時按宿主視窗判斷。",
     "ui.flip-manually": "手動翻轉",
@@ -262,6 +262,8 @@
     "ui.daily-cost-budget": "每日費用預算",
     "ui.notify-when-the-estimated-cost-reaches-this": "參考費用達到預算時提醒，填零關閉。",
     "ui.usd": "美元",
+    "ui.show-bubble-on-click": "點擊時顯示氣泡",
+    "ui.show-bubble-on-click-description": "點擊角色查看用量。關閉後亦會隱藏任務和額度提醒氣泡。變更會套用至所有實例。",
     "ui.bubble-duration": "氣泡顯示時長",
     "ui.time-before-the-bubble-dismisses-itself": "自動收起前的等待時間。",
     "ui.keep-bubble-visible": "保持氣泡顯示",
@@ -656,8 +658,6 @@
     "companion.standard-100": "標準 · 100%",
     "companion.larger-125": "稍大 · 125%",
     "companion.large-150": "大號 · 150%",
-    "companion.snap-to-screen-edges": "靠近螢幕邊緣時吸附",
-    "companion.show-bubble-on-click": "點擊時顯示氣泡",
     "companion.return-to-lower-right-corner": "回到右下角",
     "companion.show-hide-d": "顯示 / 隱藏：⌘⌥⇧D",
     "companion.show-hide-ctrl-alt-shift-d": "顯示 / 隱藏：Ctrl+Alt+Shift+D",
@@ -671,6 +671,7 @@
     "dashboard.no-quota-data": "暫無額度資料",
     "dashboard.working-2": "工作中",
     "dashboard.waiting-for-an-update": "狀態待更新",
+    "dashboard.art-style-unavailable": "目前的角色無法使用此畫風，請重新選擇。",
     "dashboard.dragongirl-accessory-not-found": "找不到可切換的龍娘裝備",
     "dashboard.enter-a-six-digit-hexadecimal-eye-color": "請輸入六位十六進制瞳色",
     "dashboard.kanna-outfit-not-found": "找不到可切換的康娜服飾",
@@ -894,6 +895,12 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.8": [
+      "四個角色的所有服飾都可以切換畫風",
+      "在「陪伴設定」按一下左側中間的「畫風」。龍娘的 10 套服飾都可以配搭 6 種髮型。每個角色都會記住自己的畫風，換裝後亦會保留。",
+      "右鍵選單的兩個開關已移至「系統設定」。在「外觀」調整「吸附至螢幕邊緣」，在「氣泡」調整「點擊時顯示氣泡」。",
+      "系統語言為日文或韓文時，介面會自動使用相應語言。手動選擇的語言仍會優先使用。"
+    ],
     "1.9.7": [
       "龍娘新增五種畫風和待機動作循環",
       "在「陪伴設定」為龍娘穿上「GPT白衣」，即可切換粗彩鉛、硬卡紙、蓬鬆羊毛氈、細針織布貼和掐絲琺瑯。六種髮型都能搭配，預設保留原版。",

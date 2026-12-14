@@ -80,12 +80,18 @@ function spiralPath(radius) {
 // 原画与眼部贴图在原生像素上合成，再由同一张画布统一缩放。
 export class DragonFaces {
   // 沿用角色的缩放、镜像与定位，首次预览之前不分配合成画布。
-  constructor(canvas) {
+  constructor(canvas, styledActions) {
     this.canvas = canvas;
     this.omurice = new DragonOmurice();
+    // 新画风的每套衣服都带独立眼睑，眼神从当前立绘取样，只需附加蛋包饭道具。
+    this.styled = Boolean(styledActions);
+    if (styledActions) {
+      this.omurice.sprite = styledActions.plate;
+      this.omurice.bottle = styledActions.bottle;
+    }
   }
 
-  // 每种素材首次用到才解码；两个预览同时请求时共用一次加载。
+  // 原版动作中途也能从白衣换成节日服饰，首次预览时就准备好后者需要的眼神图集。
   async prepare(name) {
     const eyes = this.eyesReady ??= this.prepareEyes();
     if (name === 'omurice') await (this.plateReady ??= this.omurice.prepare());
@@ -110,7 +116,7 @@ export class DragonFaces {
 
   // 蛋包饭另需盘面图层，准备好后才接受对应菜单请求。
   canPlay(name) {
-    return !!this.atlas && (name !== 'omurice' || !!this.omurice.sprite);
+    return (this.styled || !!this.atlas) && (name !== 'omurice' || !!this.omurice.sprite);
   }
 
   // 把眼纹、发际线、动作和底图合成一张画面，最后统一缩放。
@@ -142,7 +148,7 @@ export class DragonFaces {
     const eyeCanvas = this.eyeCanvas ??= new OffscreenCanvas(composite.width, composite.height);
     const eyeContext = this.eyeContext ??= eyeCanvas.getContext('2d');
     eyeContext.clearRect(x, y, faceWidth, faceHeight);
-    // 白衣从当前发型取样绘制表情，其余服饰沿用原有图集。
+    // 有独立眼睑的立绘从当前发型取样绘制表情，其余服饰沿用原有图集。
     if (image.whiteBlinkClean && image.whiteBlinkShape) {
       if (this.whiteEyes?.art !== image) this.whiteEyes = new WhiteExpressionEyes(image);
       if (name === 'heart') blush(eyeContext, amount * (.91 + Math.sin(time / 580) * .09), true);

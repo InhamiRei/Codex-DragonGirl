@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_STATE, normalizeState } from '../shared/state.js';
+import { normalizeState } from '../shared/state.js';
 
 // 配置写入串行执行并使用临时文件替换，避免连续操作或退出时留下半个 JSON。
 export class StateStore {
@@ -14,14 +14,14 @@ export class StateStore {
   }
 
   // 初次启动不立即落盘，损坏文件保留到第一次明确修改时再备份。
-  async load() {
+  async load(primaryState) {
     try {
       const input = JSON.parse(await fs.readFile(this.file, 'utf8'));
       this.invalidOriginal = input?.version !== 1;
-      return normalizeState(input);
+      return normalizeState(input, primaryState);
     } catch (error) {
       this.invalidOriginal = error.code !== 'ENOENT';
-      return structuredClone(DEFAULT_STATE);
+      return normalizeState(undefined, primaryState);
     }
   }
 

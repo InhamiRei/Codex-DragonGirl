@@ -10,8 +10,8 @@ import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE } from '../src/core/rpc.js';
 import { normalizeSettings } from '../src/core/settings.js';
 import { supportsNativeDesktop } from '../src/core/platform.js';
 
-// 单独保存主题只更新配置与快照，账本和实例发现继续按原来的调度运行。
-test('保存管理窗口主题不重扫账本或发现实例', async (t) => {
+// 单独保存主题、桌宠开关和气泡只更新配置与快照，账本和实例发现继续按原来的调度运行。
+test('保存主题、桌宠开关和气泡显示偏好不重扫账本或发现实例', async (t) => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-monitor-theme-'));
   const monitor = new Monitor(folder, { testMode: true });
   t.after(async () => {
@@ -23,12 +23,14 @@ test('保存管理窗口主题不重扫账本或发现实例', async (t) => {
   const discover = t.mock.method(monitor, 'discover', async () => {});
   monitor.worker = {
     // 一旦发出配置消息就明确失败，覆盖旧实现的重扫分支。
-    postMessage() { assert.fail('保存主题发送了账本重新配置'); },
+    postMessage() { assert.fail('保存显示偏好发送了账本重新配置'); },
   };
 
   const saved = await monitor.saveSettings({ ...monitor.settings, dashboardTheme: 'dark' });
   assert.equal(saved.dashboardTheme, 'dark');
-  assert.equal(publish.mock.callCount(), 1);
+  await monitor.saveSettings(saved);
+  await monitor.saveSettings({ ...saved, showProFiveHourQuota: true, pinnedBubble: true, bubbleSeconds: 8 });
+  assert.equal(publish.mock.callCount(), 3);
   assert.equal(discover.mock.callCount(), 0);
 });
 

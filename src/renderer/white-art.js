@@ -1,22 +1,22 @@
 import { EYE_ARTWORK } from '../shared/gaze.js';
-import { DRAGON_HAIRSTYLES } from '../shared/dragon-gear.js';
-import { whiteEyelidBase } from '../shared/white-art-style.js';
+import { DRAGON_CROWN_HEIGHT, DRAGON_HAIRSTYLES } from '../shared/dragon-gear.js';
+import { dragonArtFile, whiteEyelidBase } from '../shared/art-styles.js';
 import { loadWhiteEyeShape } from './white-blink.js';
 
-// 每张立绘关联的动作素材可随画布一起释放。
+// 换衣连续复用同一发型，额外只保留最近一次发型和画风的解码任务。
 const root = new URL('../../assets/characters/white-art/', import.meta.url);
-const stylePacks = new Map();
-const actionsByPlate = new WeakMap();
+let lastHair;
+let lastActions;
 let irisMasks;
 let preparingMask;
 
 // 检查解码尺寸，避免图层与标定坐标错位。
-async function decode(url, width, height) {
+export async function loadLayer(url, width = EYE_ARTWORK.width, height = EYE_ARTWORK.height) {
   const image = new Image();
   image.src = url;
   await image.decode();
   if (image.naturalWidth !== width || image.naturalHeight !== height)
-    throw new Error('白衣画稿与动作坐标不符：' + url);
+    throw new Error('龙娘画稿与动作坐标不符：' + url);
   return image;
 }
 
@@ -27,10 +27,10 @@ function smooth(value) {
 }
 
 // 彩铅与羊毛的眼部可接近灰色。用原画定位虹膜，仅改变画稿相同位置的色相。
-function prepareMask() {
+export function prepareIrisMask() {
   preparingMask ??= (async () => {
     const { width, height, eyes } = EYE_ARTWORK;
-    const native = await decode(new URL('../codex-dragon-girl-loose.png', root), width, height);
+    const native = await loadLayer(new URL('../codex-dragon-girl-loose.png', root), width, height);
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(native, 0, 0);
@@ -70,11 +70,6 @@ export function tintWhiteArtEyes(ctx, tone) {
   }
 }
 
-// 针织和珐琅为六款发型分别提供动作切片。
-function hasPerHairActions(style) {
-  return style === 'knit' || style === 'enamel';
-}
-
 // 修复齐刘海在动作图层上露出的发丝。
 function correctForelock(image, correction) {
   const canvas = document.createElement('canvas');
@@ -88,22 +83,6 @@ function correctForelock(image, correction) {
   return canvas;
 }
 
-// 按图集的行和左右眼偏移逐块修复发际线。
-function correctExpressionAtlas(image, correction) {
-  const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
-  const context = canvas.getContext('2d');
-  context.drawImage(image, 0, 0);
-  context.globalCompositeOperation = 'source-atop';
-  const [left, right] = EYE_ARTWORK.eyes;
-  for (let y = 0; y < canvas.height; y += right.height) {
-    for (const eye of EYE_ARTWORK.eyes) {
-      context.drawImage(correction, eye.x, eye.y, eye.width, eye.height,
-        eye === left ? 0 : left.width, y, eye.width, eye.height);
-    }
-  }
-  return canvas;
-}
-
 // 只有字节完全相同的闭眼图与底图共用文件，轮廓坐标仍按实际发型读取。
 export async function loadWhiteEyelids(style, hair) {
   const { width, height } = EYE_ARTWORK;
@@ -111,77 +90,120 @@ export async function loadWhiteEyelids(style, hair) {
   // 同一发型的闭眼图与底图始终成对加载。
   const url = suffix => new URL(`${style}/${base}-${suffix}.webp`, root);
   const [whiteBlink, whiteBlinkClean, whiteBlinkShape] = await Promise.all([
-    decode(url('blink'), width, height), decode(url('clean'), width, height), loadWhiteEyeShape(style, hair),
+    loadLayer(url('blink'), width, height), loadLayer(url('clean'), width, height), loadWhiteEyeShape(style, hair),
   ]);
   return { whiteBlink, whiteBlinkClean, whiteBlinkShape };
 }
 
-// 并行准备立绘、动作、眼睑和瞳色蒙版。
-export async function loadWhitePlate(style, hair) {
+// 画风衣帽按原生坐标存放。图集末尾是齐刘海的完整衣领，耳侧底图按发型横向排列。
+const TEMPLE = { x: 982, y: 432, width: 262, height: 543 };
+// 伯爵的高翻领延伸至耳朵下方，鬓发要从这里开始挡住衣料。
+const HEM_TOP = 860;
+const hemHeight = EYE_ARTWORK.height - HEM_TOP;
+const BACK_ROWS = ['ponytail', 'twin-tails', 'double-buns'];
+
+// 一套画风只读取当前服装实际用到的配件，避免解码其它服装与画风。
+async function loadStyledOutfit(style, outfit) {
+  if (!outfit?.overlay) return null;
   const { width, height } = EYE_ARTWORK;
-  const needsForelock = hair === 'straight-bangs' && ['pencil', 'papercut', 'wool'].includes(style);
-  const [image, actions, eyelids, forelock] = await Promise.all([
-    decode(new URL(`${style}/${hair}.webp`, root), width, height), loadWhiteActions(style),
-    loadWhiteEyelids(style, hair), needsForelock ? decode(new URL(`${style}/${hair}-forelock.webp`, root), width, height) : null,
-    prepareMask(),
+  // 服饰名称来自装备清单，画风编号由立绘入口校验。
+  const file = part => new URL('../../' + dragonArtFile(style, part), import.meta.url);
+  const [clothing, temples, crown, lining] = await Promise.all([
+    loadLayer(file(outfit.id), width, height + hemHeight),
+    outfit.replacesHairpin ? loadLayer(file('temples'), TEMPLE.width * DRAGON_HAIRSTYLES.length, TEMPLE.height) : null,
+    outfit.hat === 'closed-cap' ? loadLayer(file('crown'), width, DRAGON_CROWN_HEIGHT * (1 + BACK_ROWS.length)) : null,
+    outfit.id === 'mint-ghost' ? loadLayer(file('lining'), width, 360) : null,
   ]);
-  // 视线与动耳逻辑从这张画布取样，布局沿用原发型标识。
+  return { clothing, temples, crown, lining, hat: outfit.hat };
+}
+
+// 先移除白衣发结、流苏及被帽子收起的部分，再盖上新衣帽，保留前发对肩膀的遮挡。
+function dressDragon(ctx, hair, layers) {
+  if (!layers) return;
+  const { clothing, temples, crown, lining, hat } = layers;
+  const { width, height } = EYE_ARTWORK;
+  const index = DRAGON_HAIRSTYLES.findIndex(item => item.id === hair);
+  if (temples) {
+    const { x, y, width: w, height: h } = TEMPLE;
+    ctx.clearRect(x, y, w, h);
+    ctx.drawImage(temples, index * w, 0, w, h, x, y, w, h);
+  }
+  if (hat || lining) {
+    ctx.save();
+    if (crown) {
+      // 包头帽先收起双角，再将马尾或发髻放回帽后，避免角根和碎发残留。
+      const h = DRAGON_CROWN_HEIGHT;
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.drawImage(crown, 0, 0, width, h, 0, 0, width, h);
+      const row = BACK_ROWS.indexOf(hair) + 1;
+      ctx.globalCompositeOperation = 'destination-over';
+      if (row) ctx.drawImage(crown, 0, row * h, width, h, 0, 0, width, h);
+    } else if (hat) {
+      // 绵羊帽和鱼头套仅盖住呆毛。
+      ctx.clearRect(550, 0, 354, 214);
+    } else {
+      // 幽灵帽的下缘从耳后延伸到肩膀，内衬始终位于原有发束之后。
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.drawImage(lining, 0, 640);
+    }
+    ctx.restore();
+  }
+  const split = DRAGON_HAIRSTYLES[index].shortForelock ? HEM_TOP : height;
+  ctx.drawImage(clothing, 0, 0, width, split, 0, 0, width, split);
+  if (split < height) ctx.drawImage(clothing, 0, height, width, hemHeight, 0, split, width, hemHeight);
+}
+
+// 只缓存一个发型。换衣时底图和眼睑完全相同，齐刘海也只需校正一次。
+function loadStyledHair(style, hair, preview) {
+  const key = style + '/' + hair + '/' + preview;
+  if (lastHair?.key === key) return lastHair.request;
+  const needsForelock = hair === 'straight-bangs' && ['pencil', 'papercut', 'wool'].includes(style);
+  const request = Promise.all([
+    loadLayer(new URL(style + '/' + hair + '.webp', root)),
+    needsForelock ? loadLayer(new URL(style + '/' + hair + '-forelock.webp', root)) : null,
+    preview ? null : loadWhiteEyelids(style, hair),
+  ]).then(([image, forelock, eyelids]) => {
+    if (forelock && eyelids) {
+      eyelids.whiteBlink = correctForelock(eyelids.whiteBlink, forelock);
+      eyelids.whiteBlinkClean = correctForelock(eyelids.whiteBlinkClean, forelock);
+    }
+    return { image, forelock, eyelids };
+  }).catch(error => {
+    if (lastHair?.request === request) lastHair = null;
+    throw error;
+  });
+  lastHair = { key, request };
+  return request;
+}
+
+// 静态预览和桌宠共用原画分辨率及图层顺序，只有桌宠需要眼睑、双手和蛋包饭道具。
+export async function loadWhitePlate(style, hair, outfit, preview) {
+  const [{ image, forelock, eyelids }, layers, actions] = await Promise.all([
+    loadStyledHair(style, hair, preview), loadStyledOutfit(style, outfit), preview ? null : loadWhiteActions(style),
+  ]);
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = EYE_ARTWORK.width;
+  canvas.height = EYE_ARTWORK.height;
   const base = canvas.getContext('2d');
   base.drawImage(image, 0, 0);
+  dressDragon(base, hair, layers);
   if (forelock) base.drawImage(forelock, 0, 0);
-  canvas.dataset.whiteArtStyle = style;
-  Object.assign(canvas, eyelids);
-  if (hasPerHairActions(style)) {
-    // 只叠加含泪眼部差异，保留当前发型的刘海。
-    const sad = document.createElement('canvas');
-    sad.width = width;
-    sad.height = height;
-    sad.dataset.whiteArtStyle = style;
-    const context = sad.getContext('2d');
-    context.drawImage(canvas, 0, 0);
-    context.drawImage(actions.sad, 0, 0);
-    const hairRow = DRAGON_HAIRSTYLES.findIndex(({ id }) => id === hair);
-    const expressions = new OffscreenCanvas(700, 984);
-    expressions.getContext('2d').drawImage(actions.expressions, 0, hairRow * 984, 700, 984, 0, 0, 700, 984);
-    actionsByPlate.set(canvas, { ...actions, sad, expressions });
-  } else if (forelock) {
-    canvas.whiteBlink = correctForelock(eyelids.whiteBlink, forelock);
-    canvas.whiteBlinkClean = correctForelock(eyelids.whiteBlinkClean, forelock);
-    const sad = correctForelock(actions.sad, forelock);
-    sad.dataset.whiteArtStyle = style;
-    actionsByPlate.set(canvas, { ...actions, sad, expressions: correctExpressionAtlas(actions.expressions, forelock) });
-  } else {
-    actionsByPlate.set(canvas, actions);
-  }
+  canvas.dataset.artStyle = style;
+  if (eyelids) Object.assign(canvas, eyelids, { actions });
   return canvas;
 }
 
-// 按立绘查找对应动作，避免切换时混用不同画风。
-export function whiteActionsForPlate(canvas) {
-  return actionsByPlate.get(canvas);
-}
-
-// 共享同一画风的解码任务，失败后允许重试。
+// 祈祷、含泪和其他眼神直接取样当前立绘及眼睑，不再加载旧的全幅眼神图集。
 function loadWhiteActions(style) {
-  if (stylePacks.has(style)) return stylePacks.get(style);
-  const perHair = hasPerHairActions(style);
-  const prayerHeight = 273 * (perHair ? DRAGON_HAIRSTYLES.length : 2);
-  const expressionHeight = 984 * (perHair ? DRAGON_HAIRSTYLES.length : 1);
-  const assets = [
-    ['sad', 1330, 1182], ['prayer-eyes', 1436, prayerHeight], ['prayer-hands', 1330, 1182],
-    ['expressions', 700, expressionHeight], ['plate', 636, 298], ['bottle', 168, 318],
-  ];
-  const pack = Promise.all(assets.map(async ([id, w, h]) =>
-    [id, await decode(new URL(style + '/' + id + '.webp', root), w, h)]
-  )).then(pairs => Object.fromEntries(pairs)).catch(error => {
-    if (stylePacks.get(style) === pack) stylePacks.delete(style);
+  if (lastActions?.style === style) return lastActions.request;
+  const request = Promise.all([
+    loadLayer(new URL(style + '/prayer-hands.webp', root)),
+    loadLayer(new URL(style + '/plate.webp', root), 636, 298),
+    loadLayer(new URL(style + '/bottle.webp', root), 168, 318),
+  ]).then(([hands, plate, bottle]) => ({ hands, plate, bottle, ready: true })).catch(error => {
+    if (lastActions?.request === request) lastActions = null;
     throw error;
   });
-  // 立绘各自持有动作引用，额外缓存只保留最近一套。
-  stylePacks.clear();
-  stylePacks.set(style, pack);
-  return pack;
+  lastActions = { style, request };
+  return request;
 }

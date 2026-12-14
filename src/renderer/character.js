@@ -13,14 +13,16 @@ import { CharacterSprites } from './character-sprites.js';
 import { PortraitFace } from './portrait-face.js';
 import { PORTRAIT_ARTWORK } from './portrait-artwork.js';
 import { REST_POSE } from './portrait-motion.js';
-import { KANNA_ASSET, characterByAsset, isCharacterMenuPoint, isDragonAsset } from '../shared/characters.js';
+import { KANNA_ASSET, MARO_ASSET, characterByAsset, isCharacterMenuPoint, isDragonAsset } from '../shared/characters.js';
 import { EYE_ARTWORK } from '../shared/gaze.js';
 import { isDragonFace } from '../shared/expression.js';
 import { DRAGON_PRAYER_EYES, dragonEyeTone, dragonHairstyle, dragonOutfit } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { loadDragonPortrait, tintedDragonPortrait, tintDragonEyes } from './dragon-portrait.js';
-import { whiteArtStyleFor } from '../shared/white-art-style.js';
-import { whiteActionsForPlate } from './white-art.js';
+import { artStyleFor } from '../shared/art-styles.js';
+import { maroOutfit } from '../shared/maro-outfits.js';
+import { loadCompanionPortrait } from './companion-art.js';
+import { loadMaroArt } from './maro-art.js';
 import { createPrayerPortrait } from './white-blink.js';
 
 // 将短过渡计入原来的祈祷时长，中间停留在定稿姿势。
@@ -38,7 +40,8 @@ const prayerHalf = document.getElementById('prayer-half');
 const prayerHands = document.getElementById('prayer-hands');
 const dragonMotion = new DragonMotion(document.getElementById('dragon-motion'), paintCharacter);
 const faceCanvas = document.getElementById('dragon-expression');
-let dragonFaces = new DragonFaces(faceCanvas);
+const originalFaces = new DragonFaces(faceCanvas);
+let dragonFaces = originalFaces;
 const eyes = new EyeTracker(character, paintBodyPose, { onFace: paintDragonFace, onNaturalBlinkEnd: onIdleBlink });
 const idleCycle = new IdleActionCycle();
 const spring = new PressSpring();
@@ -72,8 +75,7 @@ let lastInteractive = null;
 let prayerReady = false;
 let prayerEyes;
 let prayerRow;
-let dragonActionsReady;
-let activeDragonStyle = 'original';
+let activeDragonStyle;
 let originalActions;
 let prayerTone;
 let fittedPrayer;
@@ -130,24 +132,18 @@ function routeCursor(point) {
   updateInteractive();
 }
 
-// 提前解码闭眼、半闭眼和手部图层，尺寸一致才可在原画坐标中合成。
-async function preparePrayer() {
-  prayerEyes = new Image();
-  prayerEyes.src = new URL('../../' + DRAGON_PRAYER_EYES, import.meta.url).href;
-  const hands = prayerHands.firstElementChild;
+// 原版动作独立解码。即使切换途中原版素材才到达，也不能覆盖当前画风的双手。
+async function loadOriginalActions() {
+  const eyelids = new Image();
+  eyelids.src = new URL('../../' + DRAGON_PRAYER_EYES, import.meta.url).href;
+  const hands = new Image();
   hands.src = new URL('../../assets/characters/codex-dragon-girl-prayer-hands.png', import.meta.url).href;
-  const decoded = await Promise.allSettled([prayerEyes.decode(), hands.decode()]);
-  prayerReady = decoded.every(({ status }) => status === 'fulfilled')
-    && prayerEyes.naturalWidth === PRAYER_EYE_AREA[2] * 2 && prayerEyes.naturalHeight === PRAYER_EYE_AREA[3] * 2
+  const decoded = await Promise.allSettled([eyelids.decode(), hands.decode(), eyes.prepareSad()]);
+  const ready = decoded.every(({ status }) => status === 'fulfilled')
+    && eyelids.naturalWidth === PRAYER_EYE_AREA[2] * 2 && eyelids.naturalHeight === PRAYER_EYE_AREA[3] * 2
     && hands.naturalWidth === EYE_ARTWORK.width && hands.naturalHeight === EYE_ARTWORK.height;
-  if (!prayerReady) {
-    console.warn('无法加载祈祷表情素材');
-    return;
-  }
-  for (const canvas of [prayerPortrait, prayerHalf]) {
-    canvas.width = EYE_ARTWORK.width;
-    canvas.height = EYE_ARTWORK.height;
-  }
+  if (!ready) console.warn('无法加载祈祷表情素材');
+  return { eyelids, hands, ready };
 }
 
 // 只在已解码的内置龙娘可见时播放，按压、换图或关闭动态表情都会结束预览。
@@ -181,7 +177,7 @@ function stopPrayer() {
   delete character.dataset.expression;
 }
 
-// 白衣先合成眼睑与立绘，再按屏幕实际像素缩小。合掌停留时只更新手部与光效。
+// 带独立眼睑的画风先合成立绘，再按屏幕实际像素缩小。合掌停留时只更新手部与光效。
 function paintPrayer(progress) {
   prayerProgress = progress;
   const closed = progress >= 0.42;
@@ -295,10 +291,13 @@ function gesturePose(swayScale = 1) {
 function configureEyes() {
   if (!layout || !decodedPortrait) return;
   // 先清理旧角色的图层和计时器，正在解码的旧表情也不能接管新的立绘。
-  const artwork = PORTRAIT_ARTWORK.get(layout.asset);
-  if (portraitFace?.artwork !== artwork) {
+  const changingCharacter = paintedAsset !== layout.asset;
+  const artwork = changingCharacter ? undefined : PORTRAIT_ARTWORK.get(layout.asset);
+  // 切换材质时一起换掉眼睑和表情缓存，迟到的旧贴图不能覆盖新脸。
+  const material = decodedPortrait.dataset.artStyle || 'original';
+  if (portraitFace?.artwork !== artwork || (artwork && portraitFace?.material !== material)) {
     portraitFace?.destroy();
-    portraitFace = artwork ? new PortraitFace(character, paintCharacter, artwork) : null;
+    portraitFace = artwork ? new PortraitFace(character, paintCharacter, artwork, material) : null;
     if (lastCursor) portraitFace?.follow(lastCursor);
   }
   if (prayerProgress !== null) {
@@ -316,7 +315,8 @@ function configureEyes() {
   // 解码完成以前保留上一张立绘，等新画面提交后再让眼区动作接管。
   if (paintedAsset === layout.asset) eyes.configure(portraitArtwork, layout, gazePose, reducedMotion.matches, pressed);
   else eyes.reset();
-  sprites.configure(layout, reducedMotion.matches, pressed, gazePose);
+  // 等同一画风的麻吕待机和动作素材一起就绪，再开启计时器和透明命中检测。
+  sprites.configure(changingCharacter ? null : layout, reducedMotion.matches, pressed, gazePose);
   portraitFace?.configure(decodedPortrait, layout, gazePose, reducedMotion.matches, pressed);
 }
 
@@ -326,22 +326,37 @@ function portraitRequest(model) {
   const outfit = isDragonAsset(model.asset) ? dragonOutfit(settings?.dragonOutfitId) : null;
   const kanna = model.asset === KANNA_ASSET ? kannaOutfit(settings?.kannaOutfitId) : null;
   const tone = outfit ? dragonEyeTone(settings) : null;
-  const material = whiteArtStyleFor(outfit?.id, settings?.whiteArtStyle);
-  return { outfit, kanna, tone, material, key: `${model.asset}|${(outfit ?? kanna)?.id ?? ''}|${tone ?? ''}|${material}` };
+  const material = artStyleFor(settings, characterByAsset(model.asset)?.id);
+  // 原版麻吕沿用逐帧衣服，新增画风把穿搭纳入异步解码的请求标识。
+  const maro = model.asset === MARO_ASSET && material !== 'original' ? maroOutfit(settings?.maroOutfitId) : null;
+  const garment = (outfit ?? kanna ?? maro)?.id ?? '';
+  return { outfit, kanna, maro, tone, material, key: `${model.asset}|${garment}|${tone ?? ''}|${material}` };
 }
 
-// 龙娘沿用发型服饰合成，康娜穿不同衣服时继续使用原画取样眼脸。
-async function preparePortrait(asset, { outfit, kanna, material }) {
+// 龙娘按发型合成衣帽，其他角色按各自的画风和服饰读取立绘。
+async function preparePortrait(asset, { outfit, kanna, maro, material, tone }) {
   if (outfit) {
-    // 首次选择龙娘时才解码专属动作，之后的发型与服饰组合复用同一份眼睑和手部素材。
-    dragonActionsReady ??= Promise.all([eyes.prepareSad(), preparePrayer()]).then(() => {
-      originalActions = { sad: eyes.sadOriginal, 'prayer-hands': prayerHands.firstElementChild,
-        'prayer-eyes': prayerEyes, ready: prayerReady, faces: dragonFaces };
-    });
-    const [raw] = await Promise.all([loadDragonPortrait(asset, outfit, material), dragonActionsReady]);
-    return { raw, actions: whiteActionsForPlate(raw) ?? originalActions };
+    // 只有选择原版或画风加载失败时才需要原版动作。
+    if (material === 'original') originalActions ??= loadOriginalActions();
+    const raw = await loadDragonPortrait(asset, outfit, material, { tone });
+    return { raw, actions: raw.actions ?? await (originalActions ??= loadOriginalActions()) };
   }
-  const cachedRaw = kanna && paintedAsset === asset ? decodedPortrait : null;
+  // 新画风已包含匹配的服装，眼部跟随和表情从同一张图采样。
+  if (material !== 'original') {
+    try {
+      const [raw, motion] = await Promise.all([
+        loadCompanionPortrait(characterByAsset(asset).id, material, kanna ?? maro),
+        maro ? loadMaroArt(material, maro, decodedPortrait) : null,
+      ]);
+      if (motion) raw.maroArt = motion;
+      return { raw };
+    } catch (error) {
+      // 本地画风文件损坏时仍能显示角色并切回原版，不改写保存的偏好。
+      console.warn('角色画风素材暂不可用，本次显示原画：', error.message);
+    }
+  }
+  const original = (decodedPortrait?.dataset.artStyle ?? 'original') === 'original';
+  const cachedRaw = kanna && paintedAsset === asset && original ? decodedPortrait : null;
   const raw = cachedRaw ?? new Image();
   if (!cachedRaw) raw.src = asset;
   // 康娜服饰图与她的原版立绘尺寸一致，可以继续使用原图的表情坐标。
@@ -358,27 +373,23 @@ async function preparePortrait(asset, { outfit, kanna, material }) {
 }
 
 // 新衣的透明轮廓用于鼠标命中，视线与表情继续从对应角色的原画取样。
-function displayPortrait({ raw, dressed, actions }, model, { key, outfit, kanna, tone }) {
+function displayPortrait({ raw, dressed, actions }, model, { key, outfit, kanna, maro, tone }) {
   const { asset } = model;
-  const outfitId = kanna ? (dressed ? kanna.id : 'original') : outfit?.id;
+  // 康娜原版换装会复用未着装底图，不能从上次显示时附加的属性推断本次服装。
+  const styled = raw.dataset.artStyle && raw.dataset.artStyle !== 'original';
+  const outfitId = kanna && !dressed && !styled ? 'original' : (outfit ?? maro ?? kanna)?.id;
   const geometryChanged = !baseMask || raw !== decodedPortrait
     || (kanna && outfitId !== portraitArtwork?.dataset.outfit);
   const nextMask = geometryChanged ? buildAlphaMask(dressed ?? raw) : baseMask;
   const image = dressed ?? tintedDragonPortrait(raw, tone);
   image.id = 'portrait';
   image.dataset.asset = asset;
+  image.dataset.artStyle = raw.dataset.artStyle || 'original';
   if (outfitId) image.dataset.outfit = outfitId;
   if (outfit) {
-    const material = raw.dataset.whiteArtStyle || 'original';
-    image.dataset.whiteArtStyle = material;
+    const material = image.dataset.artStyle;
     // 画风乱序解码时，动作素材与最终立绘同时替换。
     if (material !== activeDragonStyle) selectDragonActions(actions, material);
-    else if (actions.sad !== eyes.sadOriginal) {
-      selectSadArtwork(actions.sad);
-      dragonFaces.atlas = actions.expressions;
-      dragonFaces.heartBase = undefined;
-      dragonFaces.heartTone = undefined;
-    }
     image.dataset.tone = tone ?? 'original';
     image.setAttribute('aria-hidden', 'true');
   } else {
@@ -387,6 +398,8 @@ function displayPortrait({ raw, dressed, actions }, model, { key, outfit, kanna,
     image.draggable = false;
   }
   portraitSlot.replaceChildren(image);
+  // 仅在这一版立绘实际提交后更换麻吕的动作图集，丢弃的异步请求不会改变动画。
+  sprites.setArtImage(raw.maroArt ? raw : null);
   decodedPortrait = raw;
   portraitArtwork = image;
   paintedAsset = asset;
@@ -400,38 +413,19 @@ function displayPortrait({ raw, dressed, actions }, model, { key, outfit, kanna,
   if (prayerProgress !== null) paintPrayer(prayerProgress);
 }
 
-// 换掉含泪素材时让旧瞳色缓存失效。
-function selectSadArtwork(sad) {
-  eyes.sadOriginal = sad;
-  eyes.sadTone = undefined;
-  eyes.sadArtwork = undefined;
-}
-
 // 切换画风时同步替换眼睛、双手和蛋包饭素材，并重置画布。
 function selectDragonActions(assets, material) {
   expressionRequest++;
   stopPrayer();
   eyes.reset();
   dragonFaces.reset();
-  if (material === 'original') {
-    dragonFaces = originalActions.faces;
-  } else {
-    dragonFaces = new DragonFaces(faceCanvas);
-    dragonFaces.atlas = assets.expressions;
-    dragonFaces.omurice.sprite = assets.plate;
-    dragonFaces.omurice.bottle = assets.bottle;
-  }
-  selectSadArtwork(assets.sad);
-  prayerEyes = assets['prayer-eyes'];
-  const hands = assets['prayer-hands'];
+  dragonFaces = material === 'original' ? originalFaces : new DragonFaces(faceCanvas, assets);
+  prayerEyes = assets.eyelids;
+  const { hands } = assets;
   hands.alt = '';
   hands.draggable = false;
   prayerHands.replaceChildren(hands);
-  prayerReady = assets === originalActions ? assets.ready : true;
-  for (const canvas of [prayerPortrait, prayerHalf]) {
-    canvas.width = EYE_ARTWORK.width;
-    canvas.height = EYE_ARTWORK.height;
-  }
+  prayerReady = assets.ready;
   prayerRow = prayerTone = undefined;
   activeDragonStyle = material;
 }
@@ -447,10 +441,12 @@ function paintPrayerEyes(canvas, column, row, tone) {
 
 // 换前发时同时换两帧，只调瞳色时重画仍露出虹膜的半闭帧。
 function preparePrayerFrames(row, tone) {
-  if (prayerPortrait.hasAttribute('data-composite')) {
+  if (prayerPortrait.hasAttribute('data-composite') || prayerPortrait.width !== EYE_ARTWORK.width) {
     delete prayerPortrait.dataset.composite;
-    prayerPortrait.width = EYE_ARTWORK.width;
-    prayerPortrait.height = EYE_ARTWORK.height;
+    for (const canvas of [prayerPortrait, prayerHalf]) {
+      canvas.width = EYE_ARTWORK.width;
+      canvas.height = EYE_ARTWORK.height;
+    }
     prayerRow = undefined;
   }
   if (prayerRow !== row) paintPrayerEyes(prayerPortrait, 0, row, null);
@@ -465,10 +461,14 @@ async function loadPortrait(model, request) {
   try {
     const picture = await preparePortrait(model.asset, request);
     if (assetLoading !== request) return;
+    // 角色刚切换时，手动预览可能先于动作素材到达。只接续本次请求里最后一次有效预览。
+    const pending = request.expression;
+    const resume = pending && pending.sequence === expressionRequest;
     displayPortrait(picture, model, request);
     configureEyes();
     paintCharacter();
     routeCursor(lastCursor);
+    if (resume) void showExpression(pending.message);
   } catch {
     if (assetLoading === request) bridge.assetError();
   } finally {
@@ -701,6 +701,11 @@ async function showExpression(message, fromIdleCycle = false) {
   if (!fromIdleCycle) interruptIdleAction();
   const request = ++expressionRequest;
   if (layout.praying) return;
+  // 换画风、角色或服装期间不在旧立绘上播放新动作。后续换装会自然丢弃过期请求。
+  if (assetLoading && assetLoading.key !== paintedKey) {
+    assetLoading.expression = { message, sequence: request };
+    return;
+  }
   const name = typeof message === 'string' ? message : message?.name;
   // 半身立绘由同一个控制器播放和排队，表情素材取自当前角色。
   if (portraitFace) {

@@ -4,7 +4,7 @@ import { DEFAULT_CHARACTER_ASSET, EYE_ARTWORK, eyeTrackingEnabled, eyeWarpWeight
 import { imagePoint } from '../src/shared/hit-test.js';
 import { normalizeSettings } from '../src/core/settings.js';
 import { KANNA_ASSET, KOKKORO_ASSET, MARO_ASSET } from '../src/shared/characters.js';
-import { MARO_EYE_ARTWORK, maroEyeForeground, maroEyeMask, maroGazeWeight } from '../src/shared/maro-eyes.js';
+import { MARO_EYE_ARTWORK, MARO_STYLED_EYE_ARTWORK, maroEyeForeground, maroEyeMask, maroGazeWeight } from '../src/shared/maro-eyes.js';
 
 // 构造绘制后的屏幕落点，验证坐标还原而不是重复目标计算公式。
 function screenPoint(source, rect, pose) {
@@ -71,6 +71,18 @@ test('麻吕视线限于眼白内部并固定边缘', () => {
     assert.equal(maroGazeWeight(eye.x, eye.y, eye), 0);
     assert.equal(maroGazeWeight(eye.x + eye.width / 2, 700, eye), 0);
   });
+});
+
+// 每种新画风都应允许两只眼睛独立移动，两侧垂下的发尖和眼睑完全静止。
+test('麻吕新画风的跟随范围绕开两束前发', () => {
+  const [left, right] = MARO_STYLED_EYE_ARTWORK.eyes;
+  assert.equal(maroGazeWeight(437, 629, left), 1);
+  assert.equal(maroGazeWeight(672, 627, right), 1);
+  assert.equal(maroGazeWeight(386, 624, left), 0);
+  assert.equal(maroGazeWeight(696, 610, right), 0);
+  for (const eye of [left, right]) {
+    for (const point of eye.aperture) assert.equal(maroGazeWeight(...point, eye), 0);
+  }
 });
 
 // 身体比眼部移动更轻，翻转后仍按屏幕方向倾斜，不能看向右边却往左倒。

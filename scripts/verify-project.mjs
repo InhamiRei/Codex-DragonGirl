@@ -25,6 +25,8 @@ else suite.push(
     .map((name) => [name, [`scripts/${name}.mjs`]]),
 );
 
+// 四角色画风也适用于 Linux 独立桌面，不依赖原生跟随桥。
+suite.push(['art-styles', ['scripts/art-styles-smoke.mjs']]);
 // 各平台验收主题切换、六语运行和长文本排版，原生隐藏和最小化另由飘雪专项覆盖。
 suite.push(['theme', ['scripts/theme-smoke.mjs']], ['i18n', ['scripts/i18n-smoke.mjs']], ['layout', ['scripts/layout-smoke.mjs']]);
 if (process.platform === 'darwin') suite.push(['sidebar-snow', ['scripts/sidebar-snow-smoke.mjs']]);

@@ -171,6 +171,19 @@ test('角色可适应小工作区且保留回弹边距', () => {
   assert.equal(stageBounds(rect).width - small.width, 64);
 });
 
+// 附属角色可以继承开关，不能因此覆盖自己已保存的偏好或复制主角色的位置与缩放。
+test('吸附与点击气泡默认开启，附属角色优先沿用已有开关', () => {
+  const primary = normalizeState({ version: 1, scale: 1.25, snapEnabled: false, speechEnabled: false,
+    placement: { displayId: '1', horizontal: { edge: 'start', ratio: 0 }, vertical: { edge: 'end', ratio: 1 } } });
+  assert.deepEqual(normalizeState(), { version: 1, scale: 1, snapEnabled: true, speechEnabled: true, placement: null });
+  assert.deepEqual(normalizeState(undefined, primary), {
+    version: 1, scale: 1, snapEnabled: false, speechEnabled: false, placement: null,
+  });
+  const existing = normalizeState({ version: 1, snapEnabled: true }, primary);
+  assert.equal(existing.snapEnabled, true);
+  assert.equal(existing.speechEnabled, false);
+});
+
 // 损坏的首选项不能让角色变成无限大或移动到 NaN 坐标。
 test('异常配置回退到有限、安全的位置与比例', () => {
   const state = normalizeState({ version: 1, scale: Infinity, snapEnabled: 'false',

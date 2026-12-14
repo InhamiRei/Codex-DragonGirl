@@ -266,7 +266,7 @@ export class WhiteExpressionEyes {
       const skinCtx=surface(area,area);
       skinCtx.drawImage(art,x-middle,y-middle,area,area,0,0,area,area);
       skinCtx.drawImage(art.whiteBlinkClean,x-middle,y-middle,area,area,0,0,area,area);
-      return {rect,right,x,y,style:art.dataset?.whiteArtStyle ?? 'original',
+      return {rect,right,x,y,style:art.dataset?.artStyle ?? 'original',
         iris:readCrop(art,x-middle,y-middle,area,area),
         clean:cleanEye(art,rect),skin:skinCtx.getImageData(0,0,area,area),brush:eyelashBrush(art.whiteBlink,closed),
         closed:closedInk(art,rect,closed),symbols:new Map(),ctx:surface(rect.width,rect.height)};

@@ -41,6 +41,7 @@ async function snapshot() {
     return { menuOpen: !!c.contextMenu, interactive: c.interactive.get('character'), visible: c.visible,
       bounds, area: c.display.workArea, screen: c.display.bounds, state: c.state, character: c.character,
       position: { x: bounds.x + model.rect.x, y: bounds.y + model.rect.y },
+      labels: c.contextMenu?.items.map((item) => item.label),
       expressions: c.contextMenu?.items.find((item) => item.label === '动作')?.submenu.items.map((item) => item.label) };
   });
 }
@@ -312,6 +313,9 @@ try {
   });
   await verifyDragonEyeAtlas();
   const before = await snapshot();
+  // 新建角色默认启用贴边吸附和点击气泡。
+  assert.equal(before.state.snapEnabled, true);
+  assert.equal(before.state.speechEnabled, true);
   await application.evaluate(() => {
     const window = globalThis.__dragonGirlTest.windows.get('character');
     globalThis.__menuGeometryCalls = [];
@@ -327,6 +331,9 @@ try {
   for (const [label, name] of expressions) {
     await openMenu();
     const opened = await snapshot();
+    // 右键菜单不再提供容易误触的持久化开关。
+    assert.ok(!opened.labels.includes('靠近屏幕边缘时吸附'));
+    assert.ok(!opened.labels.includes('点击时显示气泡'));
     assert.deepEqual(opened.expressions, expressions.map(([label]) => label));
     assert.deepEqual(opened.position, before.position, '菜单展开移动了屏幕上的角色');
     assert.deepEqual(opened.state, before.state, '菜单展开改写了偏好');

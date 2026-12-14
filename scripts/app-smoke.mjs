@@ -14,6 +14,10 @@ const root = fileURLToPath(new URL('../', import.meta.url)),
 const dashboardTabs = ['overview', 'usage', 'account-tests', 'dragon-config', 'reset-tracker', 'changelog', 'settings'];
 // 不预装用户音效，首次启动必须直接使用安装包中的九段原声。
 await fs.mkdir(data, { recursive: true });
+// 模拟旧版曾从右键关闭两项功能，验证升级后保留偏好并能在设置页重新开启。
+await fs.writeFile(path.join(data, 'preferences.json'), JSON.stringify({
+  version: 1, snapEnabled: false, speechEnabled: false,
+}));
 // 用旧版默认模板验证用量单位迁移，固定中文以核对中文界面内容。
 await fs.writeFile(
   path.join(data, 'settings.json'),
@@ -904,8 +908,37 @@ async function verifyDashboard() {
   await choose('#event-audio-press', 'ya1');
   await page.locator('#cancel-settings').click();
   assert.equal(await page.locator('#event-audio-press').inputValue(), 'd1');
-  // 从真实设置控件保存自动朝向、视线、眨眼与表情，确认草稿、磁盘和角色保持一致。
+  // 保存其他设置不能改写旧开关，恢复默认也要等用户保存才生效。
+  const snap = page.locator('#snap-enabled');
+  const speechSwitch = page.locator('#speech-enabled');
+  await page.locator('[data-settings-tab="bubble"]').click();
+  assert.equal(await speechSwitch.isChecked(), false);
+  assert.equal(await snap.isChecked(), false);
+  await page.locator('#reset-settings').click();
+  await until(async () => await speechSwitch.isChecked() && await snap.isChecked(), '默认草稿未开启点击气泡与吸附');
+  await page.locator('#cancel-settings').click();
+  assert.equal(await speechSwitch.isChecked(), false);
+  assert.equal(await snap.isChecked(), false);
+  assert.equal(await application.evaluate(() => {
+    const { companion } = globalThis.__dragonGirlApp;
+    companion.toggleBubble();
+    return companion.bubbleVisible;
+  }), false, '未保存时点击角色意外打开气泡');
+  // 通过两个分组的真实控件恢复功能，确认使用原有偏好文件。
+  await speechSwitch.check();
   await page.locator('[data-settings-tab="appearance"]').click();
+  await snap.check();
+  await page.locator('#save-settings').click();
+  await until(() => application.evaluate(() => {
+    const { state } = globalThis.__dragonGirlApp.companion;
+    return state.speechEnabled && state.snapEnabled;
+  }), '保存后未重新启用点击气泡与吸附');
+  await application.evaluate(() => globalThis.__dragonGirlApp.companion.store.flush());
+  const preferences = JSON.parse(await fs.readFile(path.join(data, 'preferences.json'), 'utf8'));
+  assert.equal(preferences.snapEnabled, true);
+  assert.equal(preferences.speechEnabled, true);
+  assert.deepEqual(preferences.sharedSwitches, ['snapEnabled', 'speechEnabled']);
+  // 从真实设置控件保存自动朝向、视线、眨眼与表情，确认草稿、磁盘和角色保持一致。
   assert.equal(await page.locator('#eye-tracking').isChecked(), true);
   assert.equal(await page.locator('#natural-blink').isChecked(), true);
   assert.equal(await page.locator('#dynamic-expressions').isChecked(), true);
@@ -946,11 +979,26 @@ async function verifyDashboard() {
       application.evaluate(
         () =>
           globalThis.__dragonGirlApp.dashboard.pets.size === 4 &&
-          !globalThis.__dragonGirlApp.dashboard.updating &&
+          !globalThis.__dragonGirlApp.dashboard.petUpdate &&
           [...globalThis.__dragonGirlApp.dashboard.pets.values()].every((p) => p.ready.size === 2),
       ),
     '未创建五个实例的独立角色',
   );
+  // 同一条设置指令必须更新已运行的五个实例，收起用量气泡且不打断手动祈祷。
+  const switched = await application.evaluate(async () => {
+    const { companion, dashboard } = globalThis.__dragonGirlApp;
+    const pets = [companion, ...dashboard.pets.values()];
+    companion.prayForCode();
+    for (const pet of dashboard.pets.values()) pet.toggleBubble();
+    const opened = pets.every(pet => pet.bubbleVisible);
+    await dashboard.command('appearance', { speechEnabled: false });
+    const synced = pets.every(pet => !pet.state.speechEnabled && pet.state.snapEnabled);
+    const visible = pets.map(pet => pet.bubbleVisible);
+    companion.hideBubble();
+    await dashboard.command('appearance', { speechEnabled: true });
+    return { opened, synced, visible, restored: pets.every(pet => pet.state.speechEnabled) };
+  });
+  assert.deepEqual(switched, { opened: true, synced: true, visible: [true, false, false, false, false], restored: true });
   const before = await application.evaluate(() => ({
     ...globalThis.__dragonGirlApp.companion.character,
   }));
@@ -1028,7 +1076,10 @@ async function verifyDashboard() {
     a.monitor.publish();
   });
   await until(
-    () => application.evaluate(() => globalThis.__dragonGirlApp.dashboard.pets.size === 0),
+    () => application.evaluate(() => {
+      const { dashboard, companion } = globalThis.__dragonGirlApp;
+      return !dashboard.petUpdate && !dashboard.pets.size && !companion.suppressedByFollow && !companion.followMode;
+    }),
     '附属角色退出后未清理',
   );
   // 检查真实气泡页面，确保旧设置迁移后的套餐和单位均显示正确。
@@ -1420,6 +1471,7 @@ async function verifyDashboard() {
           '目录发现',
           '独立筛选',
           '设置保存取消',
+          '保留旧版吸附和气泡开关、取消默认草稿、从系统设置重新开启',
           '视线、眨眼与动态表情开关保存并同步到角色',
           '真实主任务完成事件触发开心表情',
           '九段原声解码与线性波形一致',
