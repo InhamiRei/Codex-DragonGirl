@@ -765,6 +765,7 @@ function receive(next, refreshInstances = false) {
       .map((m) => [m, modelLabel(m)]),
     t('ui.all-models'),
   );
+  if (activeTab === 'usage') renderModelQuota();
   if (activeTab === 'usage' && !reportLoading && reportKey() !== report?.revision) void loadReport();
 }
 // 数据版本与显示偏好共同决定账本是否需要更新，空闲索引不重建热力图。
@@ -907,6 +908,46 @@ function subtree(thread, children) {
   return total;
 }
 // 账本模型分布、图表与表格都来自同一次筛选后的聚合。
+function renderModelQuota() {
+  const panel = $('#quota-models');
+  panel.replaceChildren(node('h2', '', '各模型额度消耗 · 当前周期'));
+  const seen = new Set();
+  const pct = n => n == null ? '—' : Number(n.toFixed(2)) + '%';
+  for (const inst of state.instances) {
+    const q = inst.quota;
+    const account = q?.accountId || inst.identity;
+    const bucket = q?.buckets?.find(b => b.id === 'codex');
+    if (!bucket || !account || seen.has(account)) continue;
+    seen.add(account);
+    const cols = [300,10080].map(m => {
+      const w = bucket.windows.find(w => w.minutes === m && w.resetsAt > Date.now());
+      if (!w) return null;
+      const data = state.summary?.modelQuota?.find(d => d.account === account && d.minutes === m && Math.abs(d.reset-w.resetsAt)<=60000);
+      const total = data && data.at > q.capturedAt ? data.used : w.usedPercent;
+      const assigned = Object.values(data?.points || {}).reduce((a,b)=>a+b,0);
+      return {total, reset:w.resetsAt, tokens:data?.tokens || {}, points:assigned<=total ? data?.points : null,
+        unknown:assigned<=total ? total-assigned : total};
+    });
+    const date = c => c ? new Date(c.reset).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '暂无读数';
+    panel.append(node('p','muted',instanceLabel(inst,state.settings)+(inst.stale?' · 读数已过期':'')+'　5 小时重置 '+date(cols[0])+'　周重置 '+date(cols[1])));
+    const table = node('table'), head = table.createTHead().insertRow(), body = table.createTBody();
+    for (const label of ['模型','5 小时 Tokens','5 小时消耗','本周 Tokens','周消耗']) head.append(node('th',label === '模型' ? '' : 'numeric',label));
+    function line(name,values) {
+      const row = body.insertRow();
+      row.insertCell().textContent = name; for (const v of values) { const cell = row.insertCell(); cell.className = 'numeric'; cell.textContent = v; }
+    }
+    const names = new Set(cols.flatMap(c=>Object.keys(c?.tokens||{})));
+    for (const m of names) line(modelLabel(m),cols.flatMap(c=>[
+      c?.tokens[m]?.toLocaleString() || '—',pct(c?.points?.[m])]));
+    line('未归属',cols.flatMap(c=>['—',pct(c?.unknown)]));
+    line('账号已用',cols.flatMap(c=>['—',pct(c?.total)]));
+    const wrap = node('div','table-scroll');
+    wrap.append(table);
+    panel.append(wrap);
+  }
+  if (!seen.size) panel.append(node('p','muted','等待账号额度读数'));
+  panel.append(node('p','muted','按账号当前重置周期统计，不受上方筛选影响。百分比为占整轮限额的估算值。仅在相邻快照间隔不超过 5 分钟、增量期间只观察到一个模型时归属。混用、缺失及首次读数计入未归属。— 表示暂无可归属数据。跨设备使用和读数延迟可能影响估算。'));
+}
 function renderReport() {
   if (!report) return;
   metrics($('#usage-metrics'), [
@@ -936,6 +977,7 @@ function renderReport() {
     row.append(labels, track);
     models.append(row);
   }
+  renderModelQuota();
   renderThreads();
 }
 // 缺价明细沿用账本筛选，并保留完整模型名、Token 数和用量日期。
