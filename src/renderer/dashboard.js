@@ -899,8 +899,9 @@ async function loadReport() {
   try {
     const next = await call('report', query);
     if (request !== reportRequest) return;
-    // 跨日或切换时区期间的旧结果不能短暂覆盖当前页面。
-    if (zone !== reportingZone() || today !== dayKey(Date.now(), zone)) {
+    // 先核对日期和版本，再更新报告缓存与界面，避免重试期间露出上一范围明细。
+    const staleDay = zone !== reportingZone() || today !== dayKey(Date.now(), zone);
+    if (staleDay || (activeTab === 'usage' && reportKey(today) !== revision)) {
       if (activeTab === 'usage') void loadReport();
       return;
     }
@@ -914,9 +915,7 @@ async function loadReport() {
       reportLoading = false;
       $('#apply-filter').disabled = false;
       $('#export-csv').disabled = $('#export-json').disabled = !loaded;
-      // 排队期间索引或筛选已经改变时，先追上当前报告再提交界面。
-      if (loaded && activeTab === 'usage' && reportKey() !== revision) void loadReport();
-      else if (loaded) renderReport();
+      if (loaded) renderReport();
       else if (activeTab === 'usage') renderActivity();
     }
   }

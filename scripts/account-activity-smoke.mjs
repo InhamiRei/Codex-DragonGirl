@@ -93,12 +93,19 @@ async function start() {
           quota: { accountId: home === office.home ? other : login, rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300 } } }, errors: {} };
     globalThis.usageCalls = [];
     // 让账户应答分别返回，本机报告最后返回，复现首次进入账本的竞争顺序。
-    const gates = globalThis.ledgerGates = Object.fromEntries(['primary', 'office', 'local', 'account']
+    const gates = globalThis.ledgerGates = Object.fromEntries(['primary', 'office', 'local', 'account', 'retry', 'retryStarted']
       .map(name => [name, Promise.withResolvers()]));
     const request = monitor.request.bind(monitor);
+    let accountReports = 0;
     monitor.request = async (type, params) => {
       if (type === 'report' && params?.filter && !Object.keys(params.filter).length) await gates.local.promise;
-      if (type === 'report' && params?.filter?.account === identities[1]) await gates.account.promise;
+      if (type === 'report' && params?.filter?.account === identities[1]) {
+        if (++accountReports === 1) await gates.account.promise;
+        else {
+          gates.retryStarted.resolve();
+          await gates.retry.promise;
+        }
+      }
       return request(type, params);
     };
     // 两个账户合计与旧截图采用同一批数值，部分日期只有一个账户上报。
@@ -262,7 +269,19 @@ async function verifyActivity() {
   await page.locator('.records-panel').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#model-distribution').isVisible(), false);
   assert.equal(await page.locator('#pricing-details').isVisible(), false);
-  await application.evaluate(() => globalThis.ledgerGates.account.resolve());
+  // 首个账户报告返回前推进索引版本，过期报告也不能打开仍保留旧数据的明细面板。
+  await application.evaluate(async () => {
+    const { monitor } = globalThis.__dragonGirlApp;
+    monitor.dataRevision = (monitor.dataRevision ?? 0) + 1;
+    monitor.emit('update', monitor.snapshot());
+    globalThis.ledgerGates.account.resolve();
+    await Promise.race([globalThis.ledgerGates.retryStarted.promise, new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('当前账户报告未重新读取')), 8000).unref();
+    })]);
+  });
+  assert.equal(await page.locator('.records-panel').isVisible(), false);
+  assert.equal(await page.locator('#model-distribution').isVisible(), false);
+  await application.evaluate(() => globalThis.ledgerGates.retry.resolve());
   await page.waitForFunction(before => {
     const value = document.querySelector('#usage-metrics .metric:nth-child(2)');
     return value.innerText !== before && value.querySelector('.metric-value').innerText !== '—';
