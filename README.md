@@ -68,11 +68,11 @@ Run one of these from the download directory. Substitute the version you downloa
 
 ```sh
 # Ubuntu / Debian
-sudo apt install ./Codex-DragonGirl-1.9.11-Linux-x64.deb
+sudo apt install ./Codex-DragonGirl-1.9.12-Linux-x64.deb
 
 # Portable AppImage
-chmod +x ./Codex-DragonGirl-1.9.11-Linux-x64.AppImage
-./Codex-DragonGirl-1.9.11-Linux-x64.AppImage
+chmod +x ./Codex-DragonGirl-1.9.12-Linux-x64.AppImage
+./Codex-DragonGirl-1.9.12-Linux-x64.AppImage
 ```
 
 Linux supports standalone desktop mode, character interactions, quota bubbles, local usage, and task alerts. Quota checks use an installed Codex CLI that is already signed in. On Wayland, run the app through XWayland. Window following is available on Windows and macOS. Tray availability depends on your desktop environment, and launching the app again opens the existing manager.
@@ -147,8 +147,8 @@ In System Settings → Statistics → Ledger time zone, follow the system or sea
 
 - **Account quotas** come from the official account interface and preserve the returned buckets, window lengths, reset times, and reset credits. Unknown, offline, stale, and actual zero values are shown separately.
 - **Local usage** comes from logs and Zstandard archives in `sessions/` and `archived_sessions/`. Request records and changes in legacy totals are supported. Cached and reasoning tokens are not counted twice.
-- **Total tokens** uses `account/usage/read` through the signed-in Codex CLI when you open the ledger. Shared accounts count once. Results stay in memory. For each account and date, reported usage takes precedence, including an explicit zero. Local records fill gaps until a report arrives, so the total can change in either direction.
-- **Dates and details.** Reported dates stay as supplied. Local dates use the ledger time zone. Dedicated API key folders use local records. Older records with no account are included only on days with no reported usage. Instance, project, model, speed and source filters use local data, as do token breakdowns, costs, sessions, exports, budgets and the bubble. The line connects recorded points without adding usage for missing dates.
+- **Local token total** and the default activity chart use indexed session records in the ledger time zone. The same records supply token breakdowns, costs, sessions, exports, budgets and the bubble.
+- **Official usage** is available from the activity chart's source selector. The signed-in Codex CLI fetches `account/usage/read` once per shared account, with an in-memory cache. The chart uses service-reported dates and totals, including explicit zeros. Account and date filters apply to this view. Instance, project, model, speed and source filters apply to local records. The line connects the dates with records.
 - **Estimated API costs** use rates for the date of usage. The official bill determines actual charges. The ledger lists unpriced usage with model, reason, date, and token count. Add prices in System Settings when you have applicable rates.
 - **Task alerts** come from observed log events. A manual refresh waits for account queries and incremental indexing. Folders sharing an account do not add independent quota.
 

@@ -2,7 +2,11 @@
   "name": "日本語",
   "messages": {
     "activity.all": "全アカウント",
-    "activity.tokens": "合計トークン",
+    "activity.tokens": "ローカルトークン合計",
+    "activity.source": "使用量の取得元",
+    "activity.official": "公式使用量",
+    "activity.official-filters": "公式使用量はアカウントと日付で絞り込めます。",
+    "activity.incomplete": "一部のアカウントの使用量を取得できませんでした",
     "activity.progress": "取得中 {count}/{size}",
     "activity.latest": "公式 {day} まで",
     "activity.cached": "公式キャッシュ",
@@ -13,7 +17,7 @@
     "activity.details": "キャッシュ {cached} · 推論 {reasoning}",
     "activity.local": "この端末",
     "activity.shared": "{count} インスタンス",
-    "activity.official-note": "各アカウントの公式日次データを優先し、記録のない日をローカルデータで補います。",
+    "activity.official-note": "サービスから報告されたアカウントごとの日次使用量と日付を表示します。",
     "activity.missing": "記録なし",
     "activity.unavailable": "ChatGPT アカウントで Codex にログインし、アカウントを更新してください。",
     "activity.changed": "アカウントが変わりました。更新して再試行してください。",
@@ -998,6 +1002,12 @@
     "ui.tokens": "トークン"
   },
   "releases": {
+    "1.9.12": [
+      "ローカル合計と公式使用量",
+      "ローカルトークンの合計はセッション台帳から集計します。グラフで公式使用量を選ぶと、各アカウントの取得が終わった時点で日次データを表示します。",
+      "macOS で使用枠の吹き出しが Codex のウィンドウの後ろに隠れることがある問題を修正しました。",
+      "概要の「使用量台帳を開く」をカードの右下に移し、テキストボタンの余白とホバー表示を調整しました。"
+    ],
     "1.9.11": [
       "使用量の合計と推移",
       "各アカウントの公式日次データを優先し、記録のない日をローカルデータで補います。共有アカウントは一度だけ集計します。",

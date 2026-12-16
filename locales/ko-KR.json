@@ -2,7 +2,11 @@
   "name": "한국어",
   "messages": {
     "activity.all": "전체 계정",
-    "activity.tokens": "총 토큰",
+    "activity.tokens": "로컬 토큰 합계",
+    "activity.source": "사용량 출처",
+    "activity.official": "공식 사용량",
+    "activity.official-filters": "공식 사용량은 계정과 날짜로 필터링할 수 있습니다.",
+    "activity.incomplete": "일부 계정의 사용량을 가져오지 못했습니다",
     "activity.progress": "조회 중 {count}/{size}",
     "activity.latest": "공식 {day}까지",
     "activity.cached": "공식 캐시",
@@ -13,7 +17,7 @@
     "activity.details": "캐시 {cached} · 추론 {reasoning}",
     "activity.local": "이 기기",
     "activity.shared": "인스턴스 {count}개",
-    "activity.official-note": "계정별로 공식 일일 사용량을 우선하고 기록이 없는 날은 로컬 데이터로 채웁니다.",
+    "activity.official-note": "서비스가 보고한 계정별 일일 사용량과 날짜를 표시합니다.",
     "activity.missing": "기록 없음",
     "activity.unavailable": "ChatGPT 계정으로 Codex에 로그인한 다음 계정을 새로 고치세요.",
     "activity.changed": "계정이 변경되었습니다. 계정을 새로 고친 후 다시 시도하세요.",
@@ -998,6 +1002,12 @@
     "ui.tokens": "토큰"
   },
   "releases": {
+    "1.9.12": [
+      "로컬 합계와 공식 사용량",
+      "로컬 토큰 합계는 세션 장부에서 계산합니다. 활동 차트에서 공식 사용량을 선택하면 각 계정의 조회가 끝난 뒤 일일 데이터를 표시합니다.",
+      "macOS에서 사용 한도 말풍선이 Codex 창 뒤에 가려질 수 있는 문제를 수정했습니다.",
+      "개요의 ‘사용량 장부 열기’를 카드 오른쪽 아래로 옮기고 텍스트 버튼의 여백과 마우스 오버 표시를 다듬었습니다."
+    ],
     "1.9.11": [
       "사용량 합계와 추이",
       "계정별로 공식 일일 사용량을 우선하고 기록이 없는 날은 로컬 데이터로 채웁니다. 공유 계정은 한 번만 집계합니다.",

@@ -243,6 +243,58 @@ test('增量账本处理半行和重复扫描，不串账号', async (t) => {
   assert.equal(ledger.report().total, 420);
 });
 
+// 用一份真实 JSONL 依次写入请求明细和同请求的累计快照，跨日归组后仍按请求累计一次。
+test('本机全历史累计在不同时区随新增请求增长，重复快照不改变总量', async (t) => {
+  const { dir, ledger } = await fixture(t);
+  const file = path.join(dir, 'global-usage.jsonl');
+  const thread = 'global-usage';
+  const timestamps = ['2026-03-08T09:59:59Z', '2026-03-08T10:00:00Z',
+    '2026-11-01T08:59:59Z', '2026-11-01T09:00:00Z', '2026-12-31T15:59:59Z', '2026-12-31T16:00:00Z'];
+  const zones = ['America/Los_Angeles', 'Europe/Berlin', 'Asia/Shanghai', 'Asia/Kathmandu',
+    'Australia/Lord_Howe', 'Pacific/Kiritimati', 'Pacific/Pago_Pago', 'UTC'];
+  await fs.writeFile(file, JSON.stringify(event('session_meta', { id: thread, creator_account_id: 'fixture' })) + '\n');
+  let total = 0;
+  const recorded = [];
+
+  // 分别核对每个时区的日分组与全部记录合计，避免日期边界吞掉或重复纳入日志。
+  function verifyTotals() {
+    for (const timezone of zones) {
+      const expectedDays = {};
+      for (const { timestamp, tokens } of recorded) {
+        const day = dayKey(Date.parse(timestamp), timezone);
+        expectedDays[day] = (expectedDays[day] || 0) + tokens;
+      }
+      const report = ledger.report({}, { timezone });
+      assert.equal(report.total, total, timezone);
+      assert.deepEqual(report.daily, expectedDays, timezone);
+    }
+  }
+
+  for (const [index, timestamp] of timestamps.entries()) {
+    const turn = 'turn-' + index;
+    const tokens = (index + 1) * 100;
+    const usage = { input_tokens: tokens, output_tokens: 0, total_tokens: tokens };
+    recorded.push({ timestamp, tokens });
+    total += tokens;
+    const threadUsage = { input_tokens: total, output_tokens: 0, total_tokens: total };
+    const record = { type: 'token_usage_record', timestamp, payload: {
+      thread_id: thread, turn_id: turn, response_id: turn, usage, turn_token_usage: usage, thread_token_usage: threadUsage,
+    } };
+    await fs.appendFile(file, JSON.stringify(record) + '\n');
+    await ledger.scanFile(file, 'home');
+    verifyTotals();
+
+    // 现代日志仍会追加兼容旧版本的快照，重扫和默认保留设置都不能把它当成额外用量。
+    const snapshot = count(total, 0);
+    snapshot.timestamp = new Date(Date.parse(timestamp) + 1).toISOString();
+    await fs.appendFile(file, JSON.stringify(snapshot) + '\n');
+    await ledger.scanFile(file, 'home');
+    await ledger.scanFile(file, 'home');
+    ledger.prune(normalizeSettings().retentionDays);
+    verifyTotals();
+  }
+});
+
 // 账本续读只忽略分支补写的中断，保留工作状态、用量和真正的停止结果。
 test('分支补写的中断不会覆盖账本中侧边聊天的实际任务状态', async (t) => {
   const { dir, ledger } = await fixture(t);

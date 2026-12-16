@@ -37,6 +37,7 @@ let state,
   replaceSettings = false,
   reportLoading = false,
   reportRequest = 0,
+  failedReportScope,
   threadPage = 1,
   activityMode = 'heatmap',
   activityYear,
@@ -210,6 +211,11 @@ function renderPageHeader() {
   $('#index-state').hidden = hideUsageStatus || !$('#index-state').textContent;
 }
 
+// 账户选择跟随整个账本，官方查询只在用户查看官方图表时启动。
+function syncLedgerActivity() {
+  activityView?.sync(state, filter, activeTab === 'usage' && dashboardVisible && $('#activity-source').value === 'official');
+}
+
 // 路由只切换本地内容区，设置草稿不因切页丢失。
 function switchTab(tab) {
   if (!Object.hasOwn(pageTitles, tab)) return;
@@ -227,9 +233,12 @@ function switchTab(tab) {
   }
   $('#settings-save-bar').hidden = tab !== 'settings';
   renderPageHeader();
-  activityView.sync(state, filter, tab === 'usage' && dashboardVisible);
+  syncLedgerActivity();
   if (tab === 'overview') renderOverview();
-  if (tab === 'usage') void loadReport();
+  if (tab === 'usage') {
+    if (report?.revision === reportKey() && failedReportScope === undefined) renderActivity();
+    else void loadReport();
+  }
   if (tab === 'account-tests') void accountTests.open().catch(() => {});
   if (tab === 'dragon-config') companionConfig.open(state.settings);
   resetTracker?.setActive(tab === 'reset-tracker');
@@ -376,16 +385,32 @@ function syncAccountTooltip(badge) {
   }
   hideChartTooltip();
 }
-// 同一份按日数据同时驱动总量、热力图和折线图，切换图表只替换绘制方式。
+// 累计卡固定使用本机账本，热力图和折线图使用用户明确选中的来源。
 function renderActivity() {
   const target = $('#usage-chart');
   if (target.contains(tooltipTarget)) hideChartTooltip();
-  const today = dayKey(Date.now(), reportingZone());
+  const zone = reportingZone();
+  const today = dayKey(Date.now(), zone);
   const bounds = filter.range ? rangeDays(filter.range, today) : filter;
-  // 切换账户期间不把上一份本机报告拼到新账户上。
-  const data = report?.filter?.account === (activityView.account || undefined) ? report : null;
-  const view = activityView.display(data, bounds);
-  renderLedgerMetrics(view, data);
+  const { scope } = ledgerSelection(zone, today);
+  // 查询期间仅保留当前范围的本机记录，旧账户或旧日期的合计不能出现在新范围。
+  const data = report?.scope === scope ? report : null;
+  const official = $('#activity-source').value === 'official';
+  const view = official ? activityView.display(bounds, scope) : { daily: data?.daily || {}, total: data?.total, latest: '' };
+  const summary = $('#activity-summary');
+  renderLedgerMetrics(data, failedReportScope === scope);
+  // 模型、会话和费率明细必须与当前筛选范围一致，等新报告返回再显示。
+  $('#model-distribution').hidden = !data;
+  $('.records-panel').hidden = !data;
+  $('#pricing-details').hidden = !data?.unpriced.length;
+  summary.title = view.title || '';
+  // 首次读取尚未完成时，活动图也不显示一个临时的零用量汇总。
+  if (view.total == null) {
+    target.replaceChildren();
+    summary.textContent = view.note || '';
+    $('.activity-legend').hidden = true;
+    return;
+  }
   const dates = Object.keys(view.daily);
   const years = [...new Set(dates.map(day => day.slice(0, 4)))].sort().reverse();
   if (!years.length) years.push((bounds.fromDay || bounds.toDay || today).slice(0, 4));
@@ -400,16 +425,17 @@ function renderActivity() {
   const weeks = activityCalendar(view.daily, year, lastDay, bounds);
   const days = weeks.flatMap(week => week.days);
   // 同一筛选的后台刷新保持历史阅读位置，换年、换账户或主动筛选时回到最新日期。
-  const scope = JSON.stringify([year, activityView.account, filter]);
-  const anchor = scope === activityScope ? activityLineAnchor(target) : undefined;
-  activityScope = scope;
+  const chartScope = JSON.stringify([year, activityView.account, filter, official]);
+  const anchor = chartScope === activityScope ? activityLineAnchor(target) : undefined;
+  activityScope = chartScope;
   target.replaceChildren();
   target.dataset.mode = activityMode;
   if (activityMode === 'heatmap') renderHeatmap(target, weeks, days, chartHint);
   else renderActivityLine(target, days, chartHint, anchor);
-  $('#activity-summary').textContent = t('dashboard.tokens-active-days', {
+  const yearly = t('dashboard.tokens-active-days', {
     0: year, 1: compact(weeks.at(-1).cumulative), 2: days.filter(day => day.value > 0).length,
   });
+  summary.textContent = [yearly, view.note].filter(Boolean).join(' · ');
   $('.activity-legend').hidden = activityMode !== 'heatmap';
 }
 // 明确标注用量来源、官方报表月份和读取时间，旧读数与当前查询错误可同时查看。
@@ -713,7 +739,7 @@ function receive(next, refreshInstances = false) {
   renderMonitorStatus();
   if (activeTab === 'overview') renderOverview();
   renderRefresh();
-  activityView?.sync(state, filter, activeTab === 'usage' && dashboardVisible);
+  syncLedgerActivity();
   accountTests?.updateAccounts();
   if (activeTab === 'dragon-config') companionConfig.update(state.settings);
   resetTracker?.setTimezone(reportingZone());
@@ -843,10 +869,18 @@ function currentFilter() {
     toDay: $('#filter-to').value,
   };
 }
+
+// 界面缓存与账本请求使用同一份账户、日期和细分条件，时区变化也创建新的统计范围。
+function ledgerSelection(zone, today) {
+  const query = ledgerQuery(filter, zone, today);
+  if (activityView.account) query.account = activityView.account;
+  return { query, scope: JSON.stringify([zone, query]) };
+}
+
 // 查询只在必要时执行，失败后保留上次完整结果。
 async function loadReport() {
   if (!state) return;
-  activityView.sync(state, filter, activeTab === 'usage' && dashboardVisible);
+  syncLedgerActivity();
   const request = ++reportRequest;
   const zone = reportingZone();
   const today = dayKey(Date.now(), zone);
@@ -855,14 +889,14 @@ async function loadReport() {
   if (range) showRange(range, today);
   const indexedAt = state.indexedAt;
   const revision = reportKey(today);
+  const { query, scope } = ledgerSelection(zone, today);
   let loaded = false;
   reportLoading = true;
+  failedReportScope = undefined;
   $('#apply-filter').disabled = true;
   $('#export-csv').disabled = $('#export-json').disabled = true;
+  if (activeTab === 'usage') renderActivity();
   try {
-    const query = ledgerQuery(filter, zone, today);
-    // 单账户按已核实的身份筛选本机记录，导出和分页沿用这份查询。
-    if (activityView.account) query.account = activityView.account;
     const next = await call('report', query);
     if (request !== reportRequest) return;
     // 跨日或切换时区期间的旧结果不能短暂覆盖当前页面。
@@ -871,16 +905,19 @@ async function loadReport() {
       return;
     }
     if (filter.range && report?.today !== today) activityYear = Number(today.slice(0, 4));
-    report = { ...next, indexedAt, revision, filter: query, today };
-    renderReport();
+    report = { ...next, indexedAt, revision, scope, filter: query, today };
     loaded = true;
   } catch {
+    if (request === reportRequest) failedReportScope = scope;
   } finally {
     if (request === reportRequest) {
       reportLoading = false;
       $('#apply-filter').disabled = false;
       $('#export-csv').disabled = $('#export-json').disabled = !loaded;
+      // 排队期间索引或筛选已经改变时，先追上当前报告再提交界面。
       if (loaded && activeTab === 'usage' && reportKey() !== revision) void loadReport();
+      else if (loaded) renderReport();
+      else if (activeTab === 'usage') renderActivity();
     }
   }
 }
@@ -898,11 +935,13 @@ function subtree(thread, children) {
   }
   return total;
 }
-// 总量与活动图采用同一来源，输入、输出、缓存、推理和估价只使用本机可核对的明细。
-function renderLedgerMetrics(view, data) {
+// 总量、输入、输出、缓存、推理和估价均使用同一次本机账本查询。
+function renderLedgerMetrics(data, failed) {
   const dash = '—';
+  const note = failed ? t('monitor.couldn-t-refresh-the-local-ledger')
+    : data ? t('activity.local') : t('dashboard.reading-local-records');
   metrics($('#usage-metrics'), [
-    [t('activity.tokens'), view.total == null ? dash : compact(view.total), view.note],
+    [t('activity.tokens'), data ? compact(data.total) : dash, note],
     [t('dashboard.input-tokens'), data ? compact(data.input) : dash,
       data ? t('activity.output', { output: compact(data.output) }) : dash],
     [t('dashboard.cache-hit-rate'), data?.input ? Math.round(data.cached / data.input * 100) + '%' : dash,
@@ -910,8 +949,7 @@ function renderLedgerMetrics(view, data) {
     [t('dashboard.estimated-api-cost'), data?.total ? money(data.cost) : dash, data ? pricingCoverage(data) : dash],
   ]);
   const cards = $('#usage-metrics').children;
-  cards[0].title = view.title;
-  for (const card of [cards[1], cards[2], cards[3]]) card.title = t('activity.local');
+  for (const card of cards) card.title = t('activity.local');
   if (data) cards[1].title += ' · ' + t('dashboard.requests-incremental-records', { 0: data.requests.toLocaleString(locale) });
 }
 
@@ -946,8 +984,6 @@ function renderPricingDetails() {
     'price-period': t('dashboard.no-price-for-this-date'),
     'tier-price': t('dashboard.no-price-for-this-speed-tier'),
   };
-  const details = $('#pricing-details');
-  details.hidden = !report.unpriced.length;
   const rows = document.createDocumentFragment();
   for (const entry of report.unpriced) {
     const row = node('tr');
@@ -1290,7 +1326,7 @@ async function start() {
   const stopVisibility = bridge.onDashboardVisibility(visible => {
     dashboardVisible = visible;
     if (state) applySnowSettings(state.settings);
-    activityView?.sync(state, filter, activeTab === 'usage' && visible);
+    syncLedgerActivity();
   });
   // 管理窗口关闭或重载时解除原生和画布订阅并释放像素缓冲。
   window.addEventListener('pagehide', () => {
@@ -1423,6 +1459,11 @@ async function start() {
       renderThreads();
       $('.records-panel').scrollIntoView({ block: 'start' });
     });
+  // 切换图表来源只改变图表，页头累计仍从本机账本读取。
+  $('#activity-source').addEventListener('change', () => {
+    syncLedgerActivity();
+    renderActivity();
+  });
   $('#activity-year').addEventListener('change', () => {
     activityYear = Number($('#activity-year').value);
     renderActivity();

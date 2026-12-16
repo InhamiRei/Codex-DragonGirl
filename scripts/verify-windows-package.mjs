@@ -84,7 +84,7 @@ try {
   report.checks.push('NSIS 安装包 SHA-256', '更新提示、下载校验、关闭弹窗后继续下载与安装操作');
   report.checks.push('重置卡悬停、滚动跟随、键盘访问、滚出视口与后台刷新');
   report.checks.push('公开重置检测、方格日历、双语公告及窄窗内部滚动');
-  report.checks.push('官方日用量、本机补缺、账户切换与热力图和折线图');
+  report.checks.push('本机累计、独立官方日用量、账户切换与热力图和折线图');
   report.checks.push('三分钟音效导入、波形裁剪与播放、修复及升级后保留音效分配');
   report.checks.push('主题切换、保存重启与桌宠外观隔离');
   await fs.writeFile(path.join(output, 'verification-Windows-x64.json'), JSON.stringify(report, null, 2));

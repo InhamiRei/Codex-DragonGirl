@@ -2,7 +2,11 @@
   "name": "简体中文",
   "messages": {
     "activity.all": "全部账户",
-    "activity.tokens": "Tokens 总量",
+    "activity.tokens": "本机 Tokens 累计",
+    "activity.source": "用量来源",
+    "activity.official": "官方日用量",
+    "activity.official-filters": "官方日用量支持按账户和日期筛选。",
+    "activity.incomplete": "部分账户未返回用量",
     "activity.progress": "查询中 {count}/{size}",
     "activity.latest": "官方至 {day}",
     "activity.cached": "官方缓存",
@@ -13,7 +17,7 @@
     "activity.details": "缓存 {cached} · 推理 {reasoning}",
     "activity.local": "本机记录",
     "activity.shared": "{count} 个实例",
-    "activity.official-note": "优先使用各账户的官方每日用量，缺少的日期由本机记录补齐。",
+    "activity.official-note": "展示各账户已上报的官方日用量，日期沿用服务端记录。",
     "activity.missing": "暂无记录",
     "activity.unavailable": "请在 Codex 中使用 ChatGPT 账户登录，再刷新账户。",
     "activity.changed": "账户已变更，请刷新账户后重试。",
@@ -998,6 +1002,12 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.12": [
+      "本机累计与官方用量",
+      "本机 Tokens 累计固定使用会话账本。可在活动图的来源菜单查看官方日用量，各账户查询结束后一起更新。",
+      "修复 macOS 跟随 Codex 时额度气泡可能被主窗口盖住的问题。",
+      "将总览的「查看详细账本」移到卡片右下角，并调整文字按钮的留白与悬浮样式。"
+    ],
     "1.9.11": [
       "用量汇总与趋势图",
       "按账户和日期优先使用官方数据，缺少的记录由本机补齐。共用账户只统计一次。",

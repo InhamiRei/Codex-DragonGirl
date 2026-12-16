@@ -16,7 +16,7 @@ const executablePath = process.env.DRAGONGIRL_TEST_EXECUTABLE || process.env.DRA
 const today = dayKey(Date.now(), 'Asia/Shanghai');
 const account = 'sample-account', second = 'another-account';
 const extra = ['office', 'duplicate', 'api'].map(name => path.join(user, name));
-const local = {}, official = [], officeDays = new Set();
+const local = {}, official = [];
 let application, page;
 const errors = [];
 
@@ -40,7 +40,6 @@ async function prepare() {
     if (index > 0 && index % 12 !== 0) official.push({ startDate: day, tokens: index === 4 ? 0 : value + (index % 3) * 179032 });
     if (index === 2 || index % 9 === 5 || index % 7 === 6) continue;
     local[day] = value;
-    if (index % 2) officeDays.add(day);
     const id = 'activity-' + index;
     rows.push(
       { type: 'session_meta', timestamp, payload: { id, creator_account_id: index % 2 ? second : account, cwd: '/projects/DragonGirl' } },
@@ -93,11 +92,22 @@ async function start() {
       : { account: { type: 'chatgpt', planType: home === office.home ? 'pro' : 'plus' },
           quota: { accountId: home === office.home ? other : login, rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300 } } }, errors: {} };
     globalThis.usageCalls = [];
+    // 让账户应答分别返回，本机报告最后返回，复现首次进入账本的竞争顺序。
+    const gates = globalThis.ledgerGates = Object.fromEntries(['primary', 'office', 'local', 'account']
+      .map(name => [name, Promise.withResolvers()]));
+    const request = monitor.request.bind(monitor);
+    monitor.request = async (type, params) => {
+      if (type === 'report' && params?.filter && !Object.keys(params.filter).length) await gates.local.promise;
+      if (type === 'report' && params?.filter?.account === identities[1]) await gates.account.promise;
+      return request(type, params);
+    };
     // 两个账户合计与旧截图采用同一批数值，部分日期只有一个账户上报。
     monitor.activityReader = async home => {
       if (home === duplicate.home || home === api.home) throw new Error('不应读取重复账户或 API Key');
       const isOffice = home === office.home;
-      globalThis.usageCalls.push(isOffice ? 'office' : 'primary');
+      const name = isOffice ? 'office' : 'primary';
+      globalThis.usageCalls.push(name);
+      await gates[name].promise;
       if (globalThis.fixtureMode === 'unsupported') throw new Error('method not found');
       if (globalThis.fixtureMode === 'empty') return { accountId: isOffice ? other : login, buckets: null };
       if (globalThis.fixtureMode === 'partial' && isOffice) throw new Error('connection timeout');
@@ -114,8 +124,35 @@ async function start() {
   }, { buckets: official, login: account, other: second, identities: [digest(account), digest(second)] });
   assert.deepEqual(await application.evaluate(() => globalThis.usageCalls), []);
   await page.locator('[data-tab="usage"]').click();
+  await verifyInitialTotal();
   // 年初用于周一对齐的空格不可见，等待实际有记录的日期。
   await page.waitForSelector('#usage-chart .activity-cell[data-tooltip*="Tokens"]');
+}
+
+// 先返回一份账户，再读取本机账本；官方分批应答不能改写本机累计或提前显示部分图表。
+async function verifyInitialTotal() {
+  const card = page.locator('#usage-metrics .metric').first();
+  const value = card.locator('.metric-value');
+  const summary = page.locator('#activity-summary');
+  await card.getByText('正在读取本机记录', { exact: true }).waitFor();
+  assert.deepEqual(await application.evaluate(() => globalThis.usageCalls), []);
+  await chooseSource('official');
+  await summary.filter({ hasText: '查询中 0/2' }).waitFor();
+  await application.evaluate(() => globalThis.ledgerGates.office.resolve());
+  await summary.filter({ hasText: '查询中 1/2' }).waitFor();
+  assert.equal(await value.textContent(), '—');
+  assert.equal(await page.locator('#usage-chart .activity-cell').count(), 0);
+  await application.evaluate(() => globalThis.ledgerGates.local.resolve());
+  const total = compact(Object.values(local).reduce((sum, n) => sum + n, 0));
+  await value.filter({ hasText: total }).waitFor();
+  assert.equal(await summary.textContent(), '查询中 1/2');
+  await application.evaluate(() => globalThis.ledgerGates.primary.resolve());
+}
+
+// 正常操作来源菜单，覆盖主动查看官方和返回本机趋势的交互。
+async function chooseSource(value) {
+  await page.locator('[data-select="activity-source"]').click();
+  await page.locator(`#activity-source-list [data-value="${value}"]`).click();
 }
 
 // 用页头真实下拉菜单选账户，核对所有视图复用的账户范围。
@@ -139,12 +176,9 @@ async function refresh(mode) {
   assert.fail('刷新后两份独立账户数据未全部重新读取');
 }
 
-// 按夹具中两个账户各自上报的日期计算期望值，独立于渲染器的汇总实现。
+// 两个账户上报的合计等于夹具总量；本机记录不会为官方图表填补任何日期。
 function expectedUsage() {
-  const days = { ...local };
-  for (const [index, { startDate, tokens }] of official.entries())
-    days[startDate] = tokens + (index % 7 === 1 && officeDays.has(startDate) ? local[startDate] : 0);
-  return days;
+  return Object.fromEntries(official.map(({ startDate, tokens }) => [startDate, tokens]));
 }
 
 // 紧凑显示与账本整数分开核对，确保汇总后只舍入一次。
@@ -152,7 +186,7 @@ function compact(value) {
   return new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 }).format(value);
 }
 
-// 使用实际控件检查自动补缺、图表切换、日期与账户筛选，避免切换展示重复读取账户。
+// 使用实际控件检查本机累计、官方日期和刷新行为，切换图表不重复读取账户。
 async function verifyActivity() {
   const first = page.locator('#usage-metrics .metric').first();
   const secondCard = page.locator('#usage-metrics .metric').nth(1);
@@ -162,29 +196,28 @@ async function verifyActivity() {
   const expected = expectedUsage();
   const year = today.slice(0, 4);
   const current = Object.entries(expected).filter(([day]) => day.startsWith(year));
-  const total = compact(Object.values(expected).reduce((sum, n) => sum + n, 0));
+  const localTotal = compact(Object.values(local).reduce((sum, n) => sum + n, 0));
   const yearTotal = compact(current.reduce((sum, [, n]) => sum + n, 0));
-  const expectedText = year + ' 年 · ' + yearTotal + ' · ' + current.filter(([, n]) => n > 0).length + ' 个活跃日';
-  // 官方日期下方不重复标明来源，卡片总量仍应包含缺报的本机记录。
   const latest = '官方至 ' + official[0].startDate.slice(5).replace('-', '/');
+  const expectedText = year + ' 年 · ' + yearTotal + ' · ' + current.filter(([, n]) => n > 0).length + ' 个活跃日 · ' + latest;
   const note = first.locator('.metric-note');
-  await first.getByText(latest, { exact: true }).waitFor();
+  await summary.filter({ hasText: latest }).waitFor();
   await page.locator('#thread-rows tr').first().waitFor();
-  assert.equal(await note.textContent(), latest);
+  assert.equal(await note.textContent(), '本机记录');
   assert.equal(await page.locator('#activity-account').inputValue(), '');
   assert.equal(await page.locator('#activity-account option').count(), 3);
   assert.match(await page.locator('#activity-account option').nth(1).textContent(), /2 个实例/);
   assert.deepEqual(await page.locator('#usage-metrics .metric-label').allTextContents(),
-    ['Tokens 总量', '输入 Tokens', '缓存命中', 'API 参考费用']);
+    ['本机 Tokens 累计', '输入 Tokens', '缓存命中', 'API 参考费用']);
   assert.deepEqual(await application.evaluate(() => globalThis.usageCalls.slice().sort()), ['office', 'primary']);
-  assert.equal(await first.locator('.metric-value').textContent(), total);
+  assert.equal(await first.locator('.metric-value').textContent(), localTotal);
   assert.equal(await summary.textContent(), expectedText);
-  assert.equal(await page.locator('[data-activity-source], #activity-comparison').count(), 0);
+  assert.equal(await page.locator('#activity-source').inputValue(), 'official');
   assert.equal(await page.locator('[data-activity-mode] svg').count(), 2);
   assert.equal(await heatmap.getAttribute('aria-pressed'), 'true');
   assert.equal(await line.getAttribute('aria-pressed'), 'false');
   const localText = await secondCard.innerText();
-  // 核对每个有记录的日期，包括官方零值、另一账户的本地补充和今日仅本机用量。
+  // 核对每个有记录的官方日期，包括真实零值和仅一个账户返回的日期。
   const expectedHints = current.map(([day, value]) => day + '\n' + compact(value) + ' Tokens').sort();
   assert.deepEqual(await page.locator('.activity-cell[data-level][data-tooltip*="Tokens"]')
     .evaluateAll(cells => cells.map(cell => cell.dataset.tooltip).sort()), expectedHints);
@@ -209,10 +242,14 @@ async function verifyActivity() {
   if (!process.argv.includes('--ledger-only')) {
     const lastPoint = page.locator('.activity-point.recorded').last();
     assert.equal(await lastPoint.evaluate(el => getComputedStyle(el, '::after').width), '4px');
-    await lastPoint.hover();
+    // 检查键盘聚焦时也能读取数据点提示，滚动用例继续验收鼠标拖动与悬停。
+    await lastPoint.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.querySelector('.activity-point.recorded:focus-visible') !== null);
     assert.equal(await lastPoint.evaluate(el => getComputedStyle(el, '::after').width), '6px');
-    assert.equal(await page.locator('#chart-tooltip').innerText(), today + '\n' + compact(local[today]) + ' Tokens');
+    assert.equal(await page.locator('#chart-tooltip').innerText(), official[0].startDate + '\n' + compact(official[0].tokens) + ' Tokens');
     await captureTip('05-tooltip');
+    await lastPoint.evaluate(el => el.blur());
     await verifyScrolling();
     await checkLayout();
   }
@@ -221,53 +258,63 @@ async function verifyActivity() {
   assert.equal(await page.locator('.activity-legend').isVisible(), true);
   // 切到工作账户后，本机和官方都应跟随，切回全部不会重复发起请求。
   await chooseAccount(2);
+  // 新账户的本机报告仍在排队时，不展示上一个范围的会话和模型分布。
+  await page.locator('.records-panel').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#model-distribution').isVisible(), false);
+  assert.equal(await page.locator('#pricing-details').isVisible(), false);
+  await application.evaluate(() => globalThis.ledgerGates.account.resolve());
   await page.waitForFunction(before => {
     const value = document.querySelector('#usage-metrics .metric:nth-child(2)');
     return value.innerText !== before && value.querySelector('.metric-value').innerText !== '—';
   }, localText);
+  await page.locator('.records-panel').waitFor();
   assert.equal(await page.locator('.activity-cell[data-day="' + today + '"][data-tooltip*="Tokens"]').count(), 0);
   await capture('06-single');
   await chooseAccount(0);
   await page.waitForFunction(before => document.querySelector('#usage-metrics .metric:nth-child(2)').innerText === before, localText);
   assert.equal(await application.evaluate(() => globalThis.usageCalls.length), 2);
+  await chooseSource('local');
+  assert.equal(await first.locator('.metric-value').textContent(), localTotal);
+  assert.equal(await page.locator('.activity-cell[data-day="' + today + '"][data-tooltip*="Tokens"]').count(), 1);
   await page.locator('#toggle-filter').click();
   await page.locator('[data-range="today"]').click();
   await page.locator('#apply-filter').click();
-  await first.filter({ hasText: '本机记录' }).waitFor();
+  await first.locator('.metric-value').filter({ hasText: compact(local[today]) }).waitFor();
   assert.equal(await first.locator('.metric-value').textContent(), compact(local[today]));
   await line.click();
   assert.equal(await page.locator('.activity-point.recorded').count(), 1);
   await heatmap.click();
   await page.locator('#clear-filter').click();
   await page.locator('#toggle-filter').click();
-  await first.getByText(latest, { exact: true }).waitFor();
-  // 临时故障保留之前的读数，明确空结果和不支持直接显示本地记录。
+  await chooseSource('official');
+  await summary.filter({ hasText: latest }).waitFor();
+  // 临时故障保留同账户的官方缓存，空结果和不支持都不改写本机累计。
   await refresh('partial');
-  await first.filter({ hasText: '官方缓存' }).waitFor();
-  assert.equal(await note.textContent(), '官方缓存');
-  assert.equal(await first.locator('.metric-value').textContent(), total);
+  await summary.filter({ hasText: '官方缓存' }).waitFor();
+  assert.equal(await first.locator('.metric-value').textContent(), localTotal);
   await capture('07-cached');
-  const localTotal = compact(Object.values(local).reduce((sum, n) => sum + n, 0));
   await refresh('empty');
-  await first.filter({ hasText: '本机记录' }).waitFor();
+  await summary.filter({ hasText: '暂无记录' }).waitFor();
   assert.equal(await first.locator('.metric-value').textContent(), localTotal);
   await capture('08-local');
   await refresh('unsupported');
-  await first.filter({ hasText: '本机记录' }).waitFor();
-  assert.match(await first.getAttribute('title'), /不支持/);
+  await summary.filter({ hasText: '暂无记录' }).waitFor();
+  assert.match(await summary.getAttribute('title'), /不支持/);
   assert.equal(await first.locator('.metric-value').textContent(), localTotal);
   // 先切到第二个账户，再释放首个响应，迟到数据不能覆盖选中的账户。
   await refresh('delayed');
+  await summary.filter({ hasText: '查询中 1/2' }).waitFor();
+  assert.equal(await first.locator('.metric-value').textContent(), localTotal);
   await chooseAccount(2);
-  await first.filter({ hasText: '官方至' }).waitFor();
+  await summary.filter({ hasText: '官方至' }).waitFor();
   await page.waitForFunction(() => document.querySelector('#usage-metrics .metric:nth-child(2) .metric-value').innerText !== '—');
-  const single = await first.innerText();
+  const single = await summary.innerText();
   await application.evaluate(async () => {
     globalThis.finishActivity();
     await Promise.all(globalThis.__dragonGirlApp.monitor.activityRequests.values());
   });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.equal(await first.innerText(), single);
+  assert.equal(await summary.innerText(), single);
   await page.locator('[data-tab="changelog"]').click();
   await page.waitForSelector('.release-current');
   await capture('10-changelog');
@@ -345,6 +392,8 @@ async function checkLayout() {
     const area = document.querySelector(selector);
     return area.scrollWidth <= area.clientWidth + 1;
   })));
+  assert.ok(await page.locator('[data-select="activity-source"] .select-value')
+    .evaluate(value => value.scrollWidth <= value.clientWidth + 1));
   await capture('12-narrow');
   await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.window.setSize(1160, 840));
   await theme('light');

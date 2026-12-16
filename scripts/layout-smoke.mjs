@@ -179,12 +179,38 @@ async function dashboard(page, locale, width) {
   const nav = (tab) => page.locator('.main-nav [data-tab="' + tab + '"]').click();
   // 双帧让同步布局、字体和观察者都完成，避免读取上一个视图的边界。
   const settled = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // 同时检查隐藏弹窗中的文字按钮，避免局部样式覆盖通用留白。
+  const tightButtons = await page.locator('button.text-button').evaluateAll(buttons => buttons.flatMap(button => {
+    const style = getComputedStyle(button);
+    const start = Number.parseFloat(style.paddingInlineStart), end = Number.parseFloat(style.paddingInlineEnd);
+    return start >= 8 && Math.abs(start - end) < 0.5 ? [] : [{ id: button.id, start, end }];
+  }));
+  assert.deepEqual(tightButtons, [], `${locale} ${width} 文字按钮两侧应有对称留白`);
   await nav('overview');
   await page.locator('.account-api-summary').waitFor();
   await settled();
+  const ledgerButton = page.locator('#goto-usage');
+  // 在单双列布局中都核对按钮外框是否贴合卡片的内侧右边和底边。
+  const footerOffset = await ledgerButton.evaluate(button => {
+    const card = button.closest('.scope-note');
+    const style = getComputedStyle(card);
+    const panel = card.getBoundingClientRect();
+    const action = button.getBoundingClientRect();
+    const inline = style.direction === 'rtl' ? action.left - panel.left : panel.right - action.right;
+    return {
+      inline: inline - parseFloat(style.borderInlineEndWidth) - parseFloat(style.paddingInlineEnd),
+      block: panel.bottom - action.bottom - parseFloat(style.borderBlockEndWidth) - parseFloat(style.paddingBlockEnd),
+    };
+  });
+  assert.ok(Math.abs(footerOffset.inline) < 0.5 && Math.abs(footerOffset.block) < 0.5,
+    `${locale} ${width} 详细账本按钮右下角偏移 ${JSON.stringify(footerOffset)} px`);
   await audit(page, locale, width, 'Overview');
   await apiUsageLayout(page, locale, width);
-  await nav('usage');
+  // 悬浮时只给文字加下划线，保留透明背景。
+  await ledgerButton.hover();
+  assert.equal(await ledgerButton.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await ledgerButton.locator('[data-i18n]').evaluate(label => getComputedStyle(label).textDecorationLine), 'underline');
+  await ledgerButton.click();
   await page.locator('#toggle-filter').click();
   await page.locator('#thread-rows td:nth-child(7)').first().waitFor();
   assert.match(await page.locator('#thread-rows').textContent(), /project-layout-geometry-for-international-strings/);

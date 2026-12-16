@@ -1,5 +1,5 @@
 import { defaultText, diagnosticText, t } from '../shared/i18n.js';
-import { activityAccounts, localActivityOnly, mergeActivity } from '../shared/activity.js';
+import { activityAccounts, localActivityOnly, officialActivity } from '../shared/activity.js';
 import { instanceLabel, planLabel } from '../shared/presentation.js';
 import { syncSelects } from './select.js';
 
@@ -28,10 +28,6 @@ export class AccountActivityView {
     this.active = active;
     const home = filter.home || '';
     this.filtered = localActivityOnly(filter);
-    // 只对明确属于 API Key 或网关的目录放行未绑定账户的用量。
-    this.apiHomes = new Set(state.instances
-      .filter(item => item.account?.type === 'apiKey' || item.quota?.gatewayUsage)
-      .map(item => item.id));
     const groups = activityAccounts(state.instances);
     const cache = new Map();
     const options = [['', t('activity.all')]];
@@ -109,18 +105,30 @@ export class AccountActivityView {
     }
   }
 
-  // 卡片只展示一行来源，查询异常放在悬停提示中，两个图表使用同一份结果。
-  display(report, bounds) {
-    const result = mergeActivity(this.accounts, report, bounds, this.apiHomes);
+  // 独立的官方图表等待当前范围内的账户全部返回，保留真实零值与缺报日期。
+  display(bounds, scope) {
+    const empty = { daily: {}, total: null, latest: '', title: '' };
+    if (this.filtered) return { ...empty, note: t('activity.official-filters') };
+    if (!this.accounts.length) return { ...empty, note: t('activity.unavailable') };
+    const key = JSON.stringify([scope, this.accounts.map(({ identity }) => identity).sort()]);
+    const pending = this.accounts.filter(entry => entry.pending || !entry.attemptedAt).length;
+    if (pending) {
+      // 只在同一筛选范围保留上一次完整图表，已经返回的单个账户先不计入页面。
+      const previous = this.displayed?.key === key ? this.displayed.view : empty;
+      return { ...previous, note: t('activity.progress', { count: this.accounts.length - pending, size: this.accounts.length }) };
+    }
+    const result = officialActivity(this.accounts, bounds);
     const { latest, cached } = result;
     const error = result.error || this.accounts.find(entry => entry.error)?.error;
-    const pending = this.accounts.filter(entry => entry.pending || !entry.attemptedAt).length;
-    const size = this.accounts.length;
-    // 日期指官方最近一条记录，补缺的来源说明只保留在悬停提示中。
-    const note = pending ? t('activity.progress', { count: size - pending, size })
-      : cached ? t('activity.cached')
-        : latest ? t('activity.latest', { day: latest.slice(5).replace('-', '/') }) : t('activity.local');
-    const title = [latest && t('activity.official-note'), error && diagnosticText(t(error))].filter(Boolean).join('\n');
-    return { ...result, note, title };
+    // 局部故障时标明覆盖范围，短时离线仍可查看同账户的上次官方应答。
+    const notes = [];
+    if (latest) notes.push(t('activity.latest', { day: latest.slice(5).replace('-', '/') }));
+    if (cached) notes.push(t('activity.cached'));
+    if (latest && this.accounts.some(entry => entry.error && !entry.daily)) notes.push(t('activity.incomplete'));
+    const note = notes.join(' · ') || t('activity.missing');
+    const title = [t('activity.official-note'), error && diagnosticText(t(error))].filter(Boolean).join('\n');
+    const view = { ...result, note, title };
+    this.displayed = { key, view };
+    return view;
   }
 }

@@ -689,6 +689,10 @@ label,
 .overview-bottom .panel {
   margin-bottom: 0;
 }
+.scope-note {
+  display: flex;
+  flex-direction: column;
+}
 .note-symbol {
   display: block;
   font-size: 24px;
@@ -702,9 +706,18 @@ label,
   margin: 10px 0 12px;
 }
 .scope-note .text-button {
-  padding-left: 0;
+  align-self: flex-end;
+  margin-block-start: auto;
   min-height: 32px;
   font-size: 12px;
+}
+.scope-note .text-button:is(:hover, :focus-visible) {
+  background: transparent;
+  color: var(--accent-strong);
+}
+.scope-note .text-button:is(:hover, :focus-visible) > [data-i18n] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .chart {
   height: 150px;
@@ -838,6 +851,10 @@ label,
 .activity-controls > .select-control {
   width: 108px;
 }
+.activity-controls > .select-control:has(> #activity-source) {
+  width: 152px;
+}
+.activity-controls { flex-wrap: wrap; }
 .chart-modes {
   gap: 2px;
   padding: 3px;

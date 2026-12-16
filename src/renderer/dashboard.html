@@ -215,6 +215,10 @@
               <div class="panel-heading">
                 <h2 data-i18n="ui.token-activity"></h2>
                 <div class="activity-controls">
+                  <select id="activity-source" data-i18n-aria-label="activity.source">
+                    <option value="local" data-i18n="activity.local"></option>
+                    <option value="official" data-i18n="activity.official"></option>
+                  </select>
                   <select id="activity-year" data-i18n-aria-label="ui.activity-year"></select>
                   <div class="chart-modes" role="group" data-i18n-aria-label="activity.chart">
                     <button type="button" data-activity-mode="heatmap" aria-pressed="true" class="selected"
@@ -247,11 +251,11 @@
                 </div>
               </div>
             </article>
-              <article class="panel">
+            <article id="model-distribution" class="panel" hidden>
                 <div class="panel-heading"><h2 data-i18n="ui.usage-by-model"></h2></div>
                 <div id="model-bars"></div>
               </article>
-            <article class="panel records-panel">
+            <article class="panel records-panel" hidden>
               <div class="panel-heading">
                 <div>
                   <h2 data-i18n="ui.session-details"></h2>

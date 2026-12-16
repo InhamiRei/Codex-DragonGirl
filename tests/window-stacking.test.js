@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
-// 只替换 Electron 边界，让实际 Companion 层级逻辑能在 macOS/CI 上验证 Windows 的失败恢复路径。
+// 只替换 Electron 边界，让跨平台测试直接验证实际的 Companion 层级逻辑。
 const hook = registerHooks({
   // 仅拦截原生 Electron 模块，其余项目依赖仍按真实源码加载。
   resolve(specifier, context, nextResolve) {
@@ -17,10 +17,10 @@ let Companion;
 try { ({ Companion } = await import('../src/main/companion.js')); }
 finally { hook.deregister(); }
 
-// 模拟桥暂时不可用，检查重复快照仍会发出请求，并且不会回落到 Electron 的相对排序。
-function fixture(t, order) {
+// 模拟窗口及桥接边界，保留原生快照与 Electron 状态可以不同步的情况。
+function fixture(t, order, system = 'win32') {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { value: 'win32' });
+  Object.defineProperty(process, 'platform', { value: system });
   const calls = [];
   // 测试窗口只记录边界调用，不创建系统窗口或移动鼠标。
   function window(id) {
@@ -33,8 +33,8 @@ function fixture(t, order) {
       setFocusable(value) { focusable = value; calls.push([id, 'focusable', value]); },
       // 允许激活也要继续从任务栏隐藏气泡。
       setSkipTaskbar(value) { calls.push([id, 'skip-taskbar', value]); },
-      // 只有显式模式切换才允许由 Electron 修改默认置顶属性。
-      setAlwaysOnTop(value) { calls.push([id, 'topmost', value]); },
+      // Windows 在模式切换时设置默认属性，macOS 还用它恢复系统层级。
+      setAlwaysOnTop(...args) { calls.push([id, 'topmost', ...args]); },
     };
   }
   const pet = Object.assign(Object.create(Companion.prototype), {
@@ -54,6 +54,43 @@ function fixture(t, order) {
   });
   return { pet, calls };
 }
+
+// Electron 仍报告置顶时，实际掉回普通层的气泡也必须重新升到宿主上方。
+test('macOS 根据原生窗口层级纠正被宿主遮挡的气泡', (t) => {
+  const { pet, calls } = fixture(t, [2, 1, 3], 'darwin');
+  const character = pet.windows.get('character'), bubble = pet.windows.get('bubble');
+  const bounds = { x: 60, y: 50, width: 100, height: 80 };
+  const host = { id: 1, x: 0, y: 0, width: 300, height: 200 };
+  // 窗口已成功渲染，系统快照仍显示气泡在 Codex 后方的普通层。
+  pet.character = bounds;
+  pet.bubbleVisible = true;
+  pet.followTarget = host;
+  pet.followNormalWindows = [host, { id: 3, ...bounds }];
+  for (const window of [character, bubble]) {
+    window.isVisible = () => true;
+    window.isAlwaysOnTop = () => true;
+  }
+  bubble.getBounds = () => bounds;
+  bubble.moveAbove = (source) => calls.push([3, 'above', source]);
+  pet.syncWindowStacking();
+  assert.deepEqual(calls, [[3, 'topmost', true, 'normal', 1], [3, 'above', 'window:2:0']]);
+});
+
+// 先根据气泡的范围选层级，原生显示返回后再纠正 AppKit 自己做的排序。
+test('macOS 气泡完成测量后在原生显示前后同步层级', (t) => {
+  const { pet, calls } = fixture(t, [2, 1], 'darwin');
+  const bubble = pet.windows.get('bubble');
+  pet.bubbleVisible = true;
+  pet.bubbleModel = { revision: 1, measuredRevision: -1, maxWidth: 300, maxHeight: 200 };
+  pet.cursorPositions = new Map();
+  pet.positionBubble = () => {};
+  pet.pollCursor = () => {};
+  pet.syncWindowStacking = (force = false) => calls.push(['stack', force]);
+  bubble.isVisible = () => false;
+  bubble.showInactive = () => calls.push(['show']);
+  pet.resizeBubble({ revision: 1, width: 250, height: 180 });
+  assert.deepEqual(calls, [['stack', false], ['show'], ['stack', true]]);
+});
 
 // 相同快照不是确认回执，原生桥重启或调用被系统拒绝后仍要继续纠正。
 test('Windows 同一静止快照会重试原生层级请求，不依赖 Electron 排序', (t) => {

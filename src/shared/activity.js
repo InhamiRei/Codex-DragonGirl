@@ -18,46 +18,23 @@ export function localActivityOnly(filter) {
   return ['home', 'model', 'project', 'tier', 'source', 'thread'].some(key => filter[key]);
 }
 
-// 按账户和日期选择唯一来源。已返回的零也覆盖本机，补报时重新计算，原始账本不变。
-export function mergeActivity(accounts, report, { fromDay, toDay } = {}, apiHomes = new Set()) {
-  const daily = {}, covered = new Map(), officialDays = new Set();
+// 每个账户只统计一次，官方图表直接使用服务返回的日期和数值。
+export function officialActivity(accounts, { fromDay, toDay } = {}) {
+  const daily = {}, covered = new Set();
   let latest = '', cached = false;
-  // 日期均为日历标签，官方日期不再过一次本机时区换算。
-  function inRange(day) {
-    return (!fromDay || day >= fromDay) && (!toDay || day <= toDay);
-  }
   for (const account of accounts) {
     if (!account.daily || covered.has(account.identity)) continue;
-    covered.set(account.identity, account.daily);
+    covered.add(account.identity);
     for (const [day, value] of Object.entries(account.daily)) {
-      if (!inRange(day)) continue;
+      if (fromDay && day < fromDay || toDay && day > toDay) continue;
       daily[day] = (daily[day] || 0) + value;
-      officialDays.add(day);
       if (day > latest) latest = day;
       if (account.error) cached = true;
     }
   }
-  // 无法确定归属的旧日志只在整天都没有官方数据时使用，独立 API 目录除外。
-  function supplement(days, skip) {
-    for (const [day, value] of Object.entries(days)) {
-      if (!inRange(day) || skip(day)) continue;
-      daily[day] = (daily[day] || 0) + value;
-    }
-  }
-  if (latest && report?.activity) {
-    for (const [identity, days] of Object.entries(report.activity.accounts)) {
-      const official = covered.get(identity);
-      supplement(days, day => official && Object.hasOwn(official, day));
-    }
-    for (const [home, days] of Object.entries(report.activity.unassigned))
-      supplement(days, day => !apiHomes.has(home) && officialDays.has(day));
-  } else if (report) {
-    // 纯本机视图直接复用账本日汇总，不要求历史日志包含账户标识。
-    supplement(report.daily, day => officialDays.has(day));
-  }
   const total = Object.values(daily).reduce((sum, value) => sum + value, 0);
-  if (!Number.isSafeInteger(total)) return { daily: {}, total: null, error: 'diagnostic.query' };
-  return { daily, total: latest || report ? total : null, latest, cached };
+  if (!Number.isSafeInteger(total)) return { daily: {}, total: null, latest: '', error: 'diagnostic.query' };
+  return { daily, total: latest ? total : null, latest, cached };
 }
 
 // 日历只用 UTC 计算日期格位置，实际每日汇总已经由账本按用户时区归属。

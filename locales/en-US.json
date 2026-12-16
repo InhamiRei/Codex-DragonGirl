@@ -2,7 +2,11 @@
   "name": "English",
   "messages": {
     "activity.all": "All accounts",
-    "activity.tokens": "Total tokens",
+    "activity.tokens": "Local token total",
+    "activity.source": "Usage source",
+    "activity.official": "Official usage",
+    "activity.official-filters": "Official usage supports account and date filters.",
+    "activity.incomplete": "Some accounts did not report usage",
     "activity.progress": "Loading {count}/{size}",
     "activity.latest": "Reported through {day}",
     "activity.cached": "Cached",
@@ -13,7 +17,7 @@
     "activity.details": "Cached {cached} · Reasoning {reasoning}",
     "activity.local": "Local",
     "activity.shared": "{count} instances",
-    "activity.official-note": "Each account uses reported daily totals when available and local records for missing days.",
+    "activity.official-note": "Shows the daily totals and dates reported by the service for each account.",
     "activity.missing": "No records",
     "activity.unavailable": "Sign in to Codex with ChatGPT, then refresh accounts.",
     "activity.changed": "Account changed. Refresh accounts and try again.",
@@ -998,6 +1002,12 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.9.12": [
+      "Local totals and official usage",
+      "The local token total uses the session ledger. Choose Official usage in the activity chart to see the daily totals after the account queries finish.",
+      "Fixed the quota bubble sometimes appearing behind the Codex window on macOS.",
+      "Moved Open usage ledger to the lower-right of the overview card and refined text button spacing and hover styles."
+    ],
     "1.9.11": [
       "Usage totals and trends",
       "Daily totals use reported usage for each account and fill gaps with local records. Shared accounts count once.",

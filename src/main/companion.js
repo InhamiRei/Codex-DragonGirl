@@ -236,8 +236,11 @@ export class Companion {
     // 原生透明窗口的隐藏不总会触发页面可见性事件，显式同步显示状态以暂停视线动画。
     if (view === 'character') for (const event of ['show', 'hide']) window.on(event, () => this.sendCharacterLayout());
     window.on('hide', () => this.cursorPositions.delete(view));
-    // 鼠标静止时新出现的气泡也要重新命中；显示后立即纠正系统可能提升的窗口层级。
-    window.on('show', () => { this.syncWindowStacking(true); this.pollCursor(true); });
+    // 鼠标静止时新出现的气泡也要重新命中。macOS 在原生显示操作完成后再排序。
+    window.on('show', () => {
+      if (process.platform !== 'darwin') this.syncWindowStacking(true);
+      this.pollCursor(true);
+    });
     this.windows.set(view, window);
     // 初始穿透和后续切换共用同一套平台设置，窗口首次显示前就应用。
     this.setInteractive(view, false);
@@ -275,7 +278,7 @@ export class Companion {
         if (!c) continue;
         c.ready.add(view);
         if (view === 'character' && c.visible && !c.suppressedByFollow) {
-          c.windows.get(view).showInactive();
+          c.showWindowInactive(c.windows.get(view));
           // macOS 首次显示可能收回屏幕边缘的透明边距，重新发送实际坐标以保持气泡与可见角色对齐。
           c.sendCharacterLayout();
         }
@@ -704,7 +707,9 @@ export class Companion {
     this.positionBubble(true);
     const window = this.windows.get('bubble');
     if (this.bubbleVisible && !window.isVisible()) {
-      window.showInactive();
+      // 气泡范围可能碰到前方应用，先按新范围更新层级，再把小窗交给 AppKit 显示。
+      if (process.platform === 'darwin') this.syncWindowStacking();
+      this.showWindowInactive(window);
       this.cursorPositions.delete('bubble');
       this.pollCursor(true);
     }
@@ -746,6 +751,12 @@ export class Companion {
     if (RECT_KEYS.some(key => current[key] !== layout.bounds[key]))
       window.setBounds(layout.bounds, false);
     if (notify) window.webContents.send('dg:bubble', this.bubbleModel);
+  }
+
+  // AppKit 可在发出 show 事件后继续置前窗口，等原生调用返回再恢复相对宿主的层级。
+  showWindowInactive(window) {
+    window.showInactive();
+    if (process.platform === 'darwin') this.syncWindowStacking(true);
   }
 
   // 已收起的窗口不重复向系统发隐藏命令，避免 AppKit 释放另一扇角色窗口正在使用的鼠标捕获。
@@ -976,7 +987,7 @@ export class Companion {
     if (this.stopping) return;
     this.visible = true;
     const window = this.windows.get('character');
-    if (this.ready.has('character') && !this.suppressedByFollow && !window.isVisible()) window.showInactive();
+    if (this.ready.has('character') && !this.suppressedByFollow && !window.isVisible()) this.showWindowInactive(window);
     this.pollCursor(true);
     this.updateMenu();
   }
@@ -1071,8 +1082,12 @@ export class Companion {
     const floating = process.platform === 'darwin' && followWindowFloating(this.followNormalWindows, this.followTarget, owned, regions);
     let levelChanged = false;
     // 前台只比普通窗口高一级，重新显示角色与气泡时也会留在浮动菜单后面。
-    if (process.platform === 'darwin') for (const window of group) {
-      if (window.isAlwaysOnTop() !== floating) {
+    if (process.platform === 'darwin') {
+      const normalIds = new Set(this.followNormalWindows?.map(({ id }) => String(id)));
+      for (const window of group) {
+        // 系统快照给出实际所在的普通层，Electron 可能仍记着显示前的浮动层状态。
+        const stillNormal = floating && normalIds.has(window.getMediaSourceId().split(':')[1]);
+        if (!stillNormal && window.isAlwaysOnTop() === floating) continue;
         window.setAlwaysOnTop(floating, 'normal', 1);
         levelChanged = true;
       }
@@ -1165,7 +1180,7 @@ export class Companion {
     } else if (this.updateFacing()) this.sendCharacterLayout();
     this.syncWindowStacking();
     if (this.visible && !this.suppressedByFollow && this.ready.has('character') && !this.windows.get('character').isVisible())
-      this.windows.get('character').showInactive();
+      this.showWindowInactive(this.windows.get('character'));
   }
 
   // 表情与声音独立；只接受已知表情，隐藏或拖动期间不积压表情消息。
