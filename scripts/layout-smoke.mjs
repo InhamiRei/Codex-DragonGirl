@@ -206,10 +206,19 @@ async function dashboard(page, locale, width) {
     `${locale} ${width} 详细账本按钮右下角偏移 ${JSON.stringify(footerOffset)} px`);
   await audit(page, locale, width, 'Overview');
   await apiUsageLayout(page, locale, width);
-  // 悬浮时只给文字加下划线，保留透明背景。
-  await ledgerButton.hover();
-  assert.equal(await ledgerButton.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
-  assert.equal(await ledgerButton.locator('[data-i18n]').evaluate(label => getComputedStyle(label).textDecorationLine), 'underline');
+  // 固定 Chromium 的悬浮状态，避免测试机上的实际鼠标移动打断样式检查。
+  const devTools = await page.context().newCDPSession(page);
+  try {
+    await devTools.send('DOM.enable');
+    await devTools.send('CSS.enable');
+    const { root: document } = await devTools.send('DOM.getDocument');
+    const { nodeId } = await devTools.send('DOM.querySelector', { nodeId: document.nodeId, selector: '#goto-usage' });
+    await devTools.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
+    assert.equal(await ledgerButton.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.equal(await ledgerButton.locator('[data-i18n]').evaluate(label => getComputedStyle(label).textDecorationLine), 'underline');
+  } finally {
+    await devTools.detach();
+  }
   await ledgerButton.click();
   await page.locator('#toggle-filter').click();
   await page.locator('#thread-rows td:nth-child(7)').first().waitFor();
