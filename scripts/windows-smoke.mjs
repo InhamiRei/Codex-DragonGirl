@@ -95,6 +95,34 @@ try {
   await until(() => character.evaluate(() => window.__soundEngine.buffers.size === 9 && window.__soundEngine.lastError === null), '修复后角色未自动恢复原声');
   await application.evaluate(() => globalThis.__dragonGirlApp.companion.showBubble('Windows 桌面陪伴已就绪'));
   await until(() => application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('bubble').isVisible()), '气泡未显示');
+  // 系统单独关闭悬浮窗时仍应能从托盘恢复，不能留下指向已销毁窗口的引用。
+  for (const view of ['bubble', 'character']) {
+    await application.evaluate((_, view) => globalThis.__dragonGirlApp.companion.windows.get(view).close(), view);
+    await until(() => application.evaluate((_, view) => {
+      const pet = globalThis.__dragonGirlApp.companion;
+      const window = pet.windows.get(view);
+      return window.isDestroyed() || !window.isVisible();
+    }, view), `${view} 未响应关闭请求`);
+    const retained = await application.evaluate((_, view) => {
+      const pet = globalThis.__dragonGirlApp.companion;
+      return {
+        windowAlive: !pet.windows.get(view).isDestroyed(),
+        trayAlive: !pet.tray.isDestroyed(),
+        characterVisible: pet.visible,
+        bubbleVisible: pet.bubbleVisible,
+      };
+    }, view);
+    assert.deepEqual(retained, {
+      windowAlive: true, trayAlive: true, characterVisible: view === 'bubble', bubbleVisible: false,
+    }, `关闭 ${view} 后窗口或显隐状态异常`);
+  }
+  await application.evaluate(() => {
+    const pet = globalThis.__dragonGirlApp.companion;
+    pet.toggleVisibility();
+    pet.showBubble('恢复气泡', 'speech');
+  });
+  await until(() => application.evaluate(() =>
+    [...globalThis.__dragonGirlApp.companion.windows.values()].every(window => window.isVisible())), '关闭后未恢复角色与气泡');
   const saved = JSON.parse(await fs.readFile(path.join(env.DRAGONGIRL_DATA_DIR, 'settings.json'), 'utf8'));
   assert.equal(saved.mode, 'desktop');
   assert.equal(saved.volume, 0.2);
@@ -126,6 +154,7 @@ try {
   assert.deepEqual(errors, []);
   await fs.mkdir(path.join(root, '.artifacts'), { recursive: true });
   const report = { passed: true, packaged: !!executablePath, platform: process.platform, checks: ['界面启动', '目录发现', '统计进程', '系统托盘', '透明角色', '内置九段原声', '点击音效', '离线音效修复', '气泡', '设置保存', '添加目录后保存别名'], errors };
+  report.checks.push('关闭悬浮窗后通过托盘共用的显隐逻辑恢复角色与气泡');
   await fs.writeFile(path.join(root, '.artifacts/windows-smoke.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {

@@ -46,6 +46,7 @@ export class PrayerWave {
       const window = this.window = new BrowserWindow({
         show: false, transparent: true, frame: false, hasShadow: false,
         resizable: false, movable: false, focusable: false, skipTaskbar: true,
+        ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
         fullscreenable: false, minimizable: false, maximizable: false,
         backgroundColor: '#00000000', title: t('ui.prayer-ripple'),
         ...Object.fromEntries(RECT_KEYS.map((key) => [key, Math.round(target.frame[key])])),
