@@ -193,6 +193,8 @@ export class Companion {
       minimizable: false,
       maximizable: false,
       fullscreenable: false,
+      // Explorer 重建任务栏时会重新枚举窗口。用 WS_EX_TOOLWINDOW 持续排除悬浮窗。
+      ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
       skipTaskbar: true,
       focusable: false,
       acceptFirstMouse: true,
@@ -224,6 +226,15 @@ export class Companion {
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (event) => event.preventDefault());
+    // Windows 的“关闭所有窗口”不能销毁托盘仍在使用的窗口。附属角色没有独立的恢复入口。
+    if (process.platform === 'win32') {
+      window.on('close', (event) => {
+        if (this.stopping) return;
+        event.preventDefault();
+        if (view === 'bubble') this.hideBubble();
+        else if (!this.secondary) this.hide();
+      });
+    }
     recoverWindowRenderer(window, `${ORIGIN}/src/renderer/${view}.html`, () => this.stopping, () => {
       this.ready.delete(view);
       this.cursorPositions.delete(view);

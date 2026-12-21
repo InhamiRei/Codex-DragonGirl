@@ -18,6 +18,9 @@ internal static class WindowFixture
     // 隐藏的角色不能被当成层级正确。
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr window);
+    // 普通窗口的扩展样式可以是零，须区分无效句柄。
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr window);
     // 拖动不能让龙娘抢走宿主的键盘焦点。
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -280,6 +283,13 @@ internal static class WindowFixture
                     break;
                 case "foreground":
                     File.WriteAllText(Path.Combine(directory, "foreground"), GetForegroundWindow().ToInt64().ToString());
+                    break;
+                // 从实际窗口读取扩展样式，不依赖 Electron 缓存的任务栏设置。
+                case "extended-style":
+                    const int GWL_EXSTYLE = -20;
+                    IntPtr inspected = new IntPtr(long.Parse(parts[1]));
+                    string style = IsWindow(inspected) ? GetWindowLong(inspected, GWL_EXSTYLE).ToString() : "missing";
+                    File.WriteAllText(Path.Combine(directory, "extended-style"), style);
                     break;
                 // 对本夹具客户区内的固定点验收真实穿透。只有夹具自身或测试传入的角色句柄允许接收点击。
                 case "hover-input":
