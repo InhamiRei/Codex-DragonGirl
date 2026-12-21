@@ -169,7 +169,10 @@ async function dragTo(x, y) {
   const offset = { x: before.character.x - before.windows.character.x, y: before.character.y - before.windows.character.y };
   const target = { x: x + face.x - offset.x, y: y + face.y - offset.y };
   await page.mouse.move(face.x, face.y);
+  // 角色缩放或气泡切换焦点后，先等原生窗口恢复命中，确认按下手势已到达主进程再拖动。
+  await until(async () => (await snapshot()).interactive.character === true, '拖动开始前角色尚未恢复鼠标输入。');
   await page.mouse.down();
+  await until(() => application.evaluate(() => !!globalThis.__dragonGirlTest.gesture.active), '拖动按下未建立手势。');
   await page.mouse.move(target.x - before.windows.character.x, target.y - before.windows.character.y);
   await until(async () => (await snapshot()).dragging, '拖动没有跨过阈值。');
   const moved = await snapshot();

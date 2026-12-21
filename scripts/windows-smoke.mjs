@@ -16,6 +16,7 @@ const env = {
 delete env.ELECTRON_RUN_AS_NODE;
 const executablePath = process.env.DRAGONGIRL_TEST_EXECUTABLE;
 let application;
+let child;
 const errors = [];
 
 // 等待真实应用状态，安装包必须脱离源码目录并完成统计与界面初始化。
@@ -33,6 +34,8 @@ try {
   application = await electron.launch({
     ...(executablePath ? { executablePath, args: [], cwd: temp } : { args: [root], cwd: root }), env, timeout: 60000,
   });
+  // 提前保留实际子进程对象，正常退出后 Playwright 的应用连接会被释放。
+  child = application.process();
   await until(() => application.windows().some((page) => page.url().endsWith('/dashboard.html')), '管理窗口未启动');
   const page = application.windows().find((page) => page.url().endsWith('/dashboard.html'));
   page.on('pageerror', (error) => errors.push(error.message));
@@ -188,9 +191,8 @@ try {
   assert.equal(config.aliases[await fs.realpath(path.join(env.DRAGONGIRL_FIXTURE_HOME, '.codex'))], 'fixture alias');
   assert.deepEqual(errors, []);
   // 直接发起正常退出，确认主窗口的关闭拦截不会让进程滞留。
-  const child = application.process();
   await application.evaluate(({ app }) => { setTimeout(() => app.quit(), 50); });
-  await until(() => child.exitCode !== null, '应用正常退出被悬浮窗阻塞');
+  await until(() => child.exitCode !== null || child.signalCode !== null, '应用正常退出被悬浮窗阻塞');
   assert.equal(child.exitCode, 0);
   await fs.mkdir(path.join(root, '.artifacts'), { recursive: true });
   const report = { passed: true, packaged: !!executablePath, platform: process.platform, checks: ['界面启动', '目录发现', '统计进程', '系统托盘', '透明角色', '内置九段原声', '点击音效', '离线音效修复', '气泡', '设置保存', '添加目录后保存别名'], errors };
@@ -199,6 +201,7 @@ try {
   await fs.writeFile(path.join(root, '.artifacts/windows-smoke.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {
-  if (application?.process().exitCode === null) await application.close();
+  // 退出验收已结束进程时无需访问失效的 Playwright 连接；其他路径仍正常清理。
+  if (application && (!child || (child.exitCode === null && child.signalCode === null))) await application.close().catch(() => {});
   await fs.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
