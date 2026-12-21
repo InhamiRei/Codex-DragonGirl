@@ -1,20 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { normalizeSettings } from '../src/core/settings.js';
 
 // 只替换 Electron 边界，让跨平台测试直接验证实际的 Companion 层级逻辑。
 const hook = registerHooks({
   // 仅拦截原生 Electron 模块，其余项目依赖仍按真实源码加载。
   resolve(specifier, context, nextResolve) {
     if (specifier === 'electron') return {
-      url: 'data:text/javascript,export const BrowserWindow={},Menu={},Tray={},nativeImage={},ipcMain={},screen={},powerMonitor={},globalShortcut={},app={};',
+      url: 'data:text/javascript,export const BrowserWindow={},Menu={},Tray={},nativeImage={},ipcMain={},screen={},powerMonitor={},globalShortcut={},app={},dialog={},Notification={},nativeTheme={},shell={};',
       shortCircuit: true,
     };
     return nextResolve(specifier, context);
   },
 });
-let Companion;
-try { ({ Companion } = await import('../src/main/companion.js')); }
+let Companion, Dashboard;
+try {
+  ({ Companion } = await import('../src/main/companion.js'));
+  ({ Dashboard } = await import('../src/main/dashboard.js'));
+}
 finally { hook.deregister(); }
 
 // 模拟窗口及桥接边界，保留原生快照与 Electron 状态可以不同步的情况。
@@ -179,4 +183,85 @@ test('Windows 完成气泡忽略重复点击和旧聚焦结果', async (t) => {
   finishFocus(false);
   await newClick;
   assert.deepEqual(calls, [[7, 1, '3'], [7, 1, '3'], 'close']);
+});
+
+// 系统关闭命令只收起指定气泡，附属角色保持存在，真正退出时允许 Electron 销毁。
+test('Windows 分别处理系统气泡、插件气泡、主角色与附属角色关闭', (t) => {
+  const { pet, calls } = fixture(t, null);
+  pet.hideBubble = () => calls.push('system');
+  pet.hidePluginBubble = () => calls.push('plugin');
+  pet.hide = () => calls.push('primary');
+  const event = { preventDefault: () => calls.push('prevent') };
+  pet.closeOverlay(event, 'plugin-bubble');
+  pet.closeOverlay(event, 'bubble');
+  pet.closeOverlay(event, 'character');
+  pet.secondary = true;
+  pet.closeOverlay(event, 'character');
+  assert.deepEqual(calls, ['prevent', 'plugin', 'prevent', 'system', 'prevent', 'primary', 'prevent']);
+  calls.length = 0;
+  pet.stopping = true;
+  for (const view of ['bubble', 'plugin-bubble', 'character']) pet.closeOverlay(event, view);
+  assert.deepEqual(calls, []);
+});
+
+// 异步的费用结果只改原通知内容，不能换焦点状态、重播或覆盖后来显示的气泡。
+test('完成气泡接收异步费用时保留原来的点击状态与显示轮次', (t) => {
+  const { pet, calls } = fixture(t, null);
+  const old = { instanceId: 'home' }, current = { instanceId: 'home' };
+  pet.instanceId = 'home';
+  pet.bubbleVisible = true;
+  pet.noticeBubble = current;
+  pet.completionClick = { instanceId: 'home', pending: true };
+  pet.setBubbleContent = (content) => calls.push(content);
+  pet.positionBubble = (changed) => calls.push(changed);
+  pet.updateNoticeBubble(old, '过期金额');
+  pet.updateNoticeBubble(current, '本轮金额');
+  pet.instanceId = 'different';
+  pet.updateNoticeBubble(current, '已切换实例');
+  assert.deepEqual(calls, ['本轮金额', true]);
+  assert.deepEqual(pet.completionClick, { instanceId: 'home', pending: true });
+});
+
+// 较慢的结算读数仍应有完整阅读时间，结束查询后才恢复用户的自动收起时长。
+test('等待中转站结算时保留完成气泡，读数到达后按偏好收起', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { pet } = fixture(t, null);
+  const notice = { instanceId: 'home' };
+  pet.instanceId = 'home';
+  pet.appearance = { settings: { bubbleSeconds: 2 } };
+  pet.bubbleVisible = true;
+  pet.noticeBubble = notice;
+  pet.bubbleModel = { completion: { relay: { pending: true } } };
+  pet.setBubbleContent = (content) => { pet.bubbleModel = content; };
+  pet.positionBubble = () => {};
+  pet.hideBubble = () => { pet.bubbleVisible = false; };
+  pet.scheduleBubbleHide('notice', true);
+  t.mock.timers.tick(10000);
+  assert.equal(pet.bubbleVisible, true);
+  pet.updateNoticeBubble(notice, { completion: { relay: {} } });
+  t.mock.timers.tick(1999);
+  assert.equal(pet.bubbleVisible, true);
+  t.mock.timers.tick(1);
+  assert.equal(pet.bubbleVisible, false);
+});
+
+// 桌宠正常用量入口共用账户读数，自定义模板的额度占位符也能展示中转站估算。
+test('默认用量气泡和自定义 quota 模板读取同一份中转站估算', () => {
+  const usage = { kind: 'used', value: 23, unit: 'points', scope: 'key' };
+  const instance = { id: 'home', name: '测试实例', quota: null,
+    apiUsage: { type: 'new-api-key', relay: { enabled: true, last: { status: 'estimated', amount: usage },
+      today: { ...usage, value: 60 }, balance: { ...usage, kind: 'remaining', value: 900 } } } };
+  const dashboard = Object.assign(Object.create(Dashboard.prototype), {
+    monitor: { settings: normalizeSettings(), timezone: 'UTC' },
+    latest: { instances: [instance], today: { homes: { home: 210 } } },
+  });
+  const pet = { instanceId: 'home' };
+  const standard = dashboard.bubbleFor(pet);
+  assert.equal(standard.usage.tokens, '210');
+  assert.deepEqual(standard.usage.relay.rows.map(({ value }) => value), ['23 点', '60 点', '900 点']);
+  dashboard.monitor.settings.bubbleTemplate = '额度 {quota}\nTokens {tokens}';
+  const custom = dashboard.bubbleFor(pet);
+  assert.equal(custom.usage, null);
+  assert.match(custom.text, /上轮估算.*23 点.*今日已观测估算.*60 点.*Key · 剩余额度.*900 点/);
+  assert.match(custom.text, /Tokens 210$/);
 });

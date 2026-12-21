@@ -164,22 +164,23 @@ async function expectStack(host, cover, covered, bubble = true, raised = !covere
   catch (error) { throw new Error(`${error.message}\n${JSON.stringify(last)}`); }
 }
 
-// Explorer 重建任务栏时仍应能从原生样式区分悬浮窗和管理窗口。
-async function checkWindowsTaskbar(host, waveId) {
+// 通过真实 HWND 读取扩展样式，覆盖 Electron 动态修改激活状态前后的结果。
+async function checkWindowsWindowStyle(host, view, id) {
   const WS_EX_TOOLWINDOW = 0x80;
   const WS_EX_APPWINDOW = 0x40000;
+  await send(host, 'extended-style ' + id);
+  const style = Number(await fs.readFile(path.join(host.directory, 'extended-style'), 'utf8'));
+  assert.ok(Number.isInteger(style), `未读到 ${view} 的窗口样式`);
+  if (view === 'dashboard') assert.equal(style & WS_EX_TOOLWINDOW, 0, '管理窗口应保留任务栏入口');
+  else assert.equal(style & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW), WS_EX_TOOLWINDOW, `${view} 不应进入任务栏`);
+}
+
+// Explorer 重建任务栏时仍应能从原生样式区分悬浮窗和管理窗口。
+async function checkWindowsTaskbar(host, waveId, pluginId) {
   const dashboardId = await application.evaluate(() =>
     globalThis.__dragonGirlApp.dashboard.window.getMediaSourceId().split(':')[1]);
-  for (const [view, id] of Object.entries({ ...ids, wave: waveId, dashboard: dashboardId })) {
-    await send(host, 'extended-style ' + id);
-    const style = Number(await fs.readFile(path.join(host.directory, 'extended-style'), 'utf8'));
-    assert.ok(Number.isInteger(style), `未读到 ${view} 的窗口样式`);
-    if (view === 'dashboard') {
-      assert.equal(style & WS_EX_TOOLWINDOW, 0, '管理窗口应保留任务栏入口');
-    } else {
-      assert.equal(style & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW), WS_EX_TOOLWINDOW, `${view} 不应进入任务栏`);
-    }
-  }
+  for (const [view, id] of Object.entries({ ...ids, wave: waveId, 'plugin-bubble': pluginId, dashboard: dashboardId }))
+    await checkWindowsWindowStyle(host, view, id);
 }
 
 // 让同一 Codex 进程的置顶工具窗覆盖真实桌宠，工具窗在屏幕上仍可见时也只能恢复主窗口。
@@ -356,6 +357,8 @@ async function checkWindowsSwitching(host, cover) {
     monitor.emit('notice', { home: companion.instanceId, event: 'complete', dialogueKind: 'complete' });
   });
   await expectStack(host, cover, true);
+  assert.equal(await application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('bubble').isFocusable()), true);
+  await checkWindowsWindowStyle(host, '可聚焦完成气泡', ids.bubble);
   await send(host, 'foreground');
   assert.equal(await fs.readFile(path.join(host.directory, 'foreground'), 'utf8'), cover.id, '弹出完成气泡抢占了前台焦点');
   const bubblePage = application.windows().find(page => page.url().endsWith('/bubble.html'));
@@ -743,12 +746,23 @@ try {
     companion.applyCharacter();
     return true;
   }), '独立桌面没有找到恢复的测试宿主');
+  let pluginId;
+  if (!isMac) {
+    // 波纹播放前创建真实插件窗口，读取其句柄后收起，避免挡住后续波纹采样。
+    pluginId = await application.evaluate(() => {
+      const pet = globalThis.__dragonGirlApp.companion;
+      pet.showPluginBubble({ text: '任务栏样式验收', plugin: { id: 'test.taskbar', token: 'follow', buttons: [] } });
+      const id = pet.windows.get('plugin-bubble').getMediaSourceId().split(':')[1];
+      pet.hidePluginBubble();
+      return id;
+    });
+  }
   await releasePrayerWave();
   const desktopWave = await until(() => application.evaluate(() => {
     const wave = globalThis.__dragonGirlApp.companion.prayerWave;
     return wave?.started && wave.window.getMediaSourceId().split(':')[1];
   }), '独立桌面的波纹没有启动');
-  if (!isMac) await checkWindowsTaskbar(host, desktopWave);
+  if (!isMac) await checkWindowsTaskbar(host, desktopWave, pluginId);
   await until(() => {
     const { order } = systemState(host.child.pid);
     return order.indexOf(ids.character) >= 0 && order.indexOf(ids.character) < order.indexOf(desktopWave)
@@ -880,7 +894,7 @@ try {
   report.checks.push('特效位于角色后方、窗口桥中断立即收起并在自动重连后恢复');
   report.checks.push('同进程管理页遮挡角色与气泡并保留焦点');
   if (!isMac) report.checks.push('Windows 大型非模态面板、阻塞对话框与最大化宿主聚焦', '真实点击透明角落交给宿主、脸部打开气泡',
-    '角色、气泡与波纹使用工具窗口，管理窗口保留任务栏入口',
+    '角色、系统与插件气泡、波纹使用工具窗口，管理窗口保留任务栏入口',
     '同进程置顶工具窗实际遮挡角色与气泡，主窗最小化时收起，聚焦恢复原主窗',
     'Windows 另存为期间收起角色和气泡，取消后原位恢复',
     'Codex 失焦时实点角色一次打开气泡并保留当前前台焦点',

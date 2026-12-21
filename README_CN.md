@@ -145,12 +145,16 @@ Windows 跟随针对同一系统用户运行的 Codex / ChatGPT 桌面窗口。�
 通过 ChatGPT 登录 Codex 后，龙娘自动读取套餐额度。使用 API Key 或由中转站自行认证时，Codex 可能不提供订阅额度。只想查看本机消耗的 Tokens，无需额外配置。要查余额或账单，请在「账户总览」点击对应卡片的「API 用量设置」，也可到「系统设置 → 实例」选择实例。
 
 - **New API · 调用 Key** 只需填写站点 API 地址和调用 Key。站点开放 [`/api/usage/token/`](https://docs.newapi.pro/zh/docs/api/management/token-management/usage-token-get) 时可查看该 Key 的已用、剩余和上限。只在站点授权时另外显示账户余额。Key 显示「无限制」时，账户仍可能有余额限制。换算比例和单位都留空时显示点数，填写两项后按站点比例换算。
-- **New API · 账户余额** 使用站点后台的访问令牌与用户 ID 查询 `/api/user/self`。默认按 500,000 点折算 1 USD，请根据站点设置调整比例和单位。
+- **New API · 账户余额** 使用站点后台的访问令牌与用户 ID 查询 `/api/user/self`。换算比例和单位都留空时显示点数，已有配置继续使用保存过的比例和单位。
 - **Sub2API** 用站点 API 地址和调用 Key 查询 `/v1/usage`。New API 与 Sub2API 的站点地址都可带或不带末尾的 `/v1`。
-- **自定义中转站** 支持 GET、POST JSON、Bearer、自定义请求头、查询参数和免认证。按站点文档配置查询地址，用 `data.balance` 或 `data.0.balance` 这样的路径读取数值字段。只需填写站点实际提供的字段。
+- **自定义中转站** 支持 GET、POST JSON、Bearer、自定义请求头、查询参数和免认证。按站点文档填写接口地址和 `data.balance` 等数值字段路径。要启用差值估算，请在「消耗估算口径」选择已确认的累计已用或无时间窗口的余额字段，并填写站点提供的单位和范围。
 - **OpenAI 官方 API** 使用带用量读取权限的组织 Admin API Key 查询 UTC 当月支出、Tokens 和请求数，可按项目过滤。报表涵盖整个组织或所选项目的活动。普通调用 Key 用户可在 [OpenAI 用量页](https://platform.openai.com/usage) 检查用量，在[组织账单页](https://platform.openai.com/settings/organization/billing/overview) 查看预付余额。
 
-点击「保存并查询」后，结果显示在实例卡片和默认用量气泡中。来源与实例目录绑定，切换服务商后请更新或移除原来源。若站点不提供查询接口，仍可查看本地账本。支持 `usage_url` 的 Codex 网关也能直接提供月消费额与上限。
+点击「保存并查询」后，结果显示在实例卡片和用量气泡中。已配置的中转站会定时查询，并在主任务结束时刷新。完成气泡追加本轮估算和今日观测，点击角色可查看上轮估算、今日观测和可用余额。自定义气泡可以用 `{quota}` 显示这些数据。账户总览也会显示最近读数和查询状态。
+
+消耗以同口径累计已用的差值优先，余额或 Key 剩余额度下降也可用于估算。Sub2API 返回 Key 今日实际消耗时，直接展示站点日期口径的实扣金额；其余今日金额累计账本时区内已成功观测到的同日增量，可能包含共享账户或 Key 的其他消费。首轮缺少基线、工作重叠或站点尚未记账时，本轮结果会显示未知。观察记录在本机独立保存，重启后可查看。
+
+来源与实例目录绑定，切换服务商后请更新或移除原来源。支持 `usage_url` 的 Codex 网关和 OpenAI 官方报表继续按各自的月度口径显示。
 
 只向可信的服务商地址发送对应凭据。远程地址必须使用 HTTPS，本机回环地址也可使用 HTTP。请将密钥填在凭据栏，避免直接写入网址或 JSON。配置在本机通过系统密钥库加密，常规设置导出不包含这些凭据。Linux 需要可用的系统密钥库。
 
@@ -249,6 +253,8 @@ GitHub Release 附件只放安装包。从 Actions 的 `Release` 产物中取出
 
 感谢 [Hust-wzw](https://github.com/Hust-wzw) 在 [PR #33](https://github.com/InhamiRei/Codex-DragonGirl/pull/33) 中为龙娘带来五种新画风，加入待机动作循环，并修复眼部动画和切换窗口时的动作停顿。
 
+感谢 [koufodakoufo](https://github.com/koufodakoufo) 在 [PR #40](https://github.com/InhamiRei/Codex-DragonGirl/pull/40) 中修复 Windows 悬浮窗误入任务栏及关闭后无法恢复的问题，以及 [fallingCB](https://github.com/InhamiRei/Codex-DragonGirl/issues/39) 提出中转站会话消耗统计需求。
+
 原声音效来自 [DeepSeek Balance Whale Widget](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget)，固定提交为 `5247dd6813d6e4430728f39ccc63d43cda046022`。九段原声随应用附带，首次启动即可离线播放。
 
 | 原文件 | 界面名称 | 分组 |
@@ -267,7 +273,7 @@ GitHub Release 附件只放安装包。从 Actions 的 `Release` 产物中取出
 
 原项目的[素材说明](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget/blob/5247dd6813d6e4430728f39ccc63d43cda046022/PROVENANCE.md)区分音频素材与代码许可：音频不适用该项目的 MIT 代码许可，且未授予再许可。龙娘保留来源说明，不将音频标为原创，也不另行授予素材许可；素材权利与适用范围仍以原项目说明和各素材原权利人为准。
 
-播放保留原速与完整录音，只调整所选音量；优先读取本机通过校验的副本，缺失或损坏时使用内置原声。「修复原声音效」优先从内置文件恢复，只有两份副本均不可用时才从固定来源下载并校验。
+播放保留原速与完整录音，只调整所选音量。「修复原声音效」优先从内置文件恢复，两份副本均不可用时才从固定来源下载并校验。修复会同时重置播放器并重新预热原声。
 
 ## 界面语言
 

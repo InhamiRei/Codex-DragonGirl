@@ -427,14 +427,20 @@ try {
       if (scale !== 1 && petScale > .75) continue;
       const atTop = scale === 1.5;
       for (const edge of ['right', 'left']) {
-        await application.evaluate((_, { edge, atTop }) => {
+        const placement = await application.evaluate((_, { edge, atTop }) => {
           const c = globalThis.__dragonGirlTest, area = c.display.workArea;
           c.character.x = edge === 'left' ? area.x : area.x + area.width - c.character.width;
           c.character.y = atTop ? area.y : area.y + area.height - c.character.height;
           c.applyCharacter();
+          return { horizontal: c.bubbleModel.horizontal, side: c.bubbleModel.side };
         }, { edge, atTop });
-        const direction = edge === 'right' ? 'left' : 'right';
-        await page.waitForFunction(direction => document.body.dataset.horizontal === direction, direction);
+        assert.equal(placement.horizontal, edge === 'right' ? 'left' : 'right');
+        // 横向保持不变时也可能已由上方翻至下方，需等待轮廓同步并完成绘制再取像素。
+        await page.waitForFunction(({ horizontal, side }) => {
+          const canvas = document.getElementById('canvas');
+          return canvas.dataset.horizontal === horizontal && canvas.dataset.side === side;
+        }, placement);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         // 对照反馈中的半大小头像和红框中心，检查实际窗口与网页椭圆组合后的屏幕位置。
         if (petScale === .5 && scale === 1 && edge === 'right') {
           const { character, frame } = await application.evaluate(() => {

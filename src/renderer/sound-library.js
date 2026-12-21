@@ -30,7 +30,7 @@ export class SoundLibraryView {
     const catalog = $('sound-catalog');
     catalog.ontoggle = () => this.renderCatalog();
     this.editor = new AudioEditor({
-      volume: () => this.settings().volume,
+      engine, settings,
       save: importClip,
       saved: (clip) => {
         catalog.open = true;
@@ -101,8 +101,8 @@ export class SoundLibraryView {
     if (custom) {
       const trim = clipButton(t('sound-library.trim'), clip, async () => {
         this.stopPreview();
-        await this.editor.open(clip.label + t('sound-library.clip'), async () => {
-          const result = await fetch(audioUrl(clip.id));
+        await this.editor.open(clip.label + t('sound-library.clip'), async (signal) => {
+          const result = await fetch(audioUrl(clip.id), { signal });
           if (!result.ok) throw new Error(t('sound-library.couldn-t-read-the-audio-file'));
           return result.arrayBuffer();
         });
@@ -160,10 +160,11 @@ export class SoundLibraryView {
       if (this.engine.lastError) this.toast(this.engine.lastError);
       return;
     }
-    const cleanup = voice.node.onended;
-    voice.node.onended = () => {
-      cleanup();
-      if (this.previewSession === session) this.stopPreview();
+    // 设备被回收时也重置试听按钮；旧节点的回调不能关闭新一轮试听。
+    voice.onFinish = (error) => {
+      if (this.previewSession !== session) return;
+      this.stopPreview();
+      if (error) this.toast(error);
     };
   }
 

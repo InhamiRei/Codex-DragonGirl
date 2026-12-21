@@ -56,9 +56,9 @@ try {
   ];
   // 半身角色分别运行，避免两套窗口、动画与换装用例共用一个计时器。
   const portrait = 'portrait-interaction-smoke.mjs';
-  // Windows 用同一个便携包分别验收额度重置卡和公开重置检测。
+  // Windows 用同一个便携包分别验收额度重置卡、公开重置检测及中转站会话结算。
   const cases = [...scripts.map(script => script === 'app-smoke.mjs' ? [script, '--reset-tooltip-only'] : [script]),
-    ['app-smoke.mjs', '--reset-tracker-only'], ['account-activity-smoke.mjs', '--ledger-only'],
+    ['app-smoke.mjs', '--reset-tracker-only'], ['app-smoke.mjs', '--api-sources-only'], ['account-activity-smoke.mjs', '--ledger-only'],
     [portrait, 'kokkoro'], [portrait, 'kanna']];
   for (const [script, ...parameters] of cases) {
     const label = [script, ...parameters].join(' ');
@@ -87,6 +87,7 @@ try {
   report.checks.push('公开重置检测、方格日历、双语公告及窄窗内部滚动');
   report.checks.push('本机累计、独立官方日用量、账户切换与热力图和折线图');
   report.checks.push('三分钟音效导入、波形裁剪与播放、修复及升级后保留音效分配');
+  report.checks.push('中转站凭据配置、主任务自动结算、账户总览及两种用量气泡');
   report.checks.push('主题切换、保存重启与桌宠外观隔离');
   await fs.writeFile(path.join(output, 'verification-Windows-x64.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));

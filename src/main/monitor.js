@@ -15,6 +15,7 @@ import { normalizeDailyActivity } from '../core/account-activity.js';
 import { normalizeQuota, AlertTracker } from '../core/quota.js';
 import { dayKey, midnight, nextDay, resolveTimeZone, systemTimeZone } from '../shared/time.js';
 import { digest } from '../core/usage-parser.js';
+import { usageTurnKey } from '../core/api-usage-sources.js';
 import { desktopCapabilities, nativeBridgePath } from '../core/platform.js';
 import { followProcess } from '../shared/follow-window.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -81,6 +82,7 @@ export class Monitor extends EventEmitter {
   async start() {
     this.taskStartedAt = Date.now();
     this.settings = await this.settingsStore.load();
+    this.apiUsage?.setTimezone(this.timezone);
     await this.apiUsage?.load();
     if (this.stopped) return;
     // 以采集器实际读入的设置同步启动语言。
@@ -284,6 +286,7 @@ export class Monitor extends EventEmitter {
     const changed = homesChanged(this.instances, next);
     const previousZone = this.timezone;
     this.systemZone = systemTimeZone();
+    this.apiUsage?.setTimezone(this.timezone);
     this.instances = next;
     if (changed || !this.configured) {
       this.configured = true;
@@ -309,7 +312,9 @@ export class Monitor extends EventEmitter {
     }
     this.taskWorker = worker;
     worker.on('message', (message) => {
-      if (this.taskWorker === worker && message.type === 'tasks') this.receiveTaskEvents(message.tasks);
+      if (this.taskWorker !== worker) return;
+      if (message.type === 'tasks') this.receiveTaskEvents(message.tasks, message.starts);
+      else if (message.type === 'task-starts') this.receiveTaskEvents([], message.starts);
     });
     // 错误随后会触发退出，由退出处理统一恢复，避免重复启动。
     worker.on('error', () => {});
@@ -696,15 +701,23 @@ export class Monitor extends EventEmitter {
     }
   }
 
-  // 一批结果先全部去重并入队，同一批的子代理即使先读到也排在主任务之后。
-  receiveTaskEvents(tasks) {
+  // 计费观测先于免打扰和提醒去重；同一批的子代理通知排在主任务之后。
+  receiveTaskEvents(tasks, starts = []) {
     if (this.stopped) return;
+    const known = new Set(this.instances.map(({ id }) => id));
+    const terminals = new Map();
+    for (const task of tasks) {
+      if (!known.has(task.home) || task.source !== '主任务' || !task.terminal) continue;
+      const key = usageTurnKey(task);
+      if (!terminals.has(key) || task.status === 'complete') terminals.set(key, task);
+    }
+    const relay = this.apiUsage?.observeTasks(starts.filter((task) => known.has(task.home)), [...terminals.values()]);
     const results = new Map();
     for (const task of tasks) {
-      if (!this.instances.some(({ id }) => id === task.home)) continue;
+      if (!known.has(task.home)) continue;
       if (task.source !== '主任务' && task.source !== '子代理') continue;
       if (task.source === '子代理' && task.status !== 'complete') continue;
-      const key = JSON.stringify([task.home, task.thread, task.turn || task.time]);
+      const key = usageTurnKey(task);
       if (this.seenTaskTurns.has(key)) continue;
       const prior = results.get(key);
       // 同批日志优先使用最终成功结果，重复的成功记录优先取有本轮用量的版本。
@@ -718,7 +731,7 @@ export class Monitor extends EventEmitter {
       // 免打扰或关闭子代理时同样消费事件，之后开启时不补播。
       this.seenTaskTurns.add(key);
       if (quiet) continue;
-      if (task.source === '主任务') this.mainTaskNotices.push(task);
+      if (task.source === '主任务') this.mainTaskNotices.push({ ...task, relay: relay?.get(key) });
       else if (this.settings.subagentNotifications) this.subagentTaskNotices.push(task);
     }
     this.flushTaskNotices();
@@ -750,6 +763,7 @@ export class Monitor extends EventEmitter {
         event: task.status === 'error' ? 'error' : 'complete',
         expression: task.status === 'complete' ? 'happy' : task.status === 'error' ? 'sad' : null,
         turnUsage: task.status === 'complete' ? task.turnUsage : null,
+        ...(task.status === 'complete' && task.relay ? { relay: task.relay } : {}),
       } : { event: 'complete', text: t('monitor.subagent-completed') });
     }
   }
@@ -853,6 +867,7 @@ export class Monitor extends EventEmitter {
     const previous = this.settings || {};
     this.settings = saved;
     if (this.stopped) return this.settings;
+    this.apiUsage?.setTimezone(this.timezone);
     // 语言保存后立即通知界面，避免原生菜单等待限频的采集快照。
     if (saved.locale !== previous.locale) this.emit('locale', saved.locale);
     if (saved.taskCheckSeconds !== previous.taskCheckSeconds) this.configureTaskWorker();

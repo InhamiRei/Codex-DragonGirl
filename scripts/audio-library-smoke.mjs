@@ -159,6 +159,46 @@ async function verifyCatalog(importedCount) {
   await page.waitForFunction(() => !document.querySelector('#sound-catalog').open && !document.querySelector('#sound-library-list li'));
 }
 
+// 用实际试听按钮模拟一次设备恢复失败，再从同一入口成功播放并停止。
+async function verifyPreviewRecovery() {
+  const summary = page.locator('#sound-catalog summary');
+  await summary.click();
+  const preview = page.locator('li[data-clip-id="end_a"] button');
+  await preview.waitFor();
+  await page.evaluate(() => {
+    const prototype = AudioContext.prototype;
+    const ownState = Object.getOwnPropertyDescriptor(prototype, 'state');
+    const state = ownState || Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'state');
+    const resume = prototype.resume;
+    let fail = true;
+    // 只让第一次恢复进入异常分支，其后按原生状态工作。
+    Object.defineProperty(prototype, 'state', { configurable: true,
+      get() { return fail ? 'suspended' : state.get.call(this); } });
+    prototype.resume = function (...args) {
+      if (!fail) return resume.apply(this, args);
+      fail = false;
+      return Promise.reject(new Error('fixture: audio device rejected resume'));
+    };
+    window.__restoreAudioPreview = () => {
+      if (ownState) Object.defineProperty(prototype, 'state', ownState);
+      else delete prototype.state;
+      prototype.resume = resume;
+    };
+  });
+  try {
+    await preview.click();
+    await page.locator('#toast').filter({ hasText: '音频设备暂不可用' }).waitFor({ state: 'visible' });
+    assert.equal(await preview.getAttribute('aria-pressed'), 'false');
+    await preview.click();
+    assert.equal(await preview.getAttribute('aria-pressed'), 'true');
+    await preview.click();
+    assert.equal(await preview.getAttribute('aria-pressed'), 'false');
+  } finally {
+    await page.evaluate(() => window.__restoreAudioPreview());
+  }
+  await summary.click();
+}
+
 // 操作和用户相同的自定义下拉菜单。
 async function choose(event, id) {
   const key = 'event-audio-' + event;
@@ -184,6 +224,7 @@ try {
   await writeLongSource(original);
   await openSettings();
   await verifyCatalog(0);
+  await verifyPreviewRecovery();
   console.log('音效验收：开始导入三分钟录音');
   assert.equal(await page.locator('#event-audio-press').inputValue(), 'd1');
   assert.equal(await page.locator('#event-audio-release').inputValue(), 'd2');
@@ -316,13 +357,17 @@ try {
   await choose('question', id);
   await choose('complete', longId);
   await saveSettings();
-  // 清空已经预热的真实角色缓存，修复通知应让角色立即重新核对并解码。
+  // 缓存和磁盘原声均存在时关闭旧设备，修复按钮也要重建设备并重新预热。
   const firstCharacter = application.windows().find((window) => window.url().endsWith('/character.html'));
   await firstCharacter.waitForFunction((id) => window.__soundEngine.buffers.has(id), id);
-  await firstCharacter.evaluate(() => window.__soundEngine.buffers.clear());
+  await firstCharacter.evaluate(async () => {
+    window.__deviceBeforeRepair = window.__soundEngine.device;
+    await window.__deviceBeforeRepair.ctx.close();
+  });
   await page.locator('#install-audio').click();
   await page.waitForFunction(() => document.querySelector('#audio-library-status').textContent.includes('本机原声音效已就绪'));
-  await firstCharacter.waitForFunction((ids) => ids.every((id) => window.__soundEngine.buffers.has(id)), [id, ...AUDIO_FILES.map((clip) => clip.id)]);
+  await firstCharacter.waitForFunction((ids) => window.__soundEngine.device !== window.__deviceBeforeRepair
+    && ids.every((id) => window.__soundEngine.buffers.has(id)), [id, ...AUDIO_FILES.map((clip) => clip.id)]);
   assert.equal(createHash('sha256').update(await fs.readFile(file)).digest('hex'), digest);
   await fs.unlink(original);
   await application.close();

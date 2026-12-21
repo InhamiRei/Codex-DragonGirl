@@ -23,7 +23,7 @@ import { bindAppUpdates } from './app-updates.js';
 import { DASHBOARD_THEMES, SYSTEM_DASHBOARD_THEME } from '../shared/dashboard-theme.js';
 import { bindDashboardTheme } from './dashboard-theme.js';
 import { ApiUsageEditor } from './api-usage.js';
-import { apiMetricLabel, apiUsageFor, apiUsageLabel } from '../shared/api-usage-display.js';
+import { apiMetricLabel, apiUsageEstimateDisplay, apiUsageFor, apiUsageLabel } from '../shared/api-usage-display.js';
 const bridge = window.dragonGirl,
   sound = new SoundEngine();
 const applyDashboardTheme = bindDashboardTheme(bridge.onDashboardSystemTheme);
@@ -49,6 +49,7 @@ const THREAD_PAGE_SIZE = 20;
 const accountCards = new Map();
 let plugins, accountTests, companionConfig, soundLibrary, changelog, resetTracker, paintUpdate, apiUsageEditor;
 let sidebarSnow, dashboardVisible, activityView;
+let audioRepair;
 let indexedReport, threadChildren;
 const $ = (selector) => document.querySelector(selector);
 const names = {
@@ -442,15 +443,27 @@ function renderActivity() {
   summary.textContent = [yearly, view.note].filter(Boolean).join(' · ');
   $('.activity-legend').hidden = activityMode !== 'heatmap';
 }
-// 明确标注用量来源、官方报表月份和读取时间，旧读数与当前查询错误可同时查看。
+// 保留原报表及更新时间，额外展示可独立恢复的中转站观测和本轮估算状态。
 function apiUsageCard(source) {
   const reading = source.reading;
   const block = node('section', 'account-api-summary');
   const label = [apiUsageLabel(source), reading?.period ? t('api-usage.period', { 0: reading.period }) : ''].filter(Boolean).join(' · ');
   block.append(node('h3', '', label));
+  const estimate = apiUsageEstimateDisplay(source);
+  if (estimate) {
+    const values = node('dl', 'account-api-metrics');
+    for (const { name, value } of estimate.rows) {
+      const row = node('div', '');
+      row.append(node('dt', '', name), node('dd', '', value));
+      values.append(row);
+    }
+    block.append(values, node('p', 'hint', estimate.note));
+  }
   if (reading) {
     const values = node('dl', 'account-api-metrics');
     for (const item of reading.metrics) {
+      if (estimate && source.relay.balance?.kind === item.kind && source.relay.balance?.scope === item.scope && !item.window) continue;
+      if (estimate?.providerToday && item.kind === 'cost' && item.window === 'today' && item.basis === 'actual-cost') continue;
       const metric = apiMetricLabel(item);
       const row = node('div', '');
       row.append(node('dt', '', metric.name), node('dd', '', item.kind === 'tokens' ? compact(item.value) : metric.value));
@@ -461,7 +474,8 @@ function apiUsageCard(source) {
     const updated = t('dashboard.updated-at', { 0: time });
     const details = [source.error || source.stale ? t('api-usage.cached') : '', updated,
       reading.resetsAt ? resetText(reading.resetsAt) : ''].filter(Boolean);
-    block.append(values, node('p', 'hint', details.join(' · ')));
+    if (values.childElementCount) block.append(values);
+    block.append(node('p', 'hint', details.join(' · ')));
     if (reading.reached) block.append(node('p', 'hint account-api-warning', t('api-usage.reached')));
     if (reading.partial) block.append(node('p', 'hint account-api-warning', t('api-usage.partial')));
   }
@@ -1184,6 +1198,17 @@ function showAudioStatus(status) {
     : t('dashboard.clips-ready-repair-to-restore-the-missing', { 0: status.installed, 1: status.total });
 }
 
+// 推送和按钮确认共用一次设备重建，试听结束后重新检查原声解码是否可用。
+function receiveAudioRepair(status) {
+  if (status?.repairId && audioRepair?.id >= status.repairId) return audioRepair.ready;
+  soundLibrary.stopPreview();
+  soundLibrary.editor.stopPreview();
+  const ready = sound.recheckLibrary();
+  audioRepair = { id: status?.repairId, ready };
+  if (status) showAudioStatus(status);
+  return ready;
+}
+
 // 首次或重新打开声音页时核对磁盘上的原声。
 async function refreshAudioStatus() {
   try {
@@ -1406,11 +1431,8 @@ async function start() {
   receive(state);
   bridge.onMonitor(receive);
   bridge.onLocale(changeLanguage);
-  // 修复后的试听与角色播放同步恢复，设置草稿保持当前内容。
-  bridge.onAudioReady((status) => {
-    void sound.recheckLibrary();
-    showAudioStatus(status);
-  });
+  // 修复会结束当前试听并重建设备，设置草稿保持当前内容。
+  bridge.onAudioReady(receiveAudioRepair);
   for (const b of document.querySelectorAll('.main-nav button'))
     b.addEventListener('click', () => switchTab(b.dataset.tab));
   for (const button of document.querySelectorAll('[data-settings-tab]'))
@@ -1562,8 +1584,8 @@ async function start() {
     button.disabled = true;
     button.textContent = t('dashboard.repairing-and-verifying');
     try {
-      await call('install-audio');
-      toast(t('dashboard.all-nine-built-in-sounds-are-ready'));
+      if (await receiveAudioRepair(await call('install-audio'))) toast(t('dashboard.all-nine-built-in-sounds-are-ready'));
+      else toast(sound.lastError || t('dashboard.couldn-t-repair-sounds-try-again'));
     } catch (error) {
       toast(error.message || t('dashboard.couldn-t-repair-sounds-try-again'));
     } finally {

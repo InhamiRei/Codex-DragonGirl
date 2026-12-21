@@ -37,6 +37,12 @@ body[data-layout="completion"] .message {
 .completion-metric { display: grid; grid-row: span 2; grid-template-rows: subgrid; min-width: 0; justify-items: center; }
 .completion-label { color: #77669f; text-wrap: balance; }
 .completion-value { margin: 0; }
+.relay-estimate { width: 100%; overflow-wrap: anywhere; }
+.relay-metrics { display: grid; gap: 3px; margin: 0; font-size: 12px; line-height: 1.25; }
+.relay-metrics > div { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; }
+.relay-metrics dt { color: var(--muted); }
+.relay-metrics dd { margin: 0; color: var(--ink); }
+.relay-estimate .quota-note { font-size: 11px; line-height: 1.25; }
 body[data-kind="prayer"] { --prayer-line-height: 20px; }
 body[data-kind="prayer"] .bubble-content { height: min(calc(4 * var(--prayer-line-height)), 100%); overscroll-behavior: contain; overflow-anchor: none; }
 body[data-kind="prayer"] .message { line-height: var(--prayer-line-height); text-align: left; text-wrap: wrap; }

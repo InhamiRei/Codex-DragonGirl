@@ -1,6 +1,7 @@
 import { t } from '../shared/i18n.js';
 import { clipFrames, encodeClipChunks } from '../shared/audio-clip.js';
 import { DASHBOARD_THEME_CHANGE } from './dashboard-theme.js';
+import { AUDIO_LOAD_TIMEOUT, audioDeadline } from './audio.js';
 
 // 通过固定编号取得裁剪器控件。
 const $ = (id) => document.getElementById(id);
@@ -56,11 +57,12 @@ async function decodeSource(bytes) {
 
 // 波形、精确时间输入、试听与最终写盘共享同一份选区。
 export class AudioEditor {
-  // 对话框只绑定一次事件，关闭后释放当前录音和系统音频设备。
-  constructor({ save, saved, volume }) {
+  // 对话框只绑定一次事件，试听沿用管理窗口的共享播放器。
+  constructor({ save, saved, engine, settings }) {
     this.save = save;
     this.saved = saved;
-    this.volume = volume;
+    this.engine = engine;
+    this.settings = settings;
     this.dialog = $('audio-editor');
     this.wave = $('audio-wave');
     this.canvas = this.wave.querySelector('canvas');
@@ -106,6 +108,8 @@ export class AudioEditor {
   // 先显示载入状态，取消后迟到的解码结果不会写进下一次编辑。
   async open(label, read) {
     const token = ++this.token;
+    this.reading?.abort();
+    const reading = this.reading = new AbortController();
     this.buffer = this.bars = null;
     this.invalidTimes = false;
     this.saving = false;
@@ -117,9 +121,12 @@ export class AudioEditor {
     this.validate();
     this.message(t('audio-editor.reading-audio'));
     try {
-      const bytes = await read();
-      if (token !== this.token || !this.dialog.open) return;
-      const buffer = await decodeSource(bytes);
+      // 本地读盘和离线裁剪解码也有期限，关闭对话框会取消当前等待。
+      const buffer = await audioDeadline(reading.signal, AUDIO_LOAD_TIMEOUT, async (signal) => {
+        const bytes = await read(signal);
+        signal.throwIfAborted();
+        return decodeSource(bytes);
+      });
       if (token !== this.token || !this.dialog.open) return;
       if (!buffer.length) throw new Error();
       this.buffer = buffer;
@@ -135,17 +142,19 @@ export class AudioEditor {
       $('audio-clip-name').select();
     } catch {
       if (token === this.token) this.message(t('audio-editor.couldn-t-decode-this-file-choose-a'), true);
+    } finally {
+      if (this.reading === reading) this.reading = null;
     }
   }
 
   // 编辑器关闭时撤销试听、异步结果和大缓冲，即使用户在解码途中取消也可重新导入。
   release() {
     this.token++;
+    this.reading?.abort();
     cancelAnimationFrame(this.dragPaint);
     this.dragPaint = null;
     this.stopPreview();
-    if (this.context) void this.context.close().catch(() => {});
-    this.context = this.buffer = this.bars = this.drag = null;
+    this.buffer = this.bars = this.drag = null;
   }
 
   // 波形右上角同时承载选区时长和操作反馈，错误使用醒目的颜色。
@@ -300,27 +309,32 @@ export class AudioEditor {
 
   // 试听只播放将要保存的采样范围，使用总音量并实时标出播放位置。
   async preview() {
-    if (this.source) { this.stopPreview(); return; }
-    this.context ??= new AudioContext();
-    const ctx = this.context, source = ctx.createBufferSource(), gain = ctx.createGain();
-    this.source = source;
-    this.previewGain = gain;
-    source.buffer = this.buffer;
-    gain.gain.value = this.volume();
-    source.connect(gain).connect(ctx.destination);
+    if (this.previewSession) { this.stopPreview(); return; }
+    const settings = this.settings();
+    if (!settings.volume) {
+      this.message(t('sound-library.master-volume-is-muted'), true);
+      return;
+    }
     const { first, duration } = clipFrames(this.buffer, this.start, this.end);
     const offset = first / this.buffer.sampleRate;
-    source.onended = () => {
-      if (this.source === source) this.stopPreview();
-    };
-    await ctx.resume();
-    if (this.source !== source) return;
-    const at = ctx.currentTime;
-    source.start(at, offset, duration);
+    const session = this.previewSession = {};
     $('audio-preview').textContent = t('audio-editor.stop-preview');
+    void this.engine.configure(settings);
+    const voice = await this.engine.previewSelection(this.buffer, offset, duration);
+    if (this.previewSession !== session) return;
+    if (!voice) {
+      this.stopPreview();
+      this.message(this.engine.lastError || t('audio-editor.audio-device-unavailable'), true);
+      return;
+    }
+    voice.onFinish = (error) => {
+      if (this.previewSession !== session) return;
+      this.stopPreview();
+      if (error) this.message(error, true);
+    };
     // 用音频时钟把当前采样位置映射到整段录音的波形上。
     const tick = () => {
-      const fraction = (offset + ctx.currentTime - at) / this.buffer.duration;
+      const fraction = (offset + voice.device.ctx.currentTime - voice.startsAt) / this.buffer.duration;
       this.playhead.hidden = fraction < 0 || fraction > 1;
       this.playhead.style.left = 100 * fraction + '%';
       this.animation = requestAnimationFrame(tick);
@@ -330,13 +344,10 @@ export class AudioEditor {
 
   // 取消、重新选择和保存均立即停止旧试听。
   stopPreview() {
-    if (!this.source) return;
+    if (!this.previewSession) return;
     cancelAnimationFrame(this.animation);
-    this.source.onended = null;
-    try { this.source.stop(); } catch {}
-    this.source.disconnect();
-    this.previewGain.disconnect();
-    this.source = this.previewGain = null;
+    this.previewSession = null;
+    this.engine.stop();
     this.playhead.hidden = true;
     $('audio-preview').textContent = t('ui.preview-selection');
   }

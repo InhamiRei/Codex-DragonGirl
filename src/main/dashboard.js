@@ -28,11 +28,19 @@ import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { findMaroOutfit } from '../shared/maro-outfits.js';
 import { resolveDashboardTheme } from '../shared/dashboard-theme.js';
 import { resetPostUrl } from '../shared/reset-history.js';
-import { apiUsageBubbleText, apiUsageFor } from '../shared/api-usage-display.js';
+import { apiUsageBubbleText, apiUsageEstimateDisplay, apiUsageFor, apiUsageLabel, apiUsageReadingText } from '../shared/api-usage-display.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DASHBOARD_URL = 'dragon://app/src/renderer/dashboard.html';
 // 用量气泡沿用自己的紧凑数字精度，同一进程中的多个角色共用格式器。
 let bubbleTokenLocale, bubbleTokens;
+
+// 中转站差值和本轮 Tokens 使用各自的计量，普通提醒沿用原有台词与格式。
+function completionContent(completion, text, source) {
+  const relay = apiUsageEstimateDisplay(source, true);
+  if (!relay) return completion ?? text;
+  return { text, completion: { title: text, metrics: [], ...completion?.completion,
+    relay: { ...relay, note: [apiUsageLabel(source), relay.note, relay.readingStatus].filter(Boolean).join(' · ') } } };
+}
 
 // Windows 缩放时边框和内容分别取整，可能多占 1–4 个逻辑像素。
 // 仅收紧最小尺寸和越界时的目标尺寸，正常居中与用户已有的窗口大小不变。
@@ -170,6 +178,7 @@ export class Dashboard {
     // 休眠后的任务日志补查独立于账本，退出时移除监听。
     this.onResume = () => {
       this.plugins.resume();
+      monitor.apiUsage?.resume();
       monitor.reconcileTaskLogs();
       this.resets?.schedule();
     };
@@ -185,8 +194,10 @@ export class Dashboard {
       // 气泡与系统通知共用本轮数据，缺少数据时沿用当前角色的完成台词。
       const completion = notice.turnUsage ? completionBubble(notice.turnUsage) : null;
       const text = completion?.text ?? (notice.dialogueKind ? pet.nextDialogue(notice.dialogueKind) : notice.text);
-      // 主任务完成用独立台词类型识别；借用主角色显示的其他实例通知不改变窗口焦点。
-      pet.notify(notice.event, completion ?? text, { focusOnClick: notice.dialogueKind === 'complete' && pet.instanceId === notice.home });
+      // 提醒、表情和插件立即派送，晚到的费用只更新此气泡的内容。
+      const bubble = pet.notify(notice.event, completionContent(completion, text, notice.relay?.view()),
+        { focusOnClick: notice.dialogueKind === 'complete' && pet.instanceId === notice.home });
+      if (bubble && notice.relay) notice.relay.onUpdate = (source) => pet.updateNoticeBubble(bubble, completionContent(completion, text, source));
       if (notice.expression) pet.showExpression(notice.expression);
       this.plugins.task(notice);
       if (notice.system && Notification.isSupported()) {
@@ -368,7 +379,9 @@ export class Dashboard {
         low: window.remaining <= this.monitor.settings.lowQuota,
       })),
     );
-    const apiText = apiUsageBubbleText(apiUsageFor(i));
+    const source = apiUsageFor(i);
+    const relay = apiUsageEstimateDisplay(source);
+    const apiText = apiUsageBubbleText(source);
     const quota = i.quotaUnavailable ? t('dashboard.instance-quota-unavailable')
       : i.stale ? t('dashboard.quota-refresh-pending') : quotas.map((window) =>
         `${window.label} ${window.remaining > 0 && window.remaining < 1 ? '<1' : Math.round(window.remaining)}%`,
@@ -380,7 +393,7 @@ export class Dashboard {
     const vars = {
       name: instanceLabel(i, this.monitor.settings),
       plan: !i.account && !planType && (i.quotaUnavailable || apiText) ? t('api-usage.provider') : planLabel(planType),
-      quota: quotas.length || !apiText ? quota : apiText,
+      quota: relay || (!quotas.length && apiText) ? apiText : quota,
       tokens: bubbleTokens.format(this.latest?.today?.homes[i.id] || 0),
       status:
         i.taskState === 'working'
@@ -402,7 +415,7 @@ export class Dashboard {
     const template = isDefault ? t('bubble.default-template') : this.monitor.settings.bubbleTemplate;
     const text = template
       .replace(/\{([^{}\s]+)\}/g, (text, key) => vars[key] ?? text)
-      .slice(0, 220);
+      .slice(0, relay ? 1000 : 220);
     // 仅默认模板展示结构化用量，自定义模板始终保留用户自己的纯文本排版。
     return {
       text,
@@ -410,7 +423,9 @@ export class Dashboard {
         ? {
             plan: vars.plan,
             quotas: quotaDisplayWindows(quotas, planType, this.monitor.settings.showProFiveHourQuota),
-            quotaNote: apiText || (quotas.length ? '' : quota),
+            quotaNote: relay ? (source.relay.balance ? relay.readingStatus : apiUsageReadingText(source))
+              : apiText || (quotas.length ? '' : quota),
+            relay,
             tokens: vars.tokens,
             timezone: this.monitor.timezone,
           }
@@ -879,20 +894,25 @@ export class Dashboard {
     if (command === 'remove-audio-clip') return this.removeAudioClip(value);
     if (command === 'audio-status')
       return verifyAudioLibrary(this.assetDirectory, this.bundledAudioDirectory);
-    // 离线优先修复，完成后通知所有播放器重新预热，用户无需重启或重新保存设置。
+    // 离线优先修复，文件核验成功或失败都通知各播放器重新建立设备和预热。
     if (command === 'install-audio') {
       if (!this.audioInstall)
-        this.audioInstall = downloadAudioLibrary(this.assetDirectory, fetch, this.bundledAudioDirectory)
-          .then((status) => {
+        this.audioInstall = (async () => {
+          const repairId = this.audioRepairId = (this.audioRepairId || 0) + 1;
+          let status;
+          try {
+            status = { ...await downloadAudioLibrary(this.assetDirectory, fetch, this.bundledAudioDirectory), repairId };
+            return status;
+          } finally {
             const windows = [
               this.window,
               ...[this.primary, ...this.pets.values()].map((pet) => pet.windows.get('character')),
             ];
             for (const window of windows)
-              if (window && !window.isDestroyed()) window.webContents.send('dg:audio-ready', status);
-            return status;
-          })
-          .finally(() => { this.audioInstall = null; });
+              if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+                window.webContents.send('dg:audio-ready', status ?? null);
+          }
+        })().finally(() => { this.audioInstall = null; });
       return this.audioInstall;
     }
     if (command === 'export-json' || command === 'export-csv')

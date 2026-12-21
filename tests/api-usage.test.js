@@ -27,15 +27,16 @@ test('Sub2API 和 New API 使用各自的查询协议并保留明确的零值', 
     assert.equal(request.credentials, 'omit');
     return json({ isValid: true, mode: 'balance', balance: 0, unit: 'usd' });
   } });
-  assert.deepEqual(a.metrics, [{ kind: 'balance', value: 0, unit: 'usd' }]);
+  assert.deepEqual(a.metrics, [{ kind: 'balance', value: 0, unit: 'usd', scope: 'account' }]);
 
   const b = await readApiUsage(relay, 'relay-access', { now, fetch: () => json({ quota: { used: 12, limit: 20, remaining: 8 } }) });
   assert.deepEqual(b.metrics.map(({ kind, value }) => [kind, value]), [['remaining', 8], ['used', 12], ['limit', 20]]);
+  assert.ok(b.metrics.every(({ scope }) => scope === 'key'));
   const subscription = await readApiUsage(relay, 'relay-access', { now, fetch: () => json({ remaining: 5,
     subscription: { daily_limit_usd: 10, daily_usage_usd: 5, weekly_limit_usd: 60, weekly_usage_usd: 9 },
     rate_limits: [{ window: '5h', remaining: 4, limit: 10 }], usage: { today: { total_tokens: 80, requests: 10 } } }) });
   assert.deepEqual(subscription.metrics.map(({ kind, value, window }) => [kind, value, window]), [
-    ['remaining', 5, undefined], ['used', 5, '1d'], ['limit', 10, '1d'], ['used', 9, '7d'], ['limit', 60, '7d'],
+    ['remaining', 5, 'subscription'], ['used', 5, '1d'], ['limit', 10, '1d'], ['used', 9, '7d'], ['limit', 60, '7d'],
     ['remaining', 4, '5h'], ['limit', 10, '5h'], ['tokens', 80, 'today'], ['requests', 10, 'today'],
   ]);
 
@@ -46,7 +47,8 @@ test('Sub2API 和 New API 使用各自的查询协议并保留明确的零值', 
     assert.equal(request.headers['New-Api-User'], '42');
     return json({ success: true, data: { quota: 1500, used_quota: 250 } });
   } });
-  assert.deepEqual(c.metrics, [{ kind: 'balance', value: 1.5, unit: 'CNY' }, { kind: 'used', value: 0.25, unit: 'CNY' }]);
+  assert.deepEqual(c.metrics, [{ kind: 'balance', value: 1.5, unit: 'CNY', scope: 'account' },
+    { kind: 'used', value: 0.25, unit: 'CNY', scope: 'account' }]);
 });
 
 // 普通调用密钥无需站点用户 ID，额度与可选钱包各自保留原始点数。
@@ -82,6 +84,8 @@ test('New API 无上限 Key 不展示占位零值，权限不足和接口未开�
   const read = (response) => readApiUsage(config, 'sk-test', { now, fetch: () => response });
   const result = await read(json({ code: true, data }));
   assert.deepEqual(result.metrics, [{ scope: 'key', kind: 'unlimited' }, { scope: 'key', kind: 'used', value: 42, unit: 'points' }]);
+  const placeholder = await read(json({ success: true, data: { object: 'credit_summary', unlimited_quota: true, total_used: 0 } }));
+  assert.deepEqual(placeholder.metrics, [{ scope: 'key', kind: 'unlimited' }]);
   const wallet = await read(json({ code: true, data: { ...data, user_quota: { total_available: -7 } } }));
   assert.match(apiUsageBubbleText({ reading: wallet }), /无限制.*账户.*-7 点/);
   for (const response of [{ code: false, data }, { success: false, data }, { code: true, data: {} },
@@ -245,14 +249,15 @@ test('New API 两种配置跨重启独立恢复并隔离密钥', async (t) => {
   const one = 'a'.repeat(20), two = 'b'.repeat(20), url = 'https://new.example.test/v1';
   const before = new ApiUsageSources(directory, settings);
   await before.save(one, { type: 'new-api-key', url, secret: 'sk-private' });
-  await before.save(two, { type: 'new-api', url, userId: '1', secret: 'user-private' });
+  // 旧版已经写入密文的默认换算必须按原值恢复。
+  await before.save(two, { type: 'new-api', url, userId: '1', secret: 'user-private', divisor: 500000, unit: 'USD' });
   await before.stop();
   const after = new ApiUsageSources(directory, settings);
   t.after(() => after.stop());
   await after.load();
   await after.refresh([one, two]);
   assert.equal(after.snapshot(one).reading.metrics[0].kind, 'unlimited');
-  assert.deepEqual(after.snapshot(two).reading.metrics[0], { kind: 'balance', value: 1, unit: 'USD' });
+  assert.deepEqual(after.snapshot(two).reading.metrics[0], { kind: 'balance', value: 1, unit: 'USD', scope: 'account' });
   assert.doesNotMatch(JSON.stringify([await after.editor(one), await after.editor(two), after.snapshot(one)]), /-private/);
   await assert.rejects(after.save(one, { type: 'new-api', url, userId: '1' }), { kind: 'credential' });
   await assert.rejects(after.save(two, { type: 'new-api-key', url }), { kind: 'credential' });

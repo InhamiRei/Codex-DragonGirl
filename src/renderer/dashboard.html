@@ -1306,7 +1306,22 @@
             <label><span data-i18n="api-usage.tokens-path"></span><input name="tokens" placeholder="data.tokens" autocomplete="off" spellcheck="false" /></label>
             <label><span data-i18n="api-usage.requests-path"></span><input name="requests" placeholder="data.requests" autocomplete="off" spellcheck="false" /></label>
           </div>
-          <!-- 只查调用 Key 时两个换算字段都可留空，原始点数保留站点的计量口径。 -->
+          <!-- 原有字段可继续查询，只有明示确认的无窗口计量参加估算。 -->
+          <div class="api-usage-grid" data-api-group="custom" hidden>
+            <label><span data-i18n="api-usage.estimate-meter"></span><select name="meter" id="api-usage-meter">
+              <option value="" data-i18n="api-usage.estimate-meter-none"></option>
+              <option value="used" data-i18n="api-usage.estimate-meter-used"></option>
+              <option value="balance" data-i18n="api-usage.estimate-meter-balance"></option>
+              <option value="used-balance" data-i18n="api-usage.estimate-meter-both"></option>
+            </select></label>
+            <label><span data-i18n="api-usage.estimate-scope"></span><select name="scope" id="api-usage-scope">
+              <option value="" data-i18n="api-usage.estimate-scope-unspecified"></option>
+              <option value="account" data-i18n="api-usage.scope-account"></option>
+              <option value="key" data-i18n="api-usage.scope-key"></option>
+            </select></label>
+          </div>
+          <p class="hint" data-api-group="custom" data-i18n="api-usage.estimate-meter-hint" hidden></p>
+          <!-- 换算字段可一起留空，点数保留站点的原始计量口径。 -->
           <div class="api-usage-grid">
             <label data-api-group="new-api-key new-api" hidden><span data-i18n="api-usage.divisor"></span>
               <input name="divisor" type="number" min="0.000001" step="any" placeholder="500000" />

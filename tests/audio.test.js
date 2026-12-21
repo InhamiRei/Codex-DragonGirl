@@ -76,7 +76,7 @@ function player() {
   let now = 0;
   const engine = new SoundEngine({ createContext: () => context, now: () => now });
   engine.settings = normalizeSettings();
-  engine.ctx = context;
+  engine.audioDevice();
   for (const file of AUDIO_FILES)
     engine.buffers.set(file.id, { duration: file.id === 'ya1' ? 0.6 : 0.4 });
   return {
@@ -305,7 +305,6 @@ test('长时间按住后的松开会恢复已挂起音频设备', async () => {
   assert.equal(context.resumes, 1);
   assert.equal(context.sources[1].starts[0], 20);
   engine.stop();
-  clearTimeout(engine.idle);
 });
 
 // 下载过慢的交互音不在几秒后补播，及时完成后的下一次点击仍可使用缓存。
@@ -327,4 +326,186 @@ test('超时的冷加载交互丢弃，下一次点击使用已解码原声', as
   assert.equal(context.sources.length, 0);
   await engine.play('press');
   assert.equal(context.sources.length, 1);
+});
+
+// 模拟实时设备，内置缓冲跨设备复用，测试主动控制音频时钟及挂起、恢复结果。
+function realtimePlayer(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let time = 0;
+  const contexts = [];
+  const engine = new SoundEngine({
+    now: () => time,
+    // 每次重建都取得新设备，旧设备的 close 即使卡住也不阻止替换。
+    createContext: () => {
+      const ctx = new TestContext();
+      ctx.startRendering = undefined;
+      ctx.suspend = async () => { ctx.state = 'suspended'; };
+      ctx.close = async () => { ctx.state = 'closed'; };
+      contexts.push(ctx);
+      return ctx;
+    },
+    fetchFile: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }),
+  });
+  engine.settings = normalizeSettings();
+  for (const file of AUDIO_FILES) engine.buffers.set(file.id, { duration: 0.5 });
+  const context = engine.audioDevice().ctx;
+  t.after(() => engine.retireDevice(engine.device));
+  return { engine, context, contexts,
+    // 分开推进主线程和音频时钟，模拟系统音频线程停止、而页面仍在运行。
+    advance(milliseconds, seconds) {
+      time += milliseconds;
+      if (seconds !== undefined) engine.device.ctx.currentTime = seconds;
+      t.mock.timers.tick(milliseconds);
+    },
+  };
+}
+
+// 播放必须等到恢复成功。两个请求共享一次恢复，超时和拒绝都释放旧设备。
+for (const failure of ['pending', 'rejected']) {
+  test(`设备恢复 ${failure} 后不会晚播，下一次试听使用新设备`, async (t) => {
+    const { engine, context, contexts, advance } = realtimePlayer(t);
+    const resume = Promise.withResolvers();
+    context.state = 'suspended';
+    context.resume = () => { context.resumes++; return resume.promise; };
+    context.close = () => new Promise(() => {});
+    const preview = engine.play('complete', true);
+    const notice = engine.play('complete');
+    assert.equal(context.resumes, 1);
+    assert.equal(context.sources.length, 0);
+    if (failure === 'pending') advance(2000);
+    else resume.reject(new Error('设备恢复被拒绝'));
+    assert.deepEqual(await Promise.all([preview, notice]), [false, false]);
+    assert.ok(engine.lastError);
+    assert.equal(engine.device, null);
+    const current = await engine.play('complete', true);
+    assert.equal(contexts.length, 2);
+    assert.equal(current.device.ctx, contexts[1]);
+    assert.equal(engine.lastError, null);
+    if (failure === 'pending') resume.resolve();
+    await Promise.resolve();
+    assert.equal(context.sources.length, 0);
+    assert.equal(engine.played, 1);
+  });
+}
+
+// 空闲挂起命令在途时，新声音等待确认。挂起卡住或被拒绝后都可从新设备播放插件。
+for (const failure of ['pending', 'rejected']) {
+  test(`空闲设备挂起 ${failure} 时不排期，插件仍可恢复播放`, async (t) => {
+    const { engine, context, contexts, advance } = realtimePlayer(t);
+    const suspend = Promise.withResolvers();
+    context.suspend = () => suspend.promise;
+    advance(15000);
+    const playback = engine.play('complete');
+    assert.equal(context.sources.length, 0);
+    if (failure === 'pending') advance(2000);
+    else suspend.reject(new Error('设备挂起被拒绝'));
+    assert.equal(await playback, false);
+    const clip = await engine.playPlugin({ url: 'dragon://app/plugin-assets/abc/1.wav', volume: 0.5 });
+    assert.equal(clip.device.ctx, contexts[1]);
+    assert.equal(clip.id, 'dragon://app/plugin-assets/abc/1.wav');
+    if (failure === 'pending') suspend.resolve();
+    await Promise.resolve();
+    assert.equal(engine.active.size, 1);
+  });
+}
+
+// 运行状态和时钟必须同时正常。故障回收会结束试听，旧节点的结束事件无法影响新设备。
+test('running 状态下音频时钟卡死会结束试听并回收设备', async (t) => {
+  const { engine, context, contexts, advance } = realtimePlayer(t);
+  const voice = await engine.previewSelection({ duration: 180 }, 10, 100);
+  const ended = voice.node.onended;
+  const completion = Promise.withResolvers();
+  voice.onFinish = completion.resolve;
+  advance(3000, 1);
+  advance(5000, 1);
+  assert.equal(engine.active.size, 1);
+  advance(1000, 1);
+  assert.ok(await completion.promise);
+  assert.equal(context.state, 'closed');
+  const current = await engine.play('complete');
+  ended();
+  assert.equal(current.device.ctx, contexts[1]);
+  assert.equal(engine.active.size, 1);
+});
+
+// 用户反复试听时会取消节点及原检测定时器，停滞应从设备最后的真实进度算起。
+test('持续更换试听不会无限延迟卡死设备的恢复', async (t) => {
+  const { engine, context, contexts, advance } = realtimePlayer(t);
+  for (let index = 0; index < 12; index++) {
+    const voice = await engine.play('complete', true);
+    assert.equal(voice.device.ctx, context);
+    advance(500, 0);
+  }
+  const recovered = await engine.play('complete', true);
+  assert.equal(contexts.length, 2);
+  assert.equal(context.state, 'closed');
+  assert.equal(recovered.device.ctx, contexts[1]);
+  assert.equal(engine.active.size, 1);
+});
+
+// 录音完整播过三分钟。只有其播放终点之后才回收缺失 ended 回执的节点。
+test('健康的 180 秒录音完整起播，丢失 ended 也能在结束后休眠', async (t) => {
+  const { engine, context, advance } = realtimePlayer(t);
+  const voice = await engine.previewSelection({ duration: 180 }, 0, 180);
+  for (let n = 1; n <= 180; n++) advance(1000, n);
+  assert.ok(engine.active.has(voice));
+  assert.equal(context.state, 'running');
+  assert.equal(voice.endsAt - voice.startsAt, 180);
+  advance(3000, 183);
+  assert.equal(engine.active.size, 0);
+  assert.equal(engine.device.ctx, context);
+  advance(15000, 198);
+  await Promise.resolve();
+  assert.equal(context.state, 'suspended');
+});
+
+// 原声齐备时的手动修复也直接复位播放，旧解码线程不影响新缓存或晚播。
+test('修复丢弃卡住的解码和预热，旧回调不能覆盖新缓冲', async (t) => {
+  const { engine, context, contexts } = realtimePlayer(t);
+  const oldDecode = Promise.withResolvers(), entered = Promise.withResolvers();
+  context.decodeAudioData = () => { entered.resolve(); return oldDecode.promise; };
+  engine.buffers.clear();
+  const warming = engine.warm();
+  await entered.promise;
+  const oldPreview = engine.play('complete', true);
+  assert.equal(await engine.recheckLibrary(), true);
+  assert.equal(await warming, false);
+  assert.equal(await oldPreview, false);
+  assert.equal(engine.device.ctx, contexts[1]);
+  assert.equal(engine.buffers.size, 9);
+  assert.equal(engine.lastError, null);
+  oldDecode.resolve({ duration: 500 });
+  await Promise.resolve();
+  assert.ok([...engine.buffers.values()].every(({ duration }) => duration === 0.6));
+  assert.equal(engine.played, 0);
+});
+
+// 读盘长时间无响应会释放试听按钮，后续请求只等待自己的读盘结果。
+test('音频文件读取有截止时间，下一次加载可正常起播', async (t) => {
+  const { engine, advance } = realtimePlayer(t);
+  const slowFile = Promise.withResolvers();
+  engine.fetchFile = () => slowFile.promise;
+  const id = engine.settings.eventSounds.complete;
+  engine.buffers.delete(id);
+  const preview = engine.play('complete', true);
+  advance(12000);
+  assert.equal(await preview, false);
+  assert.equal(engine.pending.has(id), false);
+  engine.fetchFile = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) });
+  assert.equal((await engine.play('complete', true)).id, id);
+  slowFile.resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+  assert.equal(engine.played, 1);
+});
+
+// 已关闭或被系统中断的设备在再次播放前替换，仍复用已有的内置原声。
+test('关闭和中断的设备都不会接收新的排期', async (t) => {
+  const { engine, context, contexts } = realtimePlayer(t);
+  context.state = 'closed';
+  const first = await engine.play('complete');
+  assert.equal(first.device.ctx, contexts[1]);
+  assert.equal(context.sources.length, 0);
+  contexts[1].state = 'interrupted';
+  const second = await engine.play('complete', true);
+  assert.equal(second.device.ctx, contexts[2]);
+  assert.equal(engine.buffers.size, AUDIO_FILES.length);
 });

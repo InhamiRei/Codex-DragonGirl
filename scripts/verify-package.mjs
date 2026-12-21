@@ -36,6 +36,8 @@ function verifyDesktop(exe) {
     'performance-smoke.mjs', 'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs',
     'maro-frame-audit.mjs', 'maro-interaction-smoke.mjs', 'maro-gaze-audit.mjs', 'portrait-interaction-smoke.mjs',
   ]) console.log(run(process.execPath, [path.join(root, 'scripts', script)], env).trim());
+  // 五种 API 来源与真实会话结算使用独立夹具，直接在同一成品上验收。
+  console.log(run(process.execPath, [path.join(root, 'scripts', 'app-smoke.mjs'), '--api-sources-only'], env).trim());
   return [
     '脱离工程目录启动',
     '官方插件安装、打卡、统计及社区 ZIP 离线预览和更新',
@@ -45,6 +47,7 @@ function verifyDesktop(exe) {
     '原生启动助手完整性与静默联动入口',
     '位置保存与重启恢复、内置音效离线可用',
     '三分钟音效导入、波形裁剪与播放、修复及升级后保留音效分配',
+    '中转站凭据配置、主任务自动结算、账户总览及两种用量气泡',
     '四档显示比例下双额度完整且无原生滚动条',
     '周额度耗尽时 5h 同步归零、按桶隔离并在恢复后回升，月日使用点号',
     '跟随窗口遮挡与最小化恢复、连续置前无闪烁',

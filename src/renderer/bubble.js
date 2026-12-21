@@ -83,6 +83,7 @@ function renderUsage(usage) {
     row.append(heading, meter);
     content.append(row);
   }
+  if (usage.relay) content.append(renderRelayEstimate(usage.relay));
   if (usage.quotaNote) content.append(element('p', 'quota-note', usage.quotaNote));
   const footer = element('div', 'usage-footer');
   const today = element('div', 'today');
@@ -106,8 +107,21 @@ function withoutFinalPunctuation(text) {
   return text.replace(/[。！？.!?]$/, '');
 }
 
-// 标签和值分别排版，让每个指标可以完整显示，辅助阅读也能正确配对。
-function renderCompletion({ title, metrics }) {
+// 中转站估算单独成组，数值与单位可换行，并沿用气泡已有的滚动区域。
+function renderRelayEstimate({ rows, note }) {
+  const group = element('div', 'relay-estimate');
+  const details = element('dl', 'relay-metrics');
+  for (const { name, value } of rows) {
+    const row = element('div', '');
+    row.append(element('dt', '', name), element('dd', '', value));
+    details.append(row);
+  }
+  group.append(details, element('p', 'quota-note', note));
+  return group;
+}
+
+// Tokens 与中转站费用各用自己的指标组，保留原来的输入、输出和缓存命中率。
+function renderCompletion({ title, metrics, relay }) {
   const details = element('dl', 'completion-details');
   details.setAttribute('aria-label', t('bubble.usage-for-this-turn'));
   for (const { label, value } of metrics) {
@@ -115,7 +129,10 @@ function renderCompletion({ title, metrics }) {
     metric.append(element('dt', 'completion-label', label), element('dd', 'completion-value', value));
     details.append(metric);
   }
-  message.replaceChildren(element('div', 'completion-title', withoutFinalPunctuation(title)), details);
+  message.replaceChildren(element('div', 'completion-title', withoutFinalPunctuation(title)));
+  // 中转站完成提醒优先显示三个金额指标，其余本轮用量继续向下阅读。
+  if (relay) message.append(renderRelayEstimate(relay));
+  if (metrics.length) message.append(details);
 }
 
 // 判断文字是否处于固定椭圆内部，只调整内容容器，不再根据文字改写气泡尺寸。
@@ -299,8 +316,11 @@ function render(model) {
   const opening = showId !== renderedShowId;
   const keepVisible = !opening && document.body.dataset.ready === 'true';
   const sameTyping = prayerTyping !== null && prayerTyping.id === model.typingId;
+  const noticeId = String(model.noticeId ?? '');
+  // 异步估算只改当前完成气泡的指标，用户读到的位置和用量刷新一样保留。
   const keepScroll = !opening && document.body.dataset.kind === model.kind &&
-    (model.kind === 'usage' || (model.kind === 'prayer' && (sameTyping || model.typingId == null)));
+    (model.kind === 'usage' || (noticeId && document.body.dataset.noticeId === noticeId)
+      || (model.kind === 'prayer' && (sameTyping || model.typingId == null)));
   const scrollTop = keepScroll ? contentPane.scrollTop : 0;
   if (!sameTyping) stopPrayerTyping();
   if (opening) {
@@ -315,6 +335,7 @@ function render(model) {
   document.body.dataset.side = model.side;
   document.body.dataset.horizontal = model.horizontal || 'left';
   document.body.dataset.kind = model.kind;
+  document.body.dataset.noticeId = noticeId;
   document.body.dataset.layout = model.usage ? 'usage' : model.completion ? 'completion' : 'text';
   document.body.dataset.multiple = String((model.usage?.quotas.length || 0) > 1);
   if (renderedRevision !== model.revision) {

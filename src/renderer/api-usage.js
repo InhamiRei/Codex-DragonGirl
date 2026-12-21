@@ -87,8 +87,8 @@ export class ApiUsageEditor {
       for (const input of section.querySelectorAll('input, select, textarea')) input.disabled = busy || section.hidden;
     }
     fields.type.disabled = busy;
-    fields.divisor.placeholder = type === 'new-api-key' ? t('api-usage.optional') : '500000';
-    fields.unit.placeholder = type === 'new-api-key' ? t('api-usage.points') : type === 'custom' ? t('api-usage.optional') : 'USD';
+    fields.divisor.placeholder = t('api-usage.optional');
+    fields.unit.placeholder = t(type === 'custom' ? 'api-usage.optional' : 'api-usage.points');
     this.dialog.querySelector('#api-usage-url-label').textContent = t(type === 'custom' ? 'api-usage.endpoint' : 'api-usage.base-url');
     this.dialog.querySelector('#api-usage-auth-name').textContent = t(auth === 'query' ? 'api-usage.parameter-name' : 'api-usage.header-name');
     this.dialog.querySelector('#api-usage-secret-label').textContent = t(type === 'openai' ? 'api-usage.admin-key'

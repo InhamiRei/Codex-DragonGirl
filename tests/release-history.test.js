@@ -29,8 +29,10 @@ test('语言目录自动列出已安装语言并覆盖离线发布历史', () =>
     for (const [locale, label] of titles) {
       useLanguage(languageFor(locale));
       assert.equal(t('changelog.title'), label);
+      assert.equal(releaseTranslation('1.10.2').length, 4);
       for (const [version] of RELEASE_DATES) assert.ok(releaseTranslation(version).length > 1, version);
     }
+    assert.equal(RELEASE_DATES.some(([version]) => version === '1.10.2'), false);
   } finally {
     useLanguage(languageFor('zh-CN'));
   }

@@ -46,6 +46,7 @@ export class PrayerWave {
       const window = this.window = new BrowserWindow({
         show: false, transparent: true, frame: false, hasShadow: false,
         resizable: false, movable: false, focusable: false, skipTaskbar: true,
+        // Windows 波纹也使用工具窗样式，沿用自身的短时关闭与销毁流程。
         ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
         fullscreenable: false, minimizable: false, maximizable: false,
         backgroundColor: '#00000000', title: t('ui.prayer-ripple'),

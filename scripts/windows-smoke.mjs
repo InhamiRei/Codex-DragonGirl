@@ -56,7 +56,7 @@ try {
   // 切到独立桌面后验证透明角色、用量气泡与设置写入，不访问真实账户。
   await application.evaluate(async () => {
     const { dashboard, monitor } = globalThis.__dragonGirlApp;
-    await dashboard.command('settings', { ...monitor.settings, mode: 'desktop', volume: 0.2 });
+    await dashboard.command('settings', { ...monitor.settings, mode: 'desktop', volume: 0.2, pinnedBubble: true });
     await dashboard.updatePets();
   });
   await until(() => application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('character').isVisible()), '角色未显示');
@@ -95,6 +95,24 @@ try {
   await until(() => character.evaluate(() => window.__soundEngine.buffers.size === 9 && window.__soundEngine.lastError === null), '修复后角色未自动恢复原声');
   await application.evaluate(() => globalThis.__dragonGirlApp.companion.showBubble('Windows 桌面陪伴已就绪'));
   await until(() => application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('bubble').isVisible()), '气泡未显示');
+  // 插件气泡首次关闭后系统气泡仍在，恢复插件后再验证反向的关闭隔离。
+  // 使用真实渲染窗口检查该路径，两个气泡共用同一个角色而各自持有计时器。
+  async function showPlugin() {
+    await application.evaluate(() => globalThis.__dragonGirlApp.companion.showPluginBubble({
+      text: '插件窗口验收', plugin: { id: 'test.taskbar', token: 'windows', buttons: [] },
+    }));
+    await until(() => application.evaluate(() =>
+      globalThis.__dragonGirlApp.companion.windows.get('plugin-bubble')?.isVisible()), '插件气泡未显示');
+  }
+  await showPlugin();
+  const pluginClosed = await application.evaluate(() => {
+    const pet = globalThis.__dragonGirlApp.companion;
+    const plugin = pet.windows.get('plugin-bubble');
+    plugin.close();
+    return [!plugin.isDestroyed() && !plugin.isVisible(), pet.pluginBubbleVisible, pet.bubbleVisible, pet.visible];
+  });
+  assert.deepEqual(pluginClosed, [true, false, true, true]);
+  await showPlugin();
   // 系统单独关闭悬浮窗时仍应能从托盘恢复，不能留下指向已销毁窗口的引用。
   for (const view of ['bubble', 'character']) {
     await application.evaluate((_, view) => globalThis.__dragonGirlApp.companion.windows.get(view).close(), view);
@@ -110,10 +128,11 @@ try {
         trayAlive: !pet.tray.isDestroyed(),
         characterVisible: pet.visible,
         bubbleVisible: pet.bubbleVisible,
+        pluginBubbleVisible: pet.pluginBubbleVisible,
       };
     }, view);
     assert.deepEqual(retained, {
-      windowAlive: true, trayAlive: true, characterVisible: view === 'bubble', bubbleVisible: false,
+      windowAlive: true, trayAlive: true, characterVisible: view === 'bubble', bubbleVisible: false, pluginBubbleVisible: view === 'bubble',
     }, `关闭 ${view} 后窗口或显隐状态异常`);
   }
   await application.evaluate(() => {
@@ -122,7 +141,23 @@ try {
     pet.showBubble('恢复气泡', 'speech');
   });
   await until(() => application.evaluate(() =>
-    [...globalThis.__dragonGirlApp.companion.windows.values()].every(window => window.isVisible())), '关闭后未恢复角色与气泡');
+    ['character', 'bubble'].every(view => globalThis.__dragonGirlApp.companion.windows.get(view).isVisible())), '关闭后未恢复角色与气泡');
+  // 附属角色没有托盘入口，单独关闭保留窗口；实例回收时全部销毁。
+  const auxiliary = await application.evaluate(async (_, directory) => {
+    const main = globalThis.__dragonGirlApp.companion;
+    const helper = new main.constructor(directory, { secondary: true, appearance: main.appearance });
+    try {
+      await helper.start(main.state);
+      const character = helper.windows.get('character');
+      character.close();
+      const retained = !character.isDestroyed() && helper.visible;
+      await helper.stop();
+      return [retained, [...helper.windows.values()].every((window) => window.isDestroyed())];
+    } finally {
+      if (!helper.stopping) await helper.stop();
+    }
+  }, path.join(env.DRAGONGIRL_DATA_DIR, 'auxiliary'));
+  assert.deepEqual(auxiliary, [true, true]);
   const saved = JSON.parse(await fs.readFile(path.join(env.DRAGONGIRL_DATA_DIR, 'settings.json'), 'utf8'));
   assert.equal(saved.mode, 'desktop');
   assert.equal(saved.volume, 0.2);
@@ -152,12 +187,18 @@ try {
   assert.deepEqual(config.manualHomes, [await fs.realpath(extra)]);
   assert.equal(config.aliases[await fs.realpath(path.join(env.DRAGONGIRL_FIXTURE_HOME, '.codex'))], 'fixture alias');
   assert.deepEqual(errors, []);
+  // 直接发起正常退出，确认主窗口的关闭拦截不会让进程滞留。
+  const child = application.process();
+  await application.evaluate(({ app }) => { setTimeout(() => app.quit(), 50); });
+  await until(() => child.exitCode !== null, '应用正常退出被悬浮窗阻塞');
+  assert.equal(child.exitCode, 0);
   await fs.mkdir(path.join(root, '.artifacts'), { recursive: true });
   const report = { passed: true, packaged: !!executablePath, platform: process.platform, checks: ['界面启动', '目录发现', '统计进程', '系统托盘', '透明角色', '内置九段原声', '点击音效', '离线音效修复', '气泡', '设置保存', '添加目录后保存别名'], errors };
   report.checks.push('关闭悬浮窗后通过托盘共用的显隐逻辑恢复角色与气泡');
+  report.checks.push('插件与系统气泡分别关闭、附属角色可回收、应用正常退出');
   await fs.writeFile(path.join(root, '.artifacts/windows-smoke.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {
-  await application?.close();
+  if (application?.process().exitCode === null) await application.close();
   await fs.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

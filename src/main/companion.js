@@ -46,6 +46,8 @@ const require = createRequire(import.meta.url);
 const ORIGIN = 'dragon://app';
 const SHORTCUT = 'CommandOrControl+Shift+Alt+D';
 const RECT_KEYS = ['x', 'y', 'width', 'height'];
+// 等待之前的查询和新一次结算各最多十五秒，给等待中的完成气泡留出读数时间。
+const RELAY_NOTICE_WAIT_MS = 33000;
 
 // 启动、切换角色和多实例共用素材规则，所选发型用于内置龙娘，自定义图片优先。
 export function companionAppearance(settings, assetDirectory, status = 'idle') {
@@ -226,15 +228,8 @@ export class Companion {
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (event) => event.preventDefault());
-    // Windows 的“关闭所有窗口”不能销毁托盘仍在使用的窗口。附属角色没有独立的恢复入口。
-    if (process.platform === 'win32') {
-      window.on('close', (event) => {
-        if (this.stopping) return;
-        event.preventDefault();
-        if (view === 'bubble') this.hideBubble();
-        else if (!this.secondary) this.hide();
-      });
-    }
+    // Windows 的系统关闭命令交给各窗口的收起流程，退出时仍能销毁窗口。
+    if (process.platform === 'win32') window.on('close', (event) => this.closeOverlay(event, view));
     recoverWindowRenderer(window, `${ORIGIN}/src/renderer/${view}.html`, () => this.stopping, () => {
       this.ready.delete(view);
       this.cursorPositions.delete(view);
@@ -263,6 +258,15 @@ export class Companion {
     // 初始穿透和后续切换共用同一套平台设置，窗口首次显示前就应用。
     this.setInteractive(view, false);
     return window;
+  }
+
+  // 两种气泡各自收起。只有主角色可从托盘恢复，因此附属角色保留原显隐状态。
+  closeOverlay(event, view) {
+    if (this.stopping) return;
+    event.preventDefault();
+    if (view === 'plugin-bubble') this.hidePluginBubble();
+    else if (view === 'bubble') this.hideBubble();
+    else if (!this.secondary) this.hide();
   }
 
   // 只接受对应本地页面主框架发来的 IPC，预加载脚本不暴露任意通道。
@@ -556,6 +560,9 @@ export class Companion {
     this.cancelPrayerWave();
     const opening = !this.bubbleVisible;
     this.setBubbleContent(content, kind);
+    // 通知内容即使经过重新测量，也保留此次显示的身份以接收异步费用结果。
+    this.noticeBubble = kind === 'notice' ? { instanceId: this.instanceId } : null;
+    this.bubbleModel.noticeId = this.noticeBubble ? this.bubbleModel.revision : null;
     // 显示轮次独立于内容版本，后台额度更新与气泡内换句不能被当作重新打开。
     if (opening) this.bubbleModel.showId += 1;
     this.bubbleVisible = true;
@@ -563,13 +570,27 @@ export class Companion {
     this.completionClick = focusOnClick ? { instanceId: this.instanceId, pending: false } : null;
     this.syncCompletionFocusable();
     this.positionBubble(true);
+    this.scheduleBubbleHide(kind, !!content?.completion?.relay?.pending);
+    return this.noticeBubble;
+  }
+
+  // 常驻和祈祷维持原收起策略。等待结算的完成通知也可以随时手动收起。
+  scheduleBubbleHide(kind, waitingForRelay = false) {
     clearTimeout(this.bubbleTimer);
     // 祷文由释放震荡波的流程收起，普通气泡仍使用各自的自动关闭设置。
-    if (kind !== 'prayer' && !this.appearance.settings?.pinnedBubble)
-      this.bubbleTimer = setTimeout(
-        () => this.hideBubble(),
-        (this.appearance.settings?.bubbleSeconds || 7) * 1000,
-      );
+    if (kind !== 'prayer' && !this.appearance.settings?.pinnedBubble) {
+      const duration = (this.appearance.settings?.bubbleSeconds || 7) * 1000;
+      this.bubbleTimer = setTimeout(() => this.hideBubble(), waitingForRelay ? Math.max(duration, RELAY_NOTICE_WAIT_MS) : duration);
+    }
+  }
+
+  // 只更新仍显示的同一条通知；读数落定后按用户的气泡显示时长保留结果。
+  updateNoticeBubble(notice, content) {
+    if (!notice || this.stopping || !this.bubbleVisible || this.noticeBubble !== notice || notice.instanceId !== this.instanceId) return;
+    const settled = this.bubbleModel?.completion?.relay?.pending && !content?.completion?.relay?.pending;
+    this.setBubbleContent(content);
+    this.positionBubble(true);
+    if (settled) this.scheduleBubbleHide('notice');
   }
 
   // 台词按当前画面上的角色选择，自定义图片使用默认文案。
@@ -695,6 +716,7 @@ export class Companion {
     const focusable = this.canFocusCompletion();
     if (!window || window.isDestroyed() || window.isFocusable() === focusable) return;
     window.setFocusable(focusable);
+    // Electron 会随激活能力调用 AddTab，恢复跳过任务栏，同时保留构造时设置的工具窗样式。
     if (focusable) window.setSkipTaskbar(true);
   }
 
@@ -896,6 +918,7 @@ export class Companion {
   hideBubble({ keepWave = false } = {}) {
     clearTimeout(this.bubbleTimer);
     this.bubbleVisible = false;
+    this.noticeBubble = null;
     this.completionClick = null;
     this.setInteractive('bubble', false);
     this.hideWindow('bubble');
@@ -1338,7 +1361,7 @@ export class Companion {
     this.windows.get('character')?.webContents.send('dg:sound', event);
     // 祷文与震荡波期间暂停显示任务通知，提示音仍然照常播放。
     if (content && this.state.speechEnabled && !this.prayerWave && !(this.bubbleVisible && this.bubbleKind === 'prayer'))
-      this.showBubble(content, 'notice', { focusOnClick });
+      return this.showBubble(content, 'notice', { focusOnClick });
   }
 
   // 测试只读快照包含窗口布局和当前开关，不暴露任意系统操作。

@@ -576,6 +576,7 @@ async function verifyApiUsageSources() {
   const customOrigin = `http://127.0.0.1:${apiFixtureServer.address().port}`;
   await application.evaluate(({ net }, localOrigin) => {
     const { apiUsage, instances, readings } = globalThis.__dragonGirlApp.monitor;
+    const relay = globalThis.__apiUsageFixture = { balance: 12.25, hold: false };
     // 前四条模拟未识别登录方式，第五条模拟由 Codex 识别出的 API Key。
     readings.set(instances[4].id, { account: { type: 'apiKey' }, quotaUnavailable: true, quota: null });
     apiUsage.seal = async (value) => Buffer.from(value).toString('base64');
@@ -584,8 +585,11 @@ async function verifyApiUsageSources() {
     apiUsage.fetch = (value, request) => {
       const url = new URL(value);
       const auth = request.headers.Authorization;
-      if (url.hostname === 'sub2.example.test' && url.pathname === '/v1/usage' && auth === 'Bearer fixture-relay')
-        return Response.json({ balance: 12.25, unit: 'USD' });
+      if (url.hostname === 'sub2.example.test' && url.pathname === '/v1/usage' && auth === 'Bearer fixture-relay') {
+        // 完成时可暂扣响应，验证提示先显示及费用回来后的原位更新。
+        const response = () => Response.json({ balance: relay.balance, unit: 'USD' });
+        return relay.hold ? new Promise((resolve) => { relay.release = () => resolve(response()); }) : response();
+      }
       if (url.hostname === 'api.openai.com' && auth === 'Bearer sk-admin-fixture' && url.searchParams.get('project_ids') === 'proj_fixture') {
         if (url.pathname === '/v1/organization/costs') return Response.json({ data: [{ results: [{ amount: { value: 2.35, currency: 'usd' } }] }] });
         if (url.pathname === '/v1/organization/usage/completions') return Response.json({ data: [{ results: [{ input_tokens: 1000, output_tokens: 200, num_model_requests: 5 }] }] });
@@ -600,11 +604,11 @@ async function verifyApiUsageSources() {
   const scenarios = [
     ['sub2api', { url: 'https://sub2.example.test/v1', secret: 'fixture-relay' }, /余额.*12\.25/s],
     ['openai', { projectId: 'proj_fixture', secret: 'sk-admin-fixture' }, /实际支出.*2\.35.*Tokens.*1200/s],
-    ['new-api', { url: 'https://new.example.test', userId: '123', secret: 'fixture-user' }, /余额.*1\.50/s],
+    ['new-api', { url: 'https://new.example.test', userId: '123', secret: 'fixture-user', divisor: '500000', unit: 'USD' }, /余额.*1\.50/s],
     ['custom', { url: `${customOrigin}/metrics`, auth: 'header', authName: 'X-Key', secret: 'fixture-custom',
-      balance: 'billing.current', limit: 'billing.ceiling', unit: 'CNY' }, /余额.*6\.87.*上限.*10\.00/s],
+      balance: 'billing.current', limit: 'billing.ceiling', unit: 'CNY', meter: 'balance', scope: 'account' }, /余额.*6\.87.*上限.*10\.00/s],
     ['new-api-key', { url: `${customOrigin}/site/v1/`, secret: 'sk-fixture-key' },
-      /Key · 剩余额度.*37,500 点.*Key · 已用.*12,500 点.*Key · 上限.*50,000 点.*账户 · 余额.*90,000 点/s],
+      /账户 · 余额.*90,000 点.*Key · 剩余额度.*37,500 点.*Key · 已用.*12,500 点.*Key · 上限.*50,000 点/s],
   ];
   for (const [index, [type, config, expected]] of scenarios.entries()) {
     const account = page.locator('.account').nth(index);
@@ -654,7 +658,7 @@ async function verifyApiUsageSources() {
     }
     for (const [key, value] of Object.entries(config)) {
       const control = dialog.locator(`[name="${key}"]`);
-      if (key === 'auth') await choose('#api-usage-auth', value);
+      if (['auth', 'meter', 'scope'].includes(key)) await choose('#api-usage-' + key, value);
       else await control.fill(value);
     }
     await dialog.locator('#api-usage-save').click();
@@ -671,8 +675,56 @@ async function verifyApiUsageSources() {
   await until(() => application.evaluate(() => {
     const { dashboard } = globalThis.__dragonGirlApp;
     const instance = dashboard.latest.instances.find(({ apiUsage }) => apiUsage?.type === 'sub2api');
-    return !!instance && dashboard.bubbleFor({ instanceId: instance.id }).usage?.quotaNote.includes('12.25');
+    return !!instance && dashboard.bubbleFor({ instanceId: instance.id }).usage?.relay?.rows.some(({ value }) => value.includes('12.25'));
   }), '气泡未显示中转站余额');
+  // 在隔离会话写入真实日志，验证余额结算的等待、完成气泡更新、点击用量和自定义模板。
+  await application.evaluate(async () => {
+    const { dashboard, monitor, companion } = globalThis.__dragonGirlApp;
+    const relay = globalThis.__apiUsageFixture;
+    const instance = dashboard.latest.instances.find(({ apiUsage }) => apiUsage?.type === 'sub2api');
+    Object.assign(monitor.settings, { mode: 'desktop', selectedHome: instance.home, notifications: false, pinnedBubble: true, soundEnabled: false });
+    await dashboard.updatePets();
+    companion.state.speechEnabled = true;
+    companion.show();
+    relay.balance = 10.75;
+    relay.hold = true;
+  });
+  const receipt = path.join(homes[0], 'sessions', 'relay-estimate.jsonl');
+  const timestamp = new Date().toISOString();
+  await fs.writeFile(receipt, [
+    ['session_meta', { id: 'relay-estimate' }],
+    ['event_msg', { type: 'task_started', turn_id: 'turn' }],
+    ['token_usage_record', { thread_id: 'relay-estimate', turn_id: 'turn', response_id: 'fixture-estimate',
+      usage: { input_tokens: 300, output_tokens: 200, cached_input_tokens: 100 } }],
+    ['event_msg', { type: 'task_complete', turn_id: 'turn' }],
+  ].map(([type, payload]) => JSON.stringify({ type, payload, timestamp })).join('\n') + '\n');
+  await application.evaluate(() => globalThis.__dragonGirlApp.monitor.reconcileTaskLogs());
+  const bubble = application.windows().find((window) => window.url().endsWith('/bubble.html'));
+  await bubble.locator('.relay-metrics').filter({ hasText: /本轮估算.*正在查询/s }).waitFor();
+  assert.match(await bubble.locator('.completion-details').textContent(), /输入300.*输出200/s);
+  const showId = await bubble.evaluate(async () => (await window.dragonGirl.bootstrap()).showId);
+  await until(() => application.evaluate(() => !!globalThis.__apiUsageFixture.release), '主任务结束未触发中转站自动查询');
+  await application.evaluate(() => {
+    const relay = globalThis.__apiUsageFixture;
+    relay.hold = false;
+    relay.release();
+  });
+  await bubble.locator('.relay-metrics').filter({ hasText: /本轮估算.*1\.50.*今日已观测估算.*1\.50.*10\.75/s }).waitFor();
+  assert.equal(await bubble.evaluate(async () => (await window.dragonGirl.bootstrap()).showId), showId);
+  await page.locator('.account-api-summary').filter({ hasText: /上轮估算.*1\.50.*今日已观测估算.*1\.50.*10\.75/s }).waitFor();
+  await application.evaluate(() => {
+    const { companion } = globalThis.__dragonGirlApp;
+    companion.hideBubble();
+    companion.toggleBubble();
+  });
+  await bubble.locator('.relay-metrics').filter({ hasText: /上轮估算.*1\.50/s }).waitFor();
+  await application.evaluate(() => {
+    const { companion, monitor } = globalThis.__dragonGirlApp;
+    monitor.settings.bubbleTemplate = '账单 {quota}';
+    companion.hideBubble();
+    companion.toggleBubble();
+  });
+  await bubble.locator('#message').filter({ hasText: /账单.*上轮估算.*1\.50.*10\.75/s }).waitFor();
   // 重新编辑已保存的非默认来源时，下拉框应同步显示恢复的表单值。
   await page.locator('.account').nth(1).locator('[data-account-action="api-usage"]').click();
   await until(() => dialog.locator('[data-select="api-usage-type"] .select-value').textContent()
@@ -942,7 +994,7 @@ async function verifyDashboard() {
   if (process.argv.includes('--api-sources-only')) {
     await verifyApiUsageSources();
     assert.deepEqual(errors, []);
-    console.log('API 用量来源验收通过：Sub2API、New API 调用 Key 和账户、通用查询、OpenAI 报表及凭据保护。');
+    console.log('API 用量来源验收通过：查询、凭据保护、真实任务结算、账户总览及两种用量气泡。');
     return;
   }
   // 定向验收使用同一份刷新夹具，只需打开本次改动涉及的总览和账本。

@@ -61,13 +61,14 @@ export function normalizeApiUsage(input) {
     const account = type === 'new-api';
     const userId = account ? field(input.userId) : '';
     if (account && !/^\d+$/.test(userId)) throw failure('settings');
-    // 老版账户来源沿用原换算值。普通 Key 默认直接显示点数，不假设站点使用哪种货币。
+    // 保存过的换算值继续生效。未明确换算的来源统一使用站点原始点数。
+    const identity = { type, url, ...(account ? { userId } : {}) };
     const raw = typeof input.divisor === 'number' ? input.divisor : field(input.divisor);
     const unit = field(input.unit, 12);
-    if (!account && raw === '' && !unit) return { type, url };
-    const divisor = raw === '' && account ? 500000 : apiMetricNumber(raw);
-    if (!(divisor > 0) || (!account && !unit)) throw failure(account ? 'settings' : 'conversion');
-    return { type, url, ...(account ? { userId } : {}), divisor, unit: unit || 'USD' };
+    if (raw === '' && !unit) return identity;
+    const divisor = apiMetricNumber(raw);
+    if (!(divisor > 0) || !unit) throw failure('conversion');
+    return { ...identity, divisor, unit };
   }
   const auth = input.auth || 'bearer';
   const authName = auth === 'header' || auth === 'query' ? field(input.authName) : '';
@@ -88,7 +89,13 @@ export function normalizeApiUsage(input) {
   const balance = fieldPath(input.balance), used = fieldPath(input.used), limit = fieldPath(input.limit),
     requests = fieldPath(input.requests), tokens = fieldPath(input.tokens);
   if (!balance && !used && !limit && !requests && !tokens) throw failure('settings');
-  return { type, url: address.href, auth, authName, method, body, balance, used, limit, requests, tokens, unit: field(input.unit, 12) };
+  // 自定义接口的原有字段仍可展示，只有用户确认过的累计值或无窗口余额才参加差分。
+  const meter = input.meter || '', scope = input.scope || '';
+  if (!['', 'used', 'balance', 'used-balance'].includes(meter) || !['', 'account', 'key'].includes(scope)
+    || (meter.includes('used') && (!used || [requests, tokens].includes(used)))
+    || (meter.includes('balance') && (!balance || [requests, tokens].includes(balance)))) throw failure('settings');
+  return { type, url: address.href, auth, authName, method, body, balance, used, limit, requests, tokens,
+    unit: field(input.unit, 12), ...(meter ? { meter } : {}), ...(scope ? { scope } : {}) };
 }
 
 // 同一主机可托管不同租户，只有相同的查询地址、认证方式与账户才能复用凭据。
@@ -123,7 +130,7 @@ function atPath(data, path) {
 // 过滤未知指标，保留账户负余额和明确返回的零值。
 function metrics(items) {
   return items.flatMap(([kind, raw, unit = '', window]) => {
-    if (kind === 'unlimited') return [{ kind }];
+    if (kind === 'unlimited') return [{ kind, ...(window ? { window } : {}) }];
     const value = apiMetricNumber(raw);
     return value === null || (['requests', 'tokens'].includes(kind) && (!Number.isSafeInteger(value) || value < 0))
       ? [] : [{ kind, value, unit, ...(window ? { window } : {}) }];
@@ -154,11 +161,12 @@ function newApiMetrics(config, response) {
   };
   if (config.type === 'new-api') {
     if (response.success !== true) throw failure('data');
-    return metrics([['balance', amount(data.quota), unit], ['used', amount(data.used_quota), unit]]);
+    return metrics([['balance', amount(data.quota), unit], ['used', amount(data.used_quota), unit]])
+      .map((item) => ({ ...item, scope: 'account' }));
   }
   if (response.code !== true && response.success !== true && data.object !== 'token_usage') throw failure('data');
-  // 不限额的令牌也会返回占位数字。此时只展示已用和无限制，不能把占位零当作余额耗尽。
-  const key = [['used', amount(data.total_used), unit]];
+  // 无上限令牌的剩余和上限是占位值；旧 credit_summary 的已用字段也是占位值。
+  const key = data.object === 'credit_summary' ? [] : [['used', amount(data.total_used), unit]];
   if (data.unlimited_quota === true) key.unshift(['unlimited']);
   else if (data.unlimited_quota === false) {
     key.unshift(['remaining', amount(data.total_available), unit]);
@@ -180,22 +188,42 @@ function sub2ApiMetrics(data) {
   const remaining = apiMetricNumber(data.remaining ?? data.quota?.remaining);
   const wallet = balance !== null || data.mode === 'balance';
   const cap = apiMetricNumber(data.quota?.limit);
-  const values = [[wallet ? 'balance' : 'remaining', wallet ? balance ?? remaining : remaining >= 0 ? remaining : null, unit],
-    ['used', data.quota?.used, unit], ['limit', cap >= 0 ? cap : null, unit]];
+  const key = !wallet && !data.subscription && cap > 0;
+  const subscription = !wallet && (data.subscription || data.mode === 'unrestricted');
+  // 订阅剩余是多个滚动窗口的最小值，只有钱包和明确的 Key 总额度可作为无窗口读数。
+  const quota = metrics([[wallet ? 'balance' : 'remaining', wallet ? balance ?? remaining : remaining >= 0 ? remaining : null, unit],
+    ['used', data.quota?.used, unit], ['limit', cap >= 0 ? cap : null, unit]]).map((item) => {
+    if (wallet && item.kind === 'balance') return { ...item, scope: 'account' };
+    if (key) return { ...item, scope: 'key' };
+    return subscription ? { ...item, window: 'subscription' } : item;
+  });
+  const values = [];
   for (const [window, period] of [['1d', 'daily'], ['7d', 'weekly'], ['1m', 'monthly']]) {
     const limit = apiMetricNumber(data.subscription?.[`${period}_limit_usd`]);
     if (limit > 0) values.push(['used', data.subscription[`${period}_usage_usd`], 'USD', window], ['limit', limit, 'USD', window]);
   }
-  if (!wallet && remaining === -1 && data.subscription && values.length === 3) values.push(['unlimited']);
+  if (!wallet && remaining === -1 && data.subscription && !values.length) values.push(['unlimited', null, '', 'subscription']);
   if (Array.isArray(data.rate_limits)) {
     for (const window of ['5h', '1d', '7d']) {
       const rate = data.rate_limits.find((item) => item?.window === window);
-      if (rate) values.push(['remaining', rate.remaining, unit, window], ['limit', rate.limit, unit, window]);
+      if (rate) {
+        const rateUnit = responseUnit(rate.unit, unit);
+        values.push(['remaining', rate.remaining, rateUnit, window], ['limit', rate.limit, rateUnit, window]);
+      }
     }
   }
   const today = data.usage?.today;
   values.push(['tokens', today?.total_tokens ?? today?.totalTokens, '', 'today'], ['requests', today?.requests, '', 'today']);
-  return metrics(values);
+  // 支持该字段的站点会返回 Key 历史实际消耗，区别于总限额已用和普通标价。
+  const charged = apiMetricNumber(data.usage?.total?.actual_cost);
+  const billed = charged !== null && charged >= 0 && unit.toUpperCase() === 'USD'
+    && !quota.some((item) => item.kind === 'used' && item.scope === 'key' && item.value >= 0);
+  const cumulative = billed ? [{ kind: 'used', value: charged, unit: 'USD', scope: 'key', basis: 'actual-cost' }] : [];
+  // 今日实扣由站点按自己的日期统计，保留其 Key 口径，和本地同日差值分开。
+  const todayCharged = apiMetricNumber(today?.actual_cost);
+  const dailyCost = todayCharged !== null && todayCharged >= 0 && unit.toUpperCase() === 'USD'
+    ? [{ kind: 'cost', value: todayCharged, unit: 'USD', scope: 'key', window: 'today', basis: 'actual-cost' }] : [];
+  return [...quota, ...cumulative, ...dailyCost, ...metrics(values)];
 }
 
 // 使用固定大小的响应和请求期限，拒绝 HTTP 重定向以免把授权发送到其他地址。
@@ -253,7 +281,10 @@ async function relayUsage(config, secret, fetcher, signal) {
   if (config.type === 'new-api' || config.type === 'new-api-key') return newApiMetrics(config, data);
   if (config.type === 'sub2api') return sub2ApiMetrics(data);
   return metrics(['balance', 'used', 'limit', 'tokens', 'requests'].map((kind) => [kind, atPath(data, config[kind]),
-    ['tokens', 'requests'].includes(kind) ? '' : config.unit]));
+    ['tokens', 'requests'].includes(kind) ? '' : config.unit])).map((item) => {
+    if (!config.scope || ['tokens', 'requests'].includes(item.kind)) return item;
+    return { ...item, scope: config.scope, kind: config.scope === 'key' && item.kind === 'balance' ? 'remaining' : item.kind };
+  });
 }
 
 // 月度账单使用 OpenAI 的 UTC 口径，分页时保留原始时间和项目范围。

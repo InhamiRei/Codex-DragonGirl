@@ -131,12 +131,17 @@ function applyTaskEvent(event, state, home) {
   const previousTurn = state.turn;
   const { task } = parseUsageEvent(event, state, home);
   if (state.turn && state.turn !== previousTurn && state.source === '主任务') beginTurnUsage(state, previousTurn, true);
+  // 只有实际的开始事件能锁定中转站用量，轮次配置和回读计数都不能替代它。
+  if (event.type === 'event_msg' && event.payload.type === 'task_started' && state.source === '主任务')
+    return { start: true, thread: state.thread, turn: state.turn, time: timestamp, source: state.source };
   // 结束事件可以补上未知轮次，重复的旧结束记录不能改写已有的轮次归属。
   if (task?.turn && !state.turn) state.turn = task.turn;
   if (task?.turn && task.turn === state.turn) {
     if (task.status === 'complete' && task.source === '主任务') task.turnUsage = completedTurnUsage(state);
     if (task.status === 'complete' || task.status === 'cancelled') state.turnFinished = true;
   }
+  // 通用错误仍可提醒，可能随后重试，不能当成明确的轮次结束边界。
+  if (task && event.payload.type !== 'error') task.terminal = true;
   return task;
 }
 
@@ -198,9 +203,10 @@ async function checkFile(source, file, changedByWatch) {
       const task = applyTaskEvent(taskEvent(entry.line), state, source.id);
       if (!task) continue;
       if (!(task.time > workerData.startedAt)) continue;
-      // 同一日志读到的完成结果和用量一起发送，提醒可独立于账本更新。
+      // 同一日志的边界和用量一起发送，实时提醒和计费观测均独立于账本。
       tasks.push({ home: source.id, thread: task.thread || path.basename(file, '.jsonl'),
-        turn: task.turn, time: task.time, status: task.status, source: task.source, turnUsage: task.turnUsage });
+        turn: task.turn, time: task.time, status: task.status, source: task.source, turnUsage: task.turnUsage,
+        ...(task.start ? { start: true } : {}), ...(task.terminal ? { terminal: true } : {}) });
     }
   }
   source.files.set(file, { key, size: stat.size, mtime: stat.mtimeMs, offset, state });
@@ -314,14 +320,17 @@ async function checkSource(source) {
   return sources.get(source.id) === source ? tasks : [];
 }
 
-// 同一轮汇总所有实例的结果，让主进程能在派送前比较主任务和子代理。
+// 同一批发送开始和结束边界；只有开始时用独立消息，保持原有完成任务消息的契约。
 async function scan() {
   timer = null;
   scanning = true;
   try {
     const batches = await Promise.allSettled([...sources.values()].map(checkSource));
-    const tasks = batches.flatMap((batch) => batch.status === 'fulfilled' ? batch.value : []);
-    if (tasks.length) parentPort.postMessage({ type: 'tasks', tasks });
+    const events = batches.flatMap((batch) => batch.status === 'fulfilled' ? batch.value : []);
+    const starts = events.filter((task) => task.start);
+    const tasks = events.filter((task) => !task.start);
+    if (tasks.length) parentPort.postMessage({ type: 'tasks', tasks, ...(starts.length ? { starts } : {}) });
+    else if (starts.length) parentPort.postMessage({ type: 'task-starts', starts });
   } finally {
     scanning = false;
     schedule();

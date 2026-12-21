@@ -132,12 +132,16 @@ New tests default to GPT-6 Astra, medium reasoning effort, and one concurrent ru
 DragonGirl reads plan quotas automatically when you sign in with ChatGPT. With an API key or a gateway that handles sign-in, Codex may have no subscription quota to show. Local token tracking still works without additional setup. To check a balance or bill, choose **Configure API usage** on the instance card or select an instance in **System Settings → Instance**.
 
 - **New API · API key** requires only the gateway URL and API key. If the provider supports [`/api/usage/token/`](https://github.com/QuantumNous/new-api/blob/main/controller/token.go), you can see usage, remaining quota, and the limit for that key. The account balance appears separately when the provider shares it. Even an unlimited key can draw from a limited account balance. Leave both conversion fields blank to show points, or enter the provider’s rate and unit.
-- **New API · Account balance** uses the dashboard access token and user ID to query `/api/user/self`. The default is 500,000 points per USD. Adjust the rate and unit to match your provider.
+- **New API · Account balance** uses the dashboard access token and user ID to query `/api/user/self`. Leave both conversion fields blank to show points. Existing configurations keep their saved rate and unit.
 - **Sub2API** reads `/v1/usage` with the gateway URL and key. New API and Sub2API both accept base URLs with or without a trailing `/v1`.
-- **Custom gateways** support GET and JSON POST with Bearer, custom header, query parameter, or no authentication. Use numeric JSON field paths like `data.balance` or `data.0.balance` for the fields your provider returns.
+- **Custom gateways** support GET and JSON POST with Bearer, custom header, query parameter, or no authentication. Use numeric field paths like `data.balance` or `data.0.balance`. To enable estimates, choose a field that the provider documents as cumulative usage or as a balance without a time window, and enter the provider's unit and scope.
 - **OpenAI API** uses an organization Admin API Key with usage read access to show spend, tokens, and requests for the current UTC month. The report covers the whole organization or the selected project. With a standard API key, check [OpenAI Usage](https://platform.openai.com/usage) for activity and [organization billing](https://platform.openai.com/settings/organization/billing/overview) for prepaid balances.
 
-Choose **Save and query** to see results on the instance card and in the default usage bubble. Each source is tied to an instance directory. Update or remove it when switching providers. If the provider has no usage endpoint, you can still use the local ledger. Codex gateways that support `usage_url` can also report monthly spend and limits directly.
+Choose **Save and query** to see results on the instance card and in the usage bubble. Configured relays refresh periodically and when a main task ends. Completion bubbles show the turn estimate and today's observed spend. Tap the companion for the last turn, today's observed spend, and the available balance. Custom templates can show these values with `{quota}`. The account overview also shows the latest readings and query status.
+
+Estimates use changes in cumulative usage where available, or decreases in a wallet balance or remaining key quota. When Sub2API reports the key's actual daily spend, the bubble displays that figure using the provider's date boundary. Otherwise, today's estimate covers changes between successful readings on the same day in the ledger time zone. Shared wallet or key usage can contribute to the change. A missing starting reading, overlapping tasks, or delayed reporting can leave the turn estimate unknown. Observation data is stored separately on the device and remains available after a restart.
+
+Each source is tied to an instance directory. Update or remove it when switching providers. Codex gateways that support `usage_url` and official OpenAI reports continue to show their respective monthly figures.
 
 Use each credential only with its trusted provider. Remote URLs require HTTPS. HTTP is available for loopback addresses. Enter secrets in the credential field and keep them out of URLs and JSON bodies. DragonGirl encrypts the configuration locally using the system credential store and excludes it from settings exports. Linux requires a working system keyring.
 
@@ -233,6 +237,8 @@ Thanks to [zozoshine](https://github.com/InhamiRei/Codex-DragonGirl/issues/37) f
 
 Thanks to [Hust-wzw](https://github.com/Hust-wzw) for the five new art styles, idle action cycle, and fixes for eye animations and stalls when switching windows in [PR #33](https://github.com/InhamiRei/Codex-DragonGirl/pull/33).
 
+Thanks to [koufodakoufo](https://github.com/koufodakoufo) for the Windows taskbar and overlay close recovery fix in [PR #40](https://github.com/InhamiRei/Codex-DragonGirl/pull/40), and to [fallingCB](https://github.com/InhamiRei/Codex-DragonGirl/issues/39) for requesting relay turn spend tracking.
+
 The original sounds come from [DeepSeek Balance Whale Widget](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget) at commit `5247dd6813d6e4430728f39ccc63d43cda046022`. The app includes nine sounds for offline playback.
 
 | Original file | Display name | Group |
@@ -249,7 +255,7 @@ The original sounds come from [DeepSeek Balance Whale Widget](https://github.com
 
 The [sound catalog](src/shared/audio-library.js) and [audio source records](assets/audio/original-audio-sources.json) list the source URLs, sizes, and SHA-256 hashes. Packaging verifies each file. The upstream project's [provenance notice](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget/blob/5247dd6813d6e4430728f39ccc63d43cda046022/PROVENANCE.md) explains that its MIT code license does not cover the audio and that no sublicense is granted. DragonGirl retains the attribution, with audio rights and permitted uses governed by the upstream notice and each rights holder.
 
-Playback keeps the original speed and full recording. Only the chosen volume changes. The app uses the verified local copy first and falls back to the bundled copy. **Repair built-in sounds** checks both before downloading from the recorded sources.
+Playback keeps the original speed and full recording with the selected volume. **Repair built-in sounds** checks the local and bundled copies before downloading from the recorded sources. It also resets playback and preloads the original clips again.
 
 ## Interface languages
 
