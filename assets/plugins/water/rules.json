@@ -1,0 +1,125 @@
+{
+  "rules": [
+    {
+      "id": "break",
+      "on": "interval",
+      "minutes": "$interval",
+      "start": "$start",
+      "end": "$end",
+      "days": "$days",
+      "actions": [
+        {
+          "type": "bubble",
+          "text": [
+            {
+              "zh-CN": "主人，喝口水吧～",
+              "en-US": "Time for a sip!",
+              "zh-HK": "主人，喝口水吧～",
+              "zh-TW": "主人，喝口水吧～",
+              "ja-JP": "お水を飲もうね！",
+              "ko-KR": "물 한 모금 마실까요?"
+            },
+            {
+              "zh-CN": "写了好一会儿啦，喝口水吧～",
+              "en-US": "Take a little water break!",
+              "zh-HK": "寫了好一會啦，喝口水吧～",
+              "zh-TW": "寫了好一會兒啦，喝口水吧～",
+              "ja-JP": "ひと休みして、お水をどうぞ。",
+              "ko-KR": "잠시 쉬면서 물 한 잔 어때요?"
+            },
+            {
+              "zh-CN": "咕噜咕噜，我先喝啦！",
+              "en-US": "Cheers! Your turn.",
+              "zh-HK": "咕嚕咕嚕，我先喝啦！",
+              "zh-TW": "咕嚕咕嚕，我先喝啦！",
+              "ja-JP": "ごくごく、先に飲んだよ！",
+              "ko-KR": "꿀꺽꿀꺽, 먼저 마셨어요!"
+            }
+          ],
+          "buttons": [
+            "drink"
+          ]
+        },
+        {
+          "type": "sound",
+          "file": "assets/drop.wav"
+        }
+      ]
+    }
+  ],
+  "commands": {
+    "drink": {
+      "label": {
+        "zh-CN": "喝过啦",
+        "en-US": "I drank",
+        "zh-HK": "喝過啦",
+        "zh-TW": "喝過啦",
+        "ja-JP": "飲んだよ",
+        "ko-KR": "마셨어요"
+      },
+      "actions": [
+        {
+          "type": "record",
+          "amount": "$cup"
+        },
+        {
+          "type": "timer",
+          "rule": "break"
+        },
+        {
+          "type": "bubble",
+          "text": {
+            "zh-CN": "今天第 {count} 次啦！",
+            "en-US": "{count} drinks today!",
+            "zh-HK": "今天第 {count} 次啦！",
+            "zh-TW": "今天第 {count} 次啦！",
+            "ja-JP": "今日は {count} 回目！",
+            "ko-KR": "오늘 {count}번째예요!"
+          },
+          "buttons": [
+            "undo"
+          ]
+        },
+        {
+          "type": "expression",
+          "name": "happy"
+        }
+      ]
+    },
+    "undo": {
+      "label": {
+        "zh-CN": "撤销打卡",
+        "en-US": "Undo",
+        "zh-HK": "撤銷打卡",
+        "zh-TW": "復原打卡",
+        "ja-JP": "取り消す",
+        "ko-KR": "기록 취소"
+      },
+      "actions": [
+        {
+          "type": "undo"
+        }
+      ]
+    },
+    "history": {
+      "label": {
+        "zh-CN": "查看喝水记录",
+        "en-US": "Water history",
+        "zh-HK": "查看喝水記錄",
+        "zh-TW": "查看喝水紀錄",
+        "ja-JP": "履歴を見る",
+        "ko-KR": "기록 보기"
+      },
+      "actions": [
+        {
+          "type": "history"
+        }
+      ]
+    }
+  },
+  "menu": [
+    "drink",
+    "undo",
+    "history"
+  ]
+}

@@ -150,6 +150,13 @@ if (process.platform === 'linux' && process.argv.includes(LINUX_STARTUP_WATCH)) 
       // 生成内容使用独立来源，主页面仍只允许项目脚本，且保留严格的资源白名单。
       protocol.handle('dragon-preview', (request) => accountTestPreview(request.url, dashboard?.tests));
       protocol.handle('dragon', async (request) => {
+        // 仅按当前插件版本的内部编号返回二进制素材，不能借此读取磁盘路径。
+        if (request.url.startsWith('dragon://app/plugin-assets/')) {
+          const bytes = dashboard?.plugins.resource(request.url);
+          const type = {png:'image/png',webp:'image/webp',wav:'audio/wav',mp3:'audio/mpeg'}[request.url.split('.').pop()];
+          return bytes && type ? new Response(bytes,{headers:{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
+            : new Response('Not found',{status:404});
+        }
         let resolved = resolveResourcePath(ROOT, request.url);
         const userAsset = /^dragon:\/\/app\/user-assets\/([a-f0-9]{32}\.(png|webp|wav|mp3|ogg))$/.exec(
           request.url,
@@ -226,6 +233,7 @@ if (process.platform === 'linux' && process.argv.includes(LINUX_STARTUP_WATCH)) 
         if (!testMode) updates.start();
         globalThis.__dragonGirlApp = { monitor, dashboard, companion, startup };
         await monitor.start();
+        await dashboard.plugins.start();
         await resets.start();
         if (startup.reason === 'manual') await dashboard.open();
       }

@@ -30,7 +30,7 @@ const archiveChecks = [
 function verifyDesktop(exe) {
   const env = { ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe };
   for (const script of [
-    'app-smoke.mjs', 'account-activity-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
+    'plugins-smoke.mjs', 'app-smoke.mjs', 'account-activity-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
     'update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs',
     'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs', 'account-tests-smoke.mjs',
     'performance-smoke.mjs', 'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs',
@@ -38,6 +38,7 @@ function verifyDesktop(exe) {
   ]) console.log(run(process.execPath, [path.join(root, 'scripts', script)], env).trim());
   return [
     '脱离工程目录启动',
+    '官方插件安装、打卡、统计及社区 ZIP 离线预览和更新',
     '主题切换、保存重启和 macOS 原生按钮安全区',
     '五实例完整界面测试',
     '本机累计、独立官方日用量、账户切换与热力图和折线图',

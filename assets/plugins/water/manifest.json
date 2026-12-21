@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "official.water",
+  "version": "1.0.2",
+  "author": "Codex DragonGirl",
+  "name": {
+    "zh-CN": "喝水提醒",
+    "en-US": "Water break",
+    "zh-HK": "喝水提醒",
+    "zh-TW": "喝水提醒",
+    "ja-JP": "水分補給",
+    "ko-KR": "물 마시기"
+  },
+  "description": {
+    "zh-CN": "定时提醒喝水，一键记录每一杯。",
+    "en-US": "Gentle reminders and one-tap water tracking.",
+    "zh-HK": "定時提醒喝水，一鍵記錄每一杯。",
+    "zh-TW": "定時提醒喝水，一鍵記錄每一杯。",
+    "ja-JP": "水分補給をお知らせし、ワンタップで記録します。",
+    "ko-KR": "정해진 시간에 물을 마시고 한 번에 기록해요."
+  },
+  "icon": "assets/cup.png",
+  "unit": "mL",
+  "settings": {
+    "interval": {
+      "type": "number",
+      "label": {
+        "zh-CN": "提醒间隔（分钟）",
+        "en-US": "Interval (minutes)",
+        "zh-HK": "提醒間隔（分鐘）",
+        "zh-TW": "提醒間隔（分鐘）",
+        "ja-JP": "間隔（分）",
+        "ko-KR": "알림 간격(분)"
+      },
+      "default": 45,
+      "min": 1,
+      "max": 1440
+    },
+    "cup": {
+      "type": "number",
+      "label": {
+        "zh-CN": "每次饮水量（mL）",
+        "en-US": "Serving size (mL)",
+        "zh-HK": "每次飲水量（mL）",
+        "zh-TW": "每次飲水量（mL）",
+        "ja-JP": "1 回の量（mL）",
+        "ko-KR": "한 번에 마실 양(mL)"
+      },
+      "default": 250,
+      "min": 1,
+      "max": 5000
+    },
+    "start": {
+      "type": "time",
+      "label": {
+        "zh-CN": "开始时间",
+        "en-US": "Start time",
+        "zh-HK": "開始時間",
+        "zh-TW": "開始時間",
+        "ja-JP": "開始時刻",
+        "ko-KR": "시작 시간"
+      },
+      "default": "09:00"
+    },
+    "end": {
+      "type": "time",
+      "label": {
+        "zh-CN": "结束时间",
+        "en-US": "End time",
+        "zh-HK": "結束時間",
+        "zh-TW": "結束時間",
+        "ja-JP": "終了時刻",
+        "ko-KR": "종료 시간"
+      },
+      "default": "22:00"
+    },
+    "days": {
+      "type": "days",
+      "label": {
+        "zh-CN": "生效日期",
+        "en-US": "Repeat on",
+        "zh-HK": "生效日期",
+        "zh-TW": "生效日期",
+        "ja-JP": "曜日",
+        "ko-KR": "반복 요일"
+      },
+      "default": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        0
+      ]
+    }
+  }
+}

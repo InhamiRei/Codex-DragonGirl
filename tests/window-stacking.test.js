@@ -101,6 +101,25 @@ test('Windows 同一静止快照会重试原生层级请求，不依赖 Electron
   assert.deepEqual(calls, [request, request]);
 });
 
+// 插件窗口追加在系统气泡上方，Windows 原生排序保持其优先级。
+test('Windows 插件气泡在覆盖排序中高于系统气泡', (t) => {
+  const { pet, calls } = fixture(t, [3, 4, 2, 1]);
+  pet.windows.set('plugin-bubble', { ...pet.windows.get('bubble'), getMediaSourceId: () => 'window:4:0' });
+  pet.syncWindowStacking(true);
+  assert.deepEqual(calls, [{ host: 1, overlays: ['2', '3', '4'], owned: ['2', '3', '4'] }]);
+});
+
+// 独立桌面系统气泡晚于插件出现时仍主动恢复插件窗口的上层位置。
+test('系统气泡晚显示也不会盖住已有插件提醒', (t) => {
+  const { pet, calls } = fixture(t, null);
+  pet.followMode = false;
+  const system = pet.windows.get('bubble');
+  system.showInactive = () => calls.push('system-show');
+  pet.windows.set('plugin-bubble', { ...system, isVisible: () => true, moveTop: () => calls.push('plugin-top') });
+  pet.showWindowInactive(system);
+  assert.deepEqual(calls, ['system-show', 'plugin-top']);
+});
+
 // 桌面恢复必须排在旧跟随请求之后，不能被管道中尚未执行的旧请求降级。
 test('Windows 切换桌面模式时发送有序恢复命令', (t) => {
   const { pet, calls } = fixture(t, [1, 2, 3]);

@@ -1,3 +1,4 @@
+import { PluginManager } from './plugins.js';
 import { applyLanguage, languageFor, languageOptions } from '../core/locales.js';
 import { releaseUrl } from '../shared/releases.js';
 import { locale, t } from '../shared/i18n.js';
@@ -86,6 +87,8 @@ export class Dashboard {
     // 独立推送更新进度，关闭面板时由主进程继续管理下载。
     updates?.on('change', (state) => this.sendUpdateState(state));
     this.pets = new Map();
+    // 插件独立于管理窗口实例，整个进程只创建一份。
+    this.plugins = new PluginManager(this,path.join(ROOT,'assets/plugins/water'));
     this.pendingFollowOffsets = new Map();
     this.assetDirectory = path.join(monitor.directory, 'assets');
     this.bundledAudioDirectory = path.join(ROOT, 'assets/audio');
@@ -104,6 +107,11 @@ export class Dashboard {
     });
     this.delegate = {
       openDashboard: () => this.open(),
+      // 插件命令由主进程校验来源和当前气泡，不能直接执行外部代码。
+      pluginSpeak: pet=>this.plugins.speak(pet),
+      pluginMenu: pet=>this.plugins.menu(pet),
+      pluginMenuKey: ()=>this.plugins.menuKey(),
+      pluginAction: (pet,choice)=>this.plugins.interact(pet,choice.id,choice.key,choice.token),
       refresh: () => void monitor.refreshAll().catch(() => {}),
       bubbleFor: (c) => this.bubbleFor(c),
       saveFollowOffset: (c, offset) => this.saveFollowOffset(c, offset),
@@ -151,6 +159,7 @@ export class Dashboard {
       // 数据刷新通常不改变外观，只有已保存的主题变化时才读取原生窗口底色。
       const themeChanged = this.latest?.settings.dashboardTheme !== snapshot.settings.dashboardTheme;
       this.latest = snapshot;
+      this.plugins.sync(snapshot.settings);
       if (this.window && !this.window.isDestroyed()) {
         if (themeChanged) this.syncWindowBackground();
         this.window.webContents.send('dg:monitor', snapshot);
@@ -160,11 +169,15 @@ export class Dashboard {
     monitor.on('windows', () => this.follow());
     // 休眠后的任务日志补查独立于账本，退出时移除监听。
     this.onResume = () => {
+      this.plugins.resume();
       monitor.reconcileTaskLogs();
       this.resets?.schedule();
     };
+    this.onSuspend = () => this.plugins.pause();
+    powerMonitor.on('suspend', this.onSuspend);
     powerMonitor.on('resume', this.onResume);
-    // 先把提醒路由到对应实例，再用该角色的同一句台词填充气泡和系统通知。
+    // 规则只消费监控器已核验的额度变化。
+    monitor.on('plugin-quota',(home,quota)=>this.plugins.quota(home,quota));
     monitor.on('notice', (notice) => {
       if (this.stopping) return;
       const pet =
@@ -175,6 +188,7 @@ export class Dashboard {
       // 主任务完成用独立台词类型识别；借用主角色显示的其他实例通知不改变窗口焦点。
       pet.notify(notice.event, completion ?? text, { focusOnClick: notice.dialogueKind === 'complete' && pet.instanceId === notice.home });
       if (notice.expression) pet.showExpression(notice.expression);
+      this.plugins.task(notice);
       if (notice.system && Notification.isSupported()) {
         const n = new Notification({ title: t('dashboard.gpt-dragongirl', { 0: notice.name }), body: text, silent: true });
         n.on('click', () => {
@@ -304,6 +318,7 @@ export class Dashboard {
       screen.removeListener('display-metrics-changed', fit);
       nativeTheme.removeListener('updated', publishSystemTheme);
       if (this.window === window) {
+        this.plugins.discard();
         this.window = null;
         this.opening = null;
         this.viewingResets = false;
@@ -672,6 +687,11 @@ export class Dashboard {
     if (this.window && !this.window.isDestroyed()) this.window.webContents.send('dg:update-state', state);
   }
 
+  // 插件通知不绑定账号，也不在点击时抢占 Codex 窗口。
+  notifyPlugin(title,body) {
+    if (!this.stopping && Notification.isSupported()) new Notification({title,body,silent:true}).show();
+  }
+
   // 通知沿用系统开关与免打扰，点击只打开已校验的 Tibo 原帖。
   notifyReset(record) {
     const settings = this.monitor.settings;
@@ -688,6 +708,32 @@ export class Dashboard {
   // 固定命令表只暴露统计和本应用设置，禁止渲染层调用任意命令或修改 Codex 资料。
   async command(command, value) {
     if (this.stopping) throw new Error(t('dashboard.the-app-is-closing'));
+    // 保存到新目录并生成不同的社区标识，避免误把示例当成已有插件更新。
+    if (command === 'plugins' && value?.action==='kit') {
+      const result = await dialog.showOpenDialog(this.window,{properties:['openDirectory','createDirectory']});
+      if (result.canceled || this.stopping) return false;
+      const folder = await fs.mkdtemp(path.join(result.filePaths[0],'DragonGirl-Plugins-'));
+      for (const relative of ['docs/plugins','examples/plugins/eye-break','assets/plugins/water'])
+        await fs.cp(path.join(ROOT,relative),path.join(folder,relative),{recursive:true});
+      const sample = path.join(folder,'examples/plugins/eye-break/manifest.json');
+      const manifest = JSON.parse(await fs.readFile(sample,'utf8'));
+      manifest.id = 'example.eye-break-'+randomBytes(4).toString('hex');
+      await fs.writeFile(sample,JSON.stringify(manifest,null,2)+'\n');
+      // 海外用户直接看到英文指南，中文界面打开中文指南，两份文档都随模板导出。
+      shell.showItemInFolder(path.join(folder, 'docs/plugins', locale.startsWith('zh-') ? 'README.md' : 'README.en.md'));
+      return true;
+    }
+    // 只有本机文件选择器能提供 ZIP 路径，渲染页不能传入任意路径。
+    if (command === 'plugins' && value?.action==='choose') {
+      const owner = this.window;
+      const chosen = await dialog.showOpenDialog(owner,{properties:['openFile'],filters:[{name:'ZIP',extensions:['zip']}]});
+      if (chosen.canceled || owner!==this.window || this.stopping) return null;
+      const result = await this.plugins.previewZip(chosen.filePaths[0]);
+      if (owner===this.window && !this.stopping) return result;
+      this.plugins.discard(result.token);
+      return null;
+    }
+    if (command === 'plugins') return this.plugins.command(value?.action,value);
     // 只从固定项目读取历史，外部地址通过版本标签生成。
     if (command === 'release-history') return (await this.releaseHistory?.read()) ?? [];
     if (command === 'open-release-history') return shell.openExternal(releaseUrl(value));
@@ -796,7 +842,10 @@ export class Dashboard {
       for (const pet of [this.primary, ...this.pets.values()]) {
         for (const key of switches) {
           pet.state[key] = value[key];
-          if (key === 'speechEnabled' && !value[key] && pet.bubbleVisible && pet.bubbleKind !== 'prayer') pet.hideBubble();
+          if (key === 'speechEnabled' && !value[key]) {
+            if (pet.bubbleVisible && pet.bubbleKind !== 'prayer') pet.hideBubble();
+            pet.hidePluginBubble();
+          }
         }
         // 已统一的开关以主偏好为准，只有大小变化才需重算位置并分别写盘。
         if (Number.isFinite(value?.scale) && pet.state.scale !== value.scale) pet.setScale(value.scale);
@@ -925,6 +974,8 @@ export class Dashboard {
   // 退出前关闭所有附属角色，取消后台窗口资源。
   async stop() {
     this.stopping = true;
+    powerMonitor.removeListener('suspend',this.onSuspend);
+    await this.plugins.stop();
     await this.resets?.stop();
     await this.releaseHistory?.stop();
     ipcMain.removeListener('dg:import-audio', this.onImportAudio);

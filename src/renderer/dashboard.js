@@ -1,5 +1,6 @@
 import { DEFAULT_BUBBLE_TEMPLATE, SYSTEM_LOCALE, diagnosticText, locale, t, useLanguage } from '../shared/i18n.js';
 import { translateDocument } from './i18n-dom.js';
+import { PluginsView } from './plugins.js';
 import { ChangelogView } from './changelog.js';
 import { ResetTrackerView } from './reset-tracker.js';
 import { bindSidebarSnow } from './sidebar-snow.js';
@@ -46,7 +47,7 @@ let state,
   tooltipTarget;
 const THREAD_PAGE_SIZE = 20;
 const accountCards = new Map();
-let accountTests, companionConfig, soundLibrary, changelog, resetTracker, paintUpdate, apiUsageEditor;
+let plugins, accountTests, companionConfig, soundLibrary, changelog, resetTracker, paintUpdate, apiUsageEditor;
 let sidebarSnow, dashboardVisible, activityView;
 let indexedReport, threadChildren;
 const $ = (selector) => document.querySelector(selector);
@@ -189,6 +190,7 @@ const pageTitles = {
   'account-tests': ['ui.account-tests', 'dashboard.compare-answers-from-multiple-accounts-using-the'],
   'dragon-config': ['ui.companion-setup', 'dashboard.switch-companions-and-customize-their-appearance'],
   'reset-tracker': ['resets.title', 'resets.subtitle'],
+  plugins: ['plugins.title','plugins.subtitle'],
   changelog: ['changelog.title'],
   settings: ['ui.system-settings', 'dashboard.manage-appearance-sounds-language-and-statistics'],
 };
@@ -203,9 +205,10 @@ function renderPageHeader() {
   $('#activity-scope').hidden = activeTab !== 'usage';
   $('#connection').hidden = activeTab === 'usage';
   const history = activeTab === 'changelog';
-  const hideUsageStatus = history || activeTab === 'dragon-config' || activeTab === 'reset-tracker';
+  const hideUsageStatus = history || activeTab === 'plugins' || activeTab === 'dragon-config' || activeTab === 'reset-tracker';
   $('.header-actions').hidden = hideUsageStatus;
   $('.page-footer').hidden = hideUsageStatus;
+  $('#plugin-import').hidden = activeTab !== 'plugins';
   $('#changelog-actions').hidden = !history;
   $('#reset-actions').hidden = activeTab !== 'reset-tracker';
   $('#index-state').hidden = hideUsageStatus || !$('#index-state').textContent;
@@ -241,6 +244,7 @@ function switchTab(tab) {
   }
   if (tab === 'account-tests') void accountTests.open().catch(() => {});
   if (tab === 'dragon-config') companionConfig.open(state.settings);
+  plugins?.activate(tab === 'plugins');
   resetTracker?.setActive(tab === 'reset-tracker');
   if (tab === 'changelog') void changelog.open();
   if (tab === 'settings') {
@@ -690,7 +694,7 @@ function renderMonitorStatus() {
       : progress.errors?.length
         ? t('dashboard.unreadable-logs-export-diagnostics-for-details', { 0: progress.errors.length })
         : '');
-  $('#index-state').hidden = ['dragon-config', 'reset-tracker', 'changelog'].includes(activeTab) || !$('#index-state').textContent;
+  $('#index-state').hidden = ['dragon-config', 'reset-tracker', 'plugins', 'changelog'].includes(activeTab) || !$('#index-state').textContent;
 }
 // 选择列表更新时保留用户的筛选，不把前台实例变化当作筛选切换。
 function updateSelect(selector, values, first) {
@@ -1308,6 +1312,7 @@ function changeLanguage(language) {
   receive(state, true);
   updateFilterButton();
   if (report) renderReport();
+  if (activeTab === 'plugins') plugins.activate(true);
   if (activeTab === 'changelog') changelog.render();
   if (activeTab === 'reset-tracker') resetTracker.render();
   paintUpdate();
@@ -1359,6 +1364,17 @@ async function start() {
   for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
   $('#startup-setting').hidden = !state.startupSupported;
   $('#app-version').textContent = `v${state.appVersion}`;
+  plugins = new PluginsView($('#plugins'),call,toast);
+  // 菜单可能在管理页刚启动时请求打开历史，握手后只消费一次。
+  const openPlugins = async () => {
+    const id = await call('plugins',{action:'open-request'});
+    if (id) {
+      switchTab('plugins');
+      plugins.changed(id);
+    }
+  };
+  bridge.onPlugins(id=>id ? void openPlugins() : plugins.changed());
+  void openPlugins();
   changelog = new ChangelogView($('#changelog'), state.appVersion, bridge.command);
   resetTracker = new ResetTrackerView($('#reset-tracker'), call, reportingZone(), state.resetReminders);
   bridge.onResetTracker((snapshot) => resetTracker.receive(snapshot));

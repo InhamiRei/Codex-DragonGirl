@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { snapCharacter, constrainCharacter, capturePlacement, restorePlacement, characterSize,
-  resizeCharacter, placeBubble, bubbleDimensions, bubbleOutline, stageBounds, EDGE_MARGIN, BUBBLE_FRAME } from '../src/shared/geometry.js';
+  resizeCharacter, placeBubble, bubbleDimensions, bubbleOutline, stageBounds, EDGE_MARGIN, BUBBLE_FRAME,
+  placePluginBubble } from '../src/shared/geometry.js';
 import { normalizeState } from '../src/shared/state.js';
 
 const display = { id: 1, workArea: { x: 0, y: 25, width: 1440, height: 850 } };
@@ -55,6 +56,29 @@ test('独立气泡自动避让上边与右边', () => {
   const bottom = placeBubble({ ...size, x: 12, y: 632 }, display.workArea);
   assert.equal(bottom.side, 'above');
   assert.ok(bottom.bounds.x >= 4);
+});
+
+// 插件使用原版固定尺寸并独立放在头顶，贴边时翻转并保留在显示器内。
+test('插件气泡和系统气泡始终同尺寸，在负坐标屏幕上对准头顶', () => {
+  const area = { x: -1440, y: -100, width: 1440, height: 900 };
+  const character = { x: -240, y: 570, width: 160, height: 142 };
+  const dimensions = bubbleDimensions(character.width, area);
+  const layout = placePluginBubble(character, area);
+  assert.equal(layout.side, 'above');
+  assert.equal(layout.horizontal, 'center');
+  assert.deepEqual([layout.bounds.width, layout.bounds.height], [dimensions.width, dimensions.height]);
+  assert.ok(layout.bounds.y + layout.bounds.height < character.y);
+  assert.ok(Math.abs(layout.bounds.x + layout.tailX - (character.x + character.width / 2)) <= 1);
+  const edge = placePluginBubble({ ...character, x: -160, y: area.y }, area);
+  assert.equal(edge.side, 'below');
+  assert.equal(edge.horizontal, 'center');
+  assert.ok(edge.bounds.x + edge.bounds.width <= area.x + area.width - 4);
+  for (const width of [130, 160, 260, 325, 390]) {
+    const pet = { ...character, width, height: Math.round(width * .89) };
+    const system = placeBubble(pet, area).bounds;
+    const plugin = placePluginBubble(pet, area).bounds;
+    assert.deepEqual([plugin.width, plugin.height], [system.width, system.height]);
+  }
 });
 
 // 用反馈图的二倍像素坐标复现半大小角色：用量椭圆中心约在 (208, 359)，头像左上角在 (370, 468)。

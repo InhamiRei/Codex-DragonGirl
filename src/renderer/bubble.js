@@ -1,10 +1,12 @@
 import { locale, t, useLanguage } from '../shared/i18n.js';
 import { translateDocument } from './i18n-dom.js';
-import { BUBBLE_FRAME, BUBBLE_SIZE, bubbleOutline } from '../shared/geometry.js';
+import { BUBBLE_SIZE } from '../shared/geometry.js';
+import { drawBubbleOutline, hitBubbleOutline } from './bubble-outline.js';
 import { quotaResetTime } from '../shared/time.js';
 import { tokenDisplayParts } from '../shared/presentation.js';
 
 const bridge = window.dragonGirl;
+const canvas = document.getElementById('canvas');
 const bubble = document.getElementById('bubble');
 const contentPane = document.getElementById('bubble-content');
 const outline = document.getElementById('outline');
@@ -261,24 +263,6 @@ function scrollFromKeyboard(event) {
   return true;
 }
 
-// 用原生摆放时同一份椭圆和泡链几何绘制，上下翻转时整套轮廓一起镜像。
-function drawOutline(model) {
-  const shape = bubbleOutline(BUBBLE_SIZE, model.tailX / model.scale);
-  const { centerX, radiusX, radiusY, anchorX, tailTop } = shape;
-  const below = model.side === 'below';
-  const centerY = below ? BUBBLE_SIZE.height - shape.centerY : shape.centerY;
-  outlinePath.setAttribute('d', [
-    `M ${centerX} ${centerY - radiusY}`,
-    `A ${radiusX} ${radiusY} 0 0 1 ${centerX + radiusX} ${centerY}`,
-    `A ${radiusX} ${radiusY} 0 0 1 ${centerX} ${centerY + radiusY}`,
-    `A ${radiusX} ${radiusY} 0 0 1 ${centerX - radiusX} ${centerY}`,
-    `A ${radiusX} ${radiusY} 0 0 1 ${centerX} ${centerY - radiusY} Z`,
-  ].join(' '));
-  const rightSide = model.horizontal === 'right';
-  tail.style.left = `${rightSide ? anchorX + BUBBLE_FRAME.thoughtRoot - BUBBLE_FRAME.thoughtWidth : anchorX - BUBBLE_FRAME.thoughtRoot}px`;
-  tail.style.top = `${below ? BUBBLE_SIZE.height - tailTop - BUBBLE_FRAME.thoughtHeight : tailTop}px`;
-}
-
 // 在同一个气泡内切换语录时，先淡出旧内容，再淡入新句子，期间保留椭圆和泡链。
 function updateBubble(model) {
   const showId = model.showId ?? 0;
@@ -347,7 +331,7 @@ function render(model) {
     }
     measure(model, scrollTop);
   }
-  drawOutline(model);
+  drawBubbleOutline(canvas, outlinePath, tail, model);
   const measured = model.measuredRevision === model.revision;
   const ready = keepVisible || measured;
   document.body.dataset.ready = String(ready);
@@ -364,10 +348,7 @@ function render(model) {
 // 直接按完整椭圆命中，移除凸点后的空白与两颗独立小泡都继续穿透。
 function routeCursor(point, refresh = false) {
   lastCursor = point;
-  const matrix = document.body.dataset.ready === 'true' && outlinePath.getScreenCTM();
-  const local = matrix && new DOMPoint(point.x, point.y).matrixTransform(matrix.inverse());
-  const enabled = !!local &&
-    (outlinePath.isPointInFill(local) || outlinePath.isPointInStroke(local));
+  const enabled = document.body.dataset.ready === 'true' && hitBubbleOutline(outlinePath, point);
   if (enabled === lastInteractive && !refresh) return;
   lastInteractive = enabled;
   bridge.interactive(enabled);

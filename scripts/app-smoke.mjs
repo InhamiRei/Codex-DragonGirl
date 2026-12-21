@@ -12,8 +12,8 @@ const root = path.resolve(fileURLToPath(new URL('../', import.meta.url))),
   temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-app-')),
   user = path.join(temp, 'user'),
   data = path.join(temp, 'data');
-// 主导航顺序是界面契约，重置检测位于陪伴配置和更新日志之间。
-const dashboardTabs = ['overview', 'usage', 'account-tests', 'dragon-config', 'reset-tracker', 'changelog', 'settings'];
+// 主导航顺序是界面契约，插件入口位于重置检测和更新日志之间。
+const dashboardTabs = ['overview', 'usage', 'account-tests', 'dragon-config', 'reset-tracker', 'plugins', 'changelog', 'settings'];
 // 不预装用户音效，首次启动必须直接使用安装包中的九段原声。
 await fs.mkdir(data, { recursive: true });
 // 模拟旧版曾从右键关闭两项功能，验证升级后保留偏好并能在设置页重新开启。

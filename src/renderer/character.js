@@ -749,6 +749,8 @@ async function start() {
   displayPortrait(picture, model, request);
   applyLayout(model);
   stage.dataset.gesture = 'idle';
+  // 插件使用独立的资源校验，保留任务提示的优先级。
+  bridge.onPluginAudio(data=>void sound.playPlugin(data));
   bridge.onSound((event) => {
     stage.dataset.cue = event;
     setTimeout(() => delete stage.dataset.cue, 900);

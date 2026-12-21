@@ -49,7 +49,7 @@ export class SoundEngine {
       return Promise.resolve(false);
     }
     for (const voice of this.active) {
-      voice.gain.gain.setTargetAtTime(this.volume(voice.event), this.ctx.currentTime, 0.008);
+      voice.gain.gain.setTargetAtTime(this.volume(voice.event) * (voice.scale ?? 1), this.ctx.currentTime, 0.008);
     }
     return this.warm();
   }
@@ -246,15 +246,31 @@ export class SoundEngine {
     );
   }
 
+  // 插件用受控地址按需解码，不挤掉任务提示，也不长期缓存第三方录音。
+  async playPlugin({url,volume}) {
+    if (!this.settings.soundEnabled || !/^dragon:\/\/app\/plugin-assets\/[a-f0-9-]+\/\d+\.(wav|mp3)$/.test(url)) return;
+    const stamp = this.sequence;
+    const ctx = this.context();
+    try {
+      const response = await this.fetchFile(url);
+      if (!response.ok) return;
+      const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+      if (buffer.duration>30 || !this.settings.soundEnabled || this.sequence!==stamp ||
+          [...this.active].some(voice=>voice.channel==='notice')) return;
+      this.startBuffer(url,buffer,'plugin',ctx.currentTime,'notice',volume);
+    } catch { /* 过期素材或不可用设备不影响已完成的操作。 */ }
+  }
+
   // 原录音按正常速率和完整长度播放，仅施加用户选择的线性音量。
-  startBuffer(id, buffer, event, startAt, channel) {
+  startBuffer(id, buffer, event, startAt, channel, scale = 1) {
     const node = this.ctx.createBufferSource(),
       gain = this.ctx.createGain();
     node.buffer = buffer;
-    gain.gain.setValueAtTime(this.volume(event), startAt);
+    gain.gain.setValueAtTime(this.volume(event) * scale, startAt);
     node.connect(gain);
     gain.connect(this.ctx.destination);
     const voice = {
+      scale,
       id,
       node,
       gain,

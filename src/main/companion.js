@@ -26,6 +26,7 @@ import {
   placeBubble,
   containsPoint,
   bubbleDimensions,
+  placePluginBubble,
 } from '../shared/geometry.js';
 import { DragGesture } from '../shared/gesture.js';
 import { StateStore } from './state-store.js';
@@ -93,6 +94,8 @@ export class Companion {
     this.followMode = false;
     this.suppressedByFollow = initiallySuppressed;
     this.bubbleVisible = false;
+    this.pluginBubbleVisible = false;
+    this.pluginBubbleModel = { text: '', plugin: null, revision: 0, measuredRevision: -1 };
     this.dialogueCounts = new Map();
     this.bubbleKind = null;
     this.completionClick = null;
@@ -231,7 +234,11 @@ export class Companion {
         this.hideWindow(view);
       }
       // 重新启动的气泡从关闭状态开始；角色的主动隐藏偏好由原来的用户操作决定。
-      this.hideBubble();
+      if (view === 'plugin-bubble') this.hidePluginBubble();
+      else {
+        this.hideBubble();
+        if (view === 'character') this.hidePluginBubble();
+      }
     });
     // 原生透明窗口的隐藏不总会触发页面可见性事件，显式同步显示状态以暂停视线动画。
     if (view === 'character') for (const event of ['show', 'hide']) window.on(event, () => this.sendCharacterLayout());
@@ -270,10 +277,12 @@ export class Companion {
       if (c) return { ...c.characterModel(), language: languageFor(locale) };
       const b = locate(event, 'bubble');
       if (b) return { ...b.bubbleModel, language: languageFor(locale) };
+      const plugin = locate(event, 'plugin-bubble');
+      if (plugin) return { ...plugin.pluginBubbleModel, language: languageFor(locale) };
       throw new Error(t('companion.invalid-window-source'));
     });
     ipcMain.on('dg:ready', (event) => {
-      for (const view of ['character', 'bubble']) {
+      for (const view of ['character', 'bubble', 'plugin-bubble']) {
         const c = locate(event, view);
         if (!c) continue;
         c.ready.add(view);
@@ -282,7 +291,8 @@ export class Companion {
           // macOS 首次显示可能收回屏幕边缘的透明边距，重新发送实际坐标以保持气泡与可见角色对齐。
           c.sendCharacterLayout();
         }
-        if (c.ready.size === 2) {
+        if (view === 'plugin-bubble') c.presentPluginBubble();
+        if (c.ready.has('character') && c.ready.has('bubble')) {
           clearTimeout(c.startupTimer);
           c.resolveReady?.();
         }
@@ -290,7 +300,7 @@ export class Companion {
     });
     ipcMain.on('dg:interactive', (event, value) => {
       if (typeof value !== 'boolean') return;
-      for (const view of ['character', 'bubble']) locate(event, view)?.setInteractive(view, value);
+      for (const view of ['character', 'bubble', 'plugin-bubble']) locate(event, view)?.setInteractive(view, value);
     });
     ipcMain.on('dg:gesture-start', (event, point) => {
       const c = locate(event, 'character');
@@ -317,14 +327,24 @@ export class Companion {
       const c = locate(event, 'character');
       if (c?.delegate?.selectCharacter) c.showMenu(point, true);
     });
-    ipcMain.on('dg:close-bubble', (event) => locate(event, 'bubble')?.hideBubble());
+    // 只接受当前可见气泡发出的操作，不能用旧按钮触发新提醒。
+    ipcMain.on('dg:plugin-action',(event,choice)=>{
+      const pet = locate(event,'plugin-bubble');
+      if (pet?.canInteract('plugin-bubble') && typeof choice?.token==='string' && choice.token)
+        pet.delegate?.pluginAction?.(pet,choice);
+    });
+    ipcMain.on('dg:close-bubble', (event) => {
+      locate(event, 'bubble')?.hideBubble();
+      locate(event, 'plugin-bubble')?.hidePluginBubble();
+    });
     // 推进消息只路由到发送它的气泡实例，角色页或其他窗口不能跨实例触发对话。
     ipcMain.on('dg:advance-bubble', (event) => void locate(event, 'bubble')?.clickBubble());
     // 只有所属气泡正常播完才释放震荡波，上一轮的完成消息无效。
     ipcMain.on('dg:prayer-typed', (event, typingId) => locate(event, 'bubble')?.finishPrayerTyping(typingId, true));
-    ipcMain.on('dg:bubble-measured', (event, measurement) =>
-      locate(event, 'bubble')?.resizeBubble(measurement),
-    );
+    ipcMain.on('dg:bubble-measured', (event, measurement) => {
+      locate(event, 'bubble')?.resizeBubble(measurement);
+      locate(event, 'plugin-bubble')?.resizePluginBubble(measurement);
+    });
     ipcMain.on('dg:asset-error', (event) => locate(event, 'character')?.hide());
   }
 
@@ -410,6 +430,7 @@ export class Companion {
     if (!menuKeepsGeometry) window.setBounds(stageBounds(this.character), false);
     this.sendCharacterLayout();
     if (this.bubbleVisible) this.positionBubble();
+    if (this.pluginBubbleVisible) this.positionPluginBubble();
     this.pollCursor(true);
   }
 
@@ -423,6 +444,7 @@ export class Companion {
     this.character = constrainCharacter(update.rect, this.display.workArea);
     if (firstMove) {
       this.hideBubble();
+      this.hidePluginBubble();
       this.windows.get('character').webContents.send('dg:dragging', true);
     }
     this.applyCharacter();
@@ -454,7 +476,8 @@ export class Companion {
       // 只有手势状态机判定为轻戳才通知双耳，独立于点击后的气泡和表情。
       if (characterByAsset(this.appearance.asset)?.id === 'dragon')
         this.windows.get('character').webContents.send('dg:poke');
-      this.showExpression('happy');
+      // 插件给日常语录指定的表情不能被默认点击反馈覆盖。
+      if (!this.pluginBubbleVisible) this.showExpression('happy');
     }
     this.windows.get('character').webContents.send('dg:dragging', false);
     this.pollCursor(true);
@@ -555,7 +578,7 @@ export class Companion {
   // 主动互动共用当前角色的语录顺序，菜单入口不受“点击时显示气泡”开关限制。
   speak() {
     this.show();
-    this.showBubble(this.nextDialogue('chat'), 'speech');
+    if (!this.delegate?.pluginSpeak?.(this)) this.showBubble(this.nextDialogue('chat'), 'speech');
   }
 
   // 主动祈祷只在本地播放，气泡打字期间让龙娘保持合掌。
@@ -639,7 +662,9 @@ export class Companion {
   // 用量气泡切换为一条语录，其余气泡点击收起；迟到点击不能重新叫出已隐藏的角色或气泡。
   advanceBubble() {
     if (this.stopping || !this.visible || this.suppressedByFollow || !this.bubbleVisible) return;
-    if (this.bubbleKind === 'usage') this.showBubble(this.nextDialogue('chat'), 'speech');
+    if (this.bubbleKind === 'usage') {
+      if (!this.delegate?.pluginSpeak?.(this)) this.showBubble(this.nextDialogue('chat'), 'speech');
+    }
     else this.hideBubble();
   }
 
@@ -757,6 +782,97 @@ export class Companion {
   showWindowInactive(window) {
     window.showInactive();
     if (process.platform === 'darwin') this.syncWindowStacking(true);
+    // 独立桌面上系统气泡后出现时，仍让已显示的插件气泡保持在最前面。
+    const plugin = this.windows.get('plugin-bubble');
+    if (!this.followMode && plugin && plugin !== window && !plugin.isDestroyed() && plugin.isVisible()) plugin.moveTop();
+  }
+
+  // 首次使用插件时才创建独立透明窗口，系统气泡与其他实例均无需额外渲染进程。
+  showPluginBubble(content) {
+    if (this.stopping || !this.visible || this.suppressedByFollow || !this.state.speechEnabled) return;
+    const limits = this.bubbleLimits();
+    this.pluginBubbleModel = { ...this.pluginBubbleModel, ...content, ...limits,
+      revision: this.pluginBubbleModel.revision + 1, measuredRevision: -1 };
+    this.pluginBubbleVisible = true;
+    // 新提醒布局完成前先释放旧鼠标命中状态，外框尺寸由宿主固定。
+    this.setInteractive('plugin-bubble', false);
+    let window = this.windows.get('plugin-bubble');
+    if (!window || window.isDestroyed()) {
+      const layout = placePluginBubble(this.character, this.display.workArea, {
+        width: limits.maxWidth, height: limits.maxHeight, scale: limits.scale,
+      });
+      window = this.createWindow('plugin-bubble', layout.bounds);
+      this.positionPluginBubble();
+      void window.loadURL(`${ORIGIN}/src/renderer/plugin-bubble.html`).catch((error) => {
+        console.error('插件气泡加载失败：', error.message);
+        if (this.windows.get('plugin-bubble') === window) {
+          this.hidePluginBubble();
+          this.windows.delete('plugin-bubble');
+          this.ready.delete('plugin-bubble');
+        }
+        if (!window.isDestroyed()) window.destroy();
+      });
+    } else this.positionPluginBubble(true);
+    clearTimeout(this.pluginBubbleTimer);
+    if (!this.appearance.settings?.pinnedBubble) this.pluginBubbleTimer = setTimeout(
+      () => this.hidePluginBubble(), (this.appearance.settings?.bubbleSeconds || 7) * 1000);
+  }
+
+  // 插件和系统气泡共用固定设计尺寸，原生窗口居于头顶并随角色及显示器同步移动。
+  positionPluginBubble(notify = false) {
+    const window = this.windows.get('plugin-bubble');
+    if (!window || window.isDestroyed()) return;
+    const model = this.pluginBubbleModel;
+    const limits = this.bubbleLimits();
+    if (limits.scale !== model.scale || limits.maxWidth !== model.maxWidth || limits.maxHeight !== model.maxHeight) {
+      Object.assign(model, limits, { revision: model.revision + 1, measuredRevision: -1 });
+      this.setInteractive('plugin-bubble', false);
+      notify = true;
+    }
+    const layout = placePluginBubble(this.character, this.display.workArea, {
+      width: limits.maxWidth,
+      height: limits.maxHeight,
+      scale: limits.scale,
+    });
+    if (model.side !== layout.side || model.horizontal !== layout.horizontal || model.tailX !== layout.tailX) {
+      Object.assign(model, { side: layout.side, horizontal: layout.horizontal, tailX: layout.tailX });
+      notify = true;
+    }
+    const current = window.getBounds();
+    if (RECT_KEYS.some(key => current[key] !== layout.bounds[key])) window.setBounds(layout.bounds, false);
+    if (notify && this.ready.has('plugin-bubble')) window.webContents.send('dg:bubble', model);
+  }
+
+  // 回执只确认固定尺寸的画布已完成排版，拒绝渲染层改变原生窗口大小。
+  resizePluginBubble(measurement) {
+    const model = this.pluginBubbleModel;
+    if (!measurement || measurement.revision !== model.revision || model.measuredRevision === model.revision ||
+      measurement.width !== model.maxWidth || measurement.height !== model.maxHeight) return;
+    model.measuredRevision = model.revision;
+    this.presentPluginBubble();
+  }
+
+  // 排版和预加载均完成后才显示，插件与系统气泡同时存在且插件位于上层。
+  presentPluginBubble() {
+    const model = this.pluginBubbleModel;
+    const window = this.windows.get('plugin-bubble');
+    if (!window || window.isDestroyed() || !this.ready.has('plugin-bubble') || !this.pluginBubbleVisible) return;
+    this.positionPluginBubble(true);
+    if (model.measuredRevision !== model.revision) return;
+    if (!window.isVisible()) {
+      if (process.platform === 'darwin') this.syncWindowStacking();
+      this.showWindowInactive(window);
+    }
+    else if (!this.followMode) window.moveTop();
+    this.pollCursor(true);
+  }
+
+  // 插件收起只释放自己的窗口及计时器，系统额度和任务气泡不受影响。
+  hidePluginBubble() {
+    clearTimeout(this.pluginBubbleTimer);
+    this.pluginBubbleVisible = false;
+    this.setInteractive('plugin-bubble', false);
+    this.hideWindow('plugin-bubble');
   }
 
   // 已收起的窗口不重复向系统发隐藏命令，避免 AppKit 释放另一扇角色窗口正在使用的鼠标捕获。
@@ -781,6 +897,7 @@ export class Companion {
   canInteract(view) {
     const window = this.windows.get(view);
     return this.ready.has(view) && this.visible && !this.suppressedByFollow && !this.stopping && (view !== 'bubble' || this.bubbleVisible)
+      && (view !== 'plugin-bubble' || this.pluginBubbleVisible)
       && window && !window.isDestroyed() && window.isVisible();
   }
 
@@ -831,7 +948,7 @@ export class Companion {
         && (force || previous?.x !== local.x || previous?.y !== local.y)) {
         this.cursorPositions.set(view, local);
         // 强制采样也要重查渲染端命中缓存，处理原生显示与网页完成排版先后不固定的情况。
-        window.webContents.send('dg:cursor', view === 'bubble' && (force || !previous) ? { ...local, refresh: true } : local);
+        window.webContents.send('dg:cursor', view !== 'character' && (force || !previous) ? { ...local, refresh: true } : local);
       }
     }
     this.cursorTimer = setTimeout(() => this.pollCursor(), nearby ? 24 : followingEyes ? 33 : 100);
@@ -941,6 +1058,7 @@ export class Companion {
           click: () => this.setScale(scale),
         })),
       },
+      ...(this.delegate?.pluginMenu ? [this.delegate.pluginMenu(this)] : []),
       { label: t('companion.return-to-lower-right-corner'), click: () => this.resetPosition() },
       { type: 'separator' },
       {
@@ -959,7 +1077,7 @@ export class Companion {
   updateMenu() {
     if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
     // 麻吕的捋头发动作随动态效果开关同步启用。
-    const key = JSON.stringify([locale, this.instanceName, !!this.delegate, this.visible, this.state.scale,
+    const key = JSON.stringify([locale, this.delegate?.pluginMenuKey?.(), this.instanceName, !!this.delegate, this.visible, this.state.scale,
       this.shortcutRegistered, this.appearance.asset, this.appearance.settings?.expressionsEnabled, this.appearance.settings?.motion]);
     if (key === this.menuKey) return;
     this.tray.setContextMenu(this.buildMenu());
@@ -999,6 +1117,7 @@ export class Companion {
     this.cancelGesture();
     this.visible = false;
     this.hideBubble();
+    this.hidePluginBubble();
     this.setInteractive('character', false);
     this.hideWindow('character');
     this.updateMenu();
@@ -1020,6 +1139,7 @@ export class Companion {
     if ((this.bubbleVisible && previousDialogueCharacter !== this.dialogueCharacterId)
       || (assetChanged && this.bubbleKind === 'prayer' && characterByAsset(appearance.asset)?.id !== 'dragon'))
       this.hideBubble();
+    if (this.pluginBubbleVisible && previousDialogueCharacter !== this.dialogueCharacterId) this.hidePluginBubble();
     if (this.prayerWave && (appearance.settings?.motion === false || appearance.settings?.expressionsEnabled === false))
       this.hideBubble();
     const dragon = assetChanged && isDragonAsset(appearance.asset);
@@ -1078,7 +1198,8 @@ export class Companion {
       this.delegate?.stackWindows?.(hostId, overlays, owned);
       return;
     }
-    const regions = [this.character, ...(hasWave ? [this.followTarget] : []), ...(this.bubbleVisible ? [this.windows.get('bubble').getBounds()] : [])];
+    const regions = [this.character, ...(hasWave ? [this.followTarget] : []), ...(this.bubbleVisible ? [this.windows.get('bubble').getBounds()] : []),
+      ...(this.pluginBubbleVisible && this.windows.has('plugin-bubble') ? [this.windows.get('plugin-bubble').getBounds()] : [])];
     const floating = process.platform === 'darwin' && followWindowFloating(this.followNormalWindows, this.followTarget, owned, regions);
     let levelChanged = false;
     // 前台只比普通窗口高一级，重新显示角色与气泡时也会留在浮动菜单后面。
@@ -1139,6 +1260,7 @@ export class Companion {
     this.contextMenu?.closePopup(this.windows.get('character'));
     this.cancelGesture();
     this.hideBubble();
+    this.hidePluginBubble();
     this.setInteractive('character', false);
     this.hideWindow('character');
   }
@@ -1218,6 +1340,7 @@ export class Companion {
       ready: [...this.ready],
       visible: this.visible,
       bubbleVisible: this.bubbleVisible,
+      pluginBubbleVisible: this.pluginBubbleVisible,
       dragging: !!this.dragging,
     };
   }
@@ -1231,6 +1354,7 @@ export class Companion {
     Companion.registry.delete(this);
     clearTimeout(this.cursorTimer);
     clearTimeout(this.bubbleTimer);
+    clearTimeout(this.pluginBubbleTimer);
     clearTimeout(this.startupTimer);
     if (this.shortcutRegistered) globalShortcut.unregister(SHORTCUT);
     if (this.onDisplayChanged)

@@ -1,0 +1,96 @@
+{
+  "rules": [
+    {
+      "id": "pause",
+      "on": "interval",
+      "minutes": "$minutes",
+      "days": "$weekdays",
+      "start": "09:00",
+      "end": "18:00",
+      "actions": [
+        {
+          "type": "bubble",
+          "text": {
+            "zh-CN": "抬起头，看看窗外吧～",
+            "en-US": "Look out the window!"
+          },
+          "buttons": [
+            "done",
+            "later"
+          ]
+        }
+      ]
+    }
+  ],
+  "commands": {
+    "done": {
+      "label": {
+        "zh-CN": "休息过啦",
+        "en-US": "Done"
+      },
+      "actions": [
+        {
+          "type": "record"
+        },
+        {
+          "type": "timer",
+          "rule": "pause"
+        },
+        {
+          "type": "expression",
+          "name": "happy"
+        },
+        {
+          "type": "bubble",
+          "text": {
+            "zh-CN": "今天已远眺 {count} 次。",
+            "en-US": "Breaks today: {count}"
+          }
+        }
+      ]
+    },
+    "later": {
+      "label": {
+        "zh-CN": "稍后",
+        "en-US": "Later"
+      },
+      "actions": [
+        {
+          "type": "timer",
+          "rule": "pause",
+          "minutes": 5
+        },
+        {
+          "type": "dismiss"
+        }
+      ]
+    },
+    "undo": {
+      "label": {
+        "zh-CN": "撤销上次记录",
+        "en-US": "Undo last entry"
+      },
+      "actions": [
+        {
+          "type": "undo"
+        }
+      ]
+    },
+    "history": {
+      "label": {
+        "zh-CN": "查看记录",
+        "en-US": "History"
+      },
+      "actions": [
+        {
+          "type": "history"
+        }
+      ]
+    }
+  },
+  "menu": [
+    "done",
+    "undo",
+    "history"
+  ]
+}

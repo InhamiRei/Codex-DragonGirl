@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src dragon://app/locales/zh-CN.json; base-uri 'none'; form-action 'none'" />
+    <title data-i18n="ui.dragongirl-bubble"></title>
+    <link rel="stylesheet" href="bubble-outline.css" />
+    <link rel="stylesheet" href="bubble.css" />
+    <link rel="stylesheet" href="plugin-bubble.css" />
+  </head>
+  <body>
+    <!-- 插件复用系统气泡的固定画布与原版轮廓，内容区域内垂直排列纯文本和动作按钮。 -->
+    <main id="canvas" class="bubble-frame">
+      <svg id="outline" class="outline" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path id="outline-path"></path>
+      </svg>
+      <article id="plugin-card" class="bubble" tabindex="0" role="group" data-i18n-aria-label="ui.click-to-dismiss">
+        <div class="plugin-bubble-content">
+          <div id="plugin-message" class="plugin-message" aria-live="polite"></div>
+          <div id="plugin-buttons" class="plugin-buttons" hidden></div>
+        </div>
+      </article>
+      <div id="tail" class="tail" aria-hidden="true"></div>
+    </main>
+    <script type="module" src="plugin-bubble.js"></script>
+  </body>
+</html>

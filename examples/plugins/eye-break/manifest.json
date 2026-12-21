@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "example.eye-break",
+  "name": {
+    "zh-CN": "远眺提醒",
+    "en-US": "Look away"
+  },
+  "author": "DragonGirl",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "定时提醒你看看远处，记录休息的次数。",
+    "en-US": "Look into the distance and log a break."
+  },
+  "settings": {
+    "minutes": {
+      "type": "number",
+      "label": {
+        "zh-CN": "提醒间隔（分钟）",
+        "en-US": "Interval (minutes)"
+      },
+      "min": 1,
+      "max": 240,
+      "default": 30
+    },
+    "weekdays": {
+      "type": "days",
+      "label": {
+        "zh-CN": "生效日期",
+        "en-US": "Days"
+      },
+      "default": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  }
+}

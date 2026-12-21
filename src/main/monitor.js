@@ -555,6 +555,8 @@ export class Monitor extends EventEmitter {
       this.readings.set(instance.id, value);
       for (const alert of this.alerts.evaluate(identity || instance.id, quota, this.settings.lowQuota))
         this.notify(instance, { event: 'quota', text: alert.text });
+      // 只在读取真实额度之后发出本地事件，过期快照不作为新值。
+      if (quota && !failed) this.emit('plugin-quota',instance.id,quota);
       // 重置卡到期提示以每日为粒度去重，不兑换卡券。
       for (const card of quota?.resetCredits?.details || []) {
         if (card.expiresAt && card.expiresAt > Date.now() && card.expiresAt - Date.now() < 86400000) {

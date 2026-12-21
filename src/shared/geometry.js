@@ -216,6 +216,28 @@ export function placeBubble(character, workArea, size = bubbleDimensions(charact
   return { bounds: { x, y, width, height }, side, horizontal, tailX };
 }
 
+// 插件沿用系统气泡的固定画布和比例，独立定位在角色头顶；靠屏幕上边时翻至下方。
+export function placePluginBubble(character, workArea, size = bubbleDimensions(character.width, workArea)) {
+  const width = Math.min(size.width, Math.max(1, workArea.width - 8));
+  const height = Math.min(size.height, Math.max(1, workArea.height - 8));
+  const scale = size.scale ?? 1;
+  const center = character.x + character.width / 2;
+  const x = Math.round(clamp(center - width / 2, workArea.x + 4, workArea.x + workArea.width - width - 4));
+  // 头顶气泡的两颗思绪泡垂直排列，共用一个指向角色中心的锚点。
+  const shape = bubbleOutline(BUBBLE_SIZE, (center - x) / scale);
+  const tailX = shape.anchorX * scale;
+  const top = workArea.y + 4;
+  const bottom = workArea.y + workArea.height - 4;
+  const gap = Math.round(Math.max(4, 6 * scale));
+  const above = character.y - gap - height;
+  const below = character.y + character.height + gap;
+  // 上下都放不下时复用原版头侧避让，避免在小屏上遮住角色。
+  if (above < top && below + height > bottom) return placeBubble(character, workArea, size);
+  const side = above >= top ? 'above' : 'below';
+  const y = Math.round(clamp(side === 'above' ? above : below, top, bottom - height));
+  return { bounds: { x, y, width, height }, side, horizontal: 'center', tailX };
+}
+
 // 原生光标轮询也使用同一个矩形判定，兼容负坐标的副显示器。
 export function containsPoint(rect, point) {
   return (

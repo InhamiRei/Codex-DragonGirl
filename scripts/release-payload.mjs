@@ -13,6 +13,10 @@ import { fileDigest } from '../src/core/file-digest.js';
 const runtimeFolders = [
   ['locales', /^[A-Za-z0-9-]+\.json$/],
   ['src', /\.(?:js|cjs|html|css)$/],
+  // 正式包只附带经过版本管理的官方插件数据，第三方插件始终保存在用户目录。
+  ['docs/plugins', /\.md$/],
+  ['examples/plugins/eye-break', /\.json$/],
+  ['assets/plugins/water', /\.(?:json|png|webp|wav|mp3)$/],
   ['assets/characters', /\.(?:png|webp)$/],
 ];
 const audioFiles = [...AUDIO_FILES.map((file) => file.localFile), 'original-audio-sources.json'];
@@ -149,6 +153,9 @@ async function releaseFiles(root, nativeExtension) {
   if (missing.length) throw new Error('发布包缺少角色素材：' + missing.join(', '));
   return [
     ...files,
+    // 运行期离线读取 ZIP 需要解析库、其依赖和各自许可证，避免依赖源码目录。
+    ...['yauzl','pend'].flatMap(pkg => ['package.json','index.js','LICENSE',
+      ...(pkg === 'yauzl' ? ['crc32.js','fd-slicer.js'] : [])].map(file => path.join('node_modules',pkg,file))),
     ...audioFiles.map((name) => path.join('assets/audio', name)),
     ...(nativeExtension === null ? [] : ['dragongirl-native', 'dragongirl-startup']
       .map((name) => path.join('native/bin', name + nativeExtension))),

@@ -45,9 +45,14 @@ contextBridge.exposeInMainWorld(
     onDashboardSystemTheme: (listener) => subscribe('dg:dashboard-system-theme', listener),
     // 更新窗口只订阅主进程已经筛选的发布状态。
     onAppUpdate: (listener) => subscribe('dg:update-state', listener),
+    // 插件管理只通过受校验的管理页命令获取详情。
+    onPlugins: (listener) => subscribe('dg:plugins', listener),
     // 重置页面只订阅主进程校验过的公开公告。
     onResetTracker: (listener) => subscribe('dg:reset-tracker', listener),
     onAccountTests: (listener) => subscribe('dg:account-tests', listener),
+    // 仅按提醒编号和声明的按钮标识发起交互。
+    pluginAction: (choice) => ipcRenderer.send('dg:plugin-action',choice),
+    onPluginAudio: listener => subscribe('dg:plugin-audio',listener),
     onSound: (listener) => subscribe('dg:sound', listener),
     onExpression: (listener) => subscribe('dg:expression', listener),
     onAudioReady: (listener) => subscribe('dg:audio-ready', listener),

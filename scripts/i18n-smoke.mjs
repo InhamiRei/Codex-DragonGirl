@@ -55,6 +55,13 @@ async function mockResetSource() {
 
 // 六语验收动态公告、来源显示值、英文原文的朗读语言，以及窄窗宽度。
 async function checkResets(page, locale) {
+  // 插件页在每个语言包下验收标题、安装入口和窄窗排版。
+  const labels = languageFor(locale).catalog.messages;
+  await page.locator('[data-tab="plugins"]').click();
+  await page.locator('.plug-install').waitFor();
+  assert.equal(await page.locator('#title').textContent(),labels['plugins.title']);
+  assert.equal(await page.locator('.plug-install').textContent(),labels['plugins.install']);
+  assert.equal(await page.locator('#content-scroll').evaluate(scroll=>scroll.scrollWidth>scroll.clientWidth+1),false);
   const source = locale === 'zh-HK' ? 'zh-TW' : locale.startsWith('zh-') ? locale : locale.split('-')[0];
   const [, , , , age, average, longest, translation] = resetSamples[source];
   const { messages } = languageFor(locale).catalog;
@@ -278,7 +285,7 @@ try {
   assert.equal(await page.locator('#interface-language-value').textContent(), messages['language.system']);
   await chooseLanguage(page, 'zh-CN');
   assert.deepEqual(await page.locator('.main-nav button').allTextContents().then((names) => names.map((name) => name.trim())),
-    ['账户总览', '用量账本', '账号测智', '陪伴配置', '重置检测', '更新日志', '系统设置']);
+    ['账户总览', '用量账本', '账号测智', '陪伴配置', '重置检测', '龙娘插件', '更新日志', '系统设置']);
   await checkChangelog(page, 'zh-CN');
   await checkReleaseIcon(page);
   await checkStaticTimeline(page);
