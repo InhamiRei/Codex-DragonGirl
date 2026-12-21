@@ -17,6 +17,25 @@ function json(value) {
   return new Response(JSON.stringify(value));
 }
 
+// 先关闭所有来源并等待异步观测写盘，再删除隔离目录，避免测试清理与写入竞争。
+async function usageFixture(t, prefix) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  const sources = [];
+  t.after(async () => {
+    await Promise.all(sources.map((source) => source.stop()));
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  return {
+    directory,
+    // 每个重建的来源都登记到同一个清理钩子。
+    create(options) {
+      const source = new ApiUsageSources(directory, options);
+      sources.push(source);
+      return source;
+    },
+  };
+}
+
 // 中转站模板覆盖带 /v1 的地址、余额与额度上限，以及两种不同的授权方式。
 test('Sub2API 和 New API 使用各自的查询协议并保留明确的零值', async () => {
   const relay = normalizeApiUsage({ type: 'sub2api', url: 'https://relay.example.test/gateway/v1/' });
@@ -169,8 +188,7 @@ test('Codex 网关月消费与上限不会变成订阅百分比', () => {
 
 // 用隔离的替代密钥库验收来源的写入、重启恢复、隐私边界和迟到请求处理。
 test('API 来源隔离凭据，换站点需重输密钥，删除时丢弃在途结果', async (t) => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-api-usage-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const { create } = await usageFixture(t, 'dg-api-usage-');
   const seal = async (text) => Buffer.from(text).toString('base64');
   const unseal = async (text) => Buffer.from(text, 'base64').toString('utf8');
   const id = 'a'.repeat(20), second = 'b'.repeat(20);
@@ -180,7 +198,7 @@ test('API 来源隔离凭据，换站点需重输密钥，删除时丢弃在途�
     seen.push([url, request.headers.Authorization]);
     return url.includes('pending') ? gate.promise : json({ balance: 2.5 });
   } };
-  const first = new ApiUsageSources(directory, options);
+  const first = create(options);
   await first.load();
   await Promise.all([
     first.save(id, { type: 'sub2api', url: 'https://relay.example.test/v1', secret: 'private-a' }),
@@ -189,8 +207,7 @@ test('API 来源隔离凭据，换站点需重输密钥，删除时丢弃在途�
   assert.doesNotMatch(await fs.readFile(first.file, 'utf8'), /private-|example\.test/);
   await first.stop();
 
-  const restored = new ApiUsageSources(directory, options);
-  t.after(() => restored.stop());
+  const restored = create(options);
   await restored.load();
   const editor = await restored.editor(id);
   assert.equal(editor.hasCredential, true);
@@ -213,13 +230,11 @@ test('API 来源隔离凭据，换站点需重输密钥，删除时丢弃在途�
 
 // 系统密钥库不可用时必须拒绝写入，现有密文可以由用户手动移除。
 test('密钥库不可用时不降级存储或发起请求，不将系统错误详情传给界面', async (t) => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-vault-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const { directory, create } = await usageFixture(t, 'dg-vault-');
   const id = 'c'.repeat(20);
   const fail = async () => { throw new Error('private vault detail'); };
   const fetch = t.mock.fn();
-  const api = new ApiUsageSources(directory, { seal: fail, unseal: fail, fetch });
-  t.after(() => api.stop());
+  const api = create({ seal: fail, unseal: fail, fetch });
   await assert.rejects(api.save(id, { type: 'new-api-key', url: 'https://new.example.test', secret: 'private-key' }),
     (error) => !error.message.includes('private') && error.message.includes('密钥库'));
   assert.deepEqual(await fs.readdir(directory), []);
@@ -235,8 +250,7 @@ test('密钥库不可用时不降级存储或发起请求，不将系统错误�
 
 // 旧版后台令牌和普通 Key 各自跨重启恢复，不会在模板切换时透传另一种凭据。
 test('New API 两种配置跨重启独立恢复并隔离密钥', async (t) => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-new-api-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const { create } = await usageFixture(t, 'dg-new-api-');
   const settings = {
     seal: async (data) => Buffer.from(data).toString('base64'),
     unseal: async (data) => Buffer.from(data, 'base64').toString(),
@@ -247,13 +261,12 @@ test('New API 两种配置跨重启独立恢复并隔离密钥', async (t) => {
     },
   };
   const one = 'a'.repeat(20), two = 'b'.repeat(20), url = 'https://new.example.test/v1';
-  const before = new ApiUsageSources(directory, settings);
+  const before = create(settings);
   await before.save(one, { type: 'new-api-key', url, secret: 'sk-private' });
   // 旧版已经写入密文的默认换算必须按原值恢复。
   await before.save(two, { type: 'new-api', url, userId: '1', secret: 'user-private', divisor: 500000, unit: 'USD' });
   await before.stop();
-  const after = new ApiUsageSources(directory, settings);
-  t.after(() => after.stop());
+  const after = create(settings);
   await after.load();
   await after.refresh([one, two]);
   assert.equal(after.snapshot(one).reading.metrics[0].kind, 'unlimited');
@@ -265,18 +278,16 @@ test('New API 两种配置跨重启独立恢复并隔离密钥', async (t) => {
 
 // 用可控时钟跨越 UTC 月初，旧账单保留月份并标明缓存，失败不能导致无限重试。
 test('OpenAI 账期跨年立即重查，旧数据标记缓存，失败后退避', async (t) => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-api-month-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const { create } = await usageFixture(t, 'dg-api-month-');
   let clock = Date.UTC(2026, 11, 31, 23, 59, 45), offline = false;
   const starts = [];
-  const api = new ApiUsageSources(directory, {
+  const api = create({
     seal: async () => 'encrypted', clock: () => clock,
     fetch: async (url) => {
       starts.push(Number(new URL(url).searchParams.get('start_time')));
       return offline ? new Response(null, { status: 503 }) : json({ data: [] });
     },
   });
-  t.after(() => api.stop());
   const id = 'c'.repeat(20);
   await api.save(id, { type: 'openai', secret: 'sk-admin-test' });
   await api.refreshOne(id);
