@@ -29,12 +29,13 @@ test('语言目录自动列出已安装语言并覆盖离线发布历史', () =>
     for (const [locale, label] of titles) {
       useLanguage(languageFor(locale));
       assert.equal(t('changelog.title'), label);
+      assert.equal(releaseTranslation('1.10.3').length, 2);
       assert.equal(releaseTranslation('1.10.2').length, 4);
       for (const [version] of RELEASE_DATES) assert.ok(releaseTranslation(version).length > 1, version);
     }
-    // 1.10.1 已正式发布，离线历史包含其日期；候选 1.10.2 由发布后的真实日期替换预览。
-    assert.deepEqual(RELEASE_DATES[0], ['1.10.1', '2026-12-21T08:23:16Z']);
-    assert.equal(RELEASE_DATES.some(([version]) => version === '1.10.2'), false);
+    // 1.10.2 已正式发布，离线历史包含其日期；候选 1.10.3 由发布后的真实日期替换预览。
+    assert.deepEqual(RELEASE_DATES[0], ['1.10.2', '2026-12-21T10:22:20Z']);
+    assert.equal(RELEASE_DATES.some(([version]) => version === '1.10.3'), false);
   } finally {
     useLanguage(languageFor('zh-CN'));
   }

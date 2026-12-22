@@ -1,13 +1,17 @@
 import { defaultText } from '../shared/i18n.js';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { StringDecoder } from 'node:string_decoder';
+import { promisify } from 'node:util';
 import { locateCodex } from './rpc.js';
 import { accountEnvironment } from './platform.js';
 import { MAX_TEST_OUTPUT, TEST_INSTRUCTIONS, testRules } from '../shared/account-tests.js';
+
+// 版本查询使用有界的子进程调用，和测智共用取消信号。
+const runFile = promisify(execFile);
 
 // 测试只覆盖子进程配置，原账号目录中的登录、模型和工具配置均不改写。
 const TEST_CONFIG = {
@@ -26,7 +30,6 @@ const TEST_CONFIG = {
   'features.goals': false,
   'features.browser_use': false,
   'features.computer_use': false,
-  'tools.view_image': false,
   web_search: 'disabled',
   project_doc_max_bytes: 0,
   developer_instructions: '',
@@ -170,8 +173,22 @@ async function connect(home, options, callback) {
   // 取消时关闭本连接，包含初始化和模型发现阶段，避免卡在尚未开始的回答上。
   const abort = () => { if (rpc?.cancel) void rpc.cancel(); else void rpc?.close(); };
   try {
-    const overrides = Object.entries(TEST_CONFIG).flatMap(([key, value]) => ['-c', `${key}=${JSON.stringify(value)}`]);
-    const child = spawn(cli, [...(options.prefixArgs || []), 'app-server', '--stdio', ...overrides], {
+    // 在空 Codex 目录中查询版本，0.147.0 稳定版起使用 features.view_image。
+    const prefixArgs = options.prefixArgs || [];
+    const { stdout } = await runFile(cli, [...prefixArgs, '--version'], {
+      cwd, env: accountEnvironment(cwd), windowsHide: true, signal: options.signal,
+      timeout: 3000, maxBuffer: 16384, killSignal: 'SIGKILL',
+    });
+    options.signal?.throwIfAborted();
+    const version = /^codex-cli\s+(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/i.exec(stdout.trim());
+    if (!version) throw new AccountTestError(defaultText('diagnostic.test-cli'));
+    const [major, minor, patch] = version.slice(1, 4).map(Number);
+    const hasViewImageFeature = major > 0 || minor > 147 || (minor === 147 && (patch > 0 || !version[4]));
+    const imageKey = hasViewImageFeature ? 'features.view_image' : 'tools.view_image';
+    // 启动和 thread/start 使用同一份隔离配置，两个阶段都关闭图片工具。
+    const testConfig = { ...TEST_CONFIG, [imageKey]: false };
+    const overrides = Object.entries(testConfig).flatMap(([key, value]) => ['-c', `${key}=${JSON.stringify(value)}`]);
+    const child = spawn(cli, [...prefixArgs, 'app-server', '--stdio', ...overrides], {
       cwd, env: accountEnvironment(home, options.networkEnv), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
     });
     rpc = new TestRpc(child);
@@ -182,7 +199,7 @@ async function connect(home, options, callback) {
     const account = await rpc.request('account/read', { refreshToken: false });
     if (!account.account && account.requiresOpenaiAuth !== false)
       throw new AccountTestError(defaultText('diagnostic.test-signed-out'));
-    return await callback(rpc, cwd);
+    return await callback(rpc, cwd, testConfig);
   } catch (error) {
     if (options.signal?.aborted) throw new AccountTestError(defaultText('diagnostic.test-cancel'), 'cancelled');
     throw accountTestError(error);
@@ -221,14 +238,14 @@ export async function listAccountTestModels(home, options = {}) {
 
 // 全新临时会话使用同一指令、标准速度和参数，阻止工具调用污染回答对比。
 export async function runAccountTest(home, { prompt, model, effort, format = 'text', signal, onProgress = () => {}, timeout = 600000, ...options }) {
-  return connect(home, { ...options, signal }, async (rpc, cwd) => {
+  return connect(home, { ...options, signal }, async (rpc, cwd, testConfig) => {
     const models = await modelsFrom(rpc);
     const chosen = models.find((m) => m.id === model);
     if (!chosen || (effort && !chosen.efforts.includes(effort)))
       throw new AccountTestError(defaultText('diagnostic.test-effort'));
     // 已有 MCP 按名称逐项关闭，空对象不能覆盖配置层级合并后的服务器列表。
     const { config = {} } = await rpc.request('config/read', { includeLayers: false });
-    const threadConfig = { ...TEST_CONFIG };
+    const threadConfig = { ...testConfig };
     for (const name of Object.keys(config.mcp_servers || {})) threadConfig[`mcp_servers.${name}.enabled`] = false;
     const started = await rpc.request('thread/start', {
       model, cwd, ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only', serviceTier: 'default',

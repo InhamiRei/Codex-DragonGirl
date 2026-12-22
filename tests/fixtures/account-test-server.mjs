@@ -2,6 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
+// 模拟官方版本查询以及新版、旧版各自接受的图片工具配置键。
+const args = process.argv.slice(2);
+const legacyCli = args[0] === '--legacy-image-config';
+if (legacyCli) args.shift();
+if (args[0] === '--version') {
+  fs.writeSync(process.stdout.fd, `codex-cli ${legacyCli ? '0.130.0' : '0.179.0'}\n`);
+  process.exit(0);
+}
+const imageKey = legacyCli ? 'tools.view_image' : 'features.view_image';
+const unknownImageKey = legacyCli ? 'features.view_image' : 'tools.view_image';
+const overrides = args.filter((_, index) => args[index - 1] === '-c');
+if (overrides.some((entry) => entry.startsWith(`${unknownImageKey}=`))) {
+  fs.writeSync(process.stderr.fd, `Error: unknown configuration field \`${unknownImageKey}\` for -c/--config. Use a dedicated flag or set the key in config.toml.\n`);
+  process.exit(1);
+}
+// 图片工具必须在启动时关闭，缺少覆盖也无法进入协议握手。
+if (!overrides.includes(`${imageKey}=false`)) process.exit(1);
+
 const home = process.env.CODEX_HOME;
 const mode = fs.existsSync(path.join(home, 'mode')) ? fs.readFileSync(path.join(home, 'mode'), 'utf8').trim() : 'normal';
 const calls = [];

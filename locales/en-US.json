@@ -1104,6 +1104,10 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.10.3": [
+      "Account test compatibility fix",
+      "Use the image tool setting supported by each Codex CLI version to prevent early exits while loading available models."
+    ],
     "1.10.2": [
       "Relay usage estimates and audio recovery",
       "Configured relays refresh after tasks finish. Bubbles and the account overview show turn estimates, observed spend today, and available balances.",

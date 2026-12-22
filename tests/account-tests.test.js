@@ -26,30 +26,42 @@ function gate() {
   return { promise, resolve };
 }
 
-// 实际子进程覆盖 JSON-RPC 分页、中文拆包和会话配置，不模拟被测解析器。
-test('模型分页与真实流式协议保留中文、用量和独立会话配置', async (t) => {
-  const { directory, options } = await environment(t);
-  const models = await listAccountTestModels(directory, options);
-  assert.deepEqual(models.map((m) => m.id), ['fixture-model', 'gpt-6-astra', 'second-model', 'gpt-6.2-astra', 'gpt-6.3-astra']);
-  let partial = '';
-  const answer = await runAccountTest(directory, { ...options, model: 'gpt-6.3-astra', effort: 'medium', prompt: '请回答测试', onProgress: (value) => { partial = value.text; } });
-  assert.equal(answer.text, '中文回答：请回答测试');
-  assert.equal(partial, answer.text);
-  assert.equal(answer.usage.totalTokens, 120);
-  const calls = JSON.parse(await fs.readFile(path.join(directory, 'calls.json')));
-  const start = calls.find((c) => c.method === 'thread/start').params;
-  assert.equal(start.model, 'gpt-6.3-astra');
-  assert.equal(start.ephemeral, true);
-  assert.equal(start.sandbox, 'read-only');
-  assert.equal(start.approvalPolicy, 'never');
-  assert.equal(start.config['mcp_servers.fixture.enabled'], false);
-  assert.equal(start.config['features.shell_tool'], false);
-  assert.equal(start.config.project_doc_max_bytes, 0);
-  assert.notEqual(start.cwd, process.cwd());
-  await assert.rejects(fs.stat(start.cwd), /ENOENT/);
-  const pid = Number(await fs.readFile(path.join(directory, 'pid')));
-  assert.throws(() => process.kill(pid, 0), /ESRCH/);
-});
+// 两种 CLI 都用实际子进程覆盖模型分页、完整生成和启动后的会话隔离。
+for (const { version, extraArgs, imageKey, unknownImageKey } of [
+  { version: '0.179.0', extraArgs: [], imageKey: 'features.view_image', unknownImageKey: 'tools.view_image' },
+  { version: '0.130.0', extraArgs: ['--legacy-image-config'], imageKey: 'tools.view_image', unknownImageKey: 'features.view_image' },
+]) {
+  // 模型发现和生成分别启动 CLI，两处都必须使用该版本接受的禁用键。
+  test(`CLI ${version} 能读取分页模型并在独立会话中完成生成`, async (t) => {
+    const { directory, options } = await environment(t);
+    options.prefixArgs.push(...extraArgs);
+    const models = await listAccountTestModels(directory, options);
+    assert.deepEqual(models.map((m) => m.id), ['fixture-model', 'gpt-6-astra', 'second-model', 'gpt-6.2-astra', 'gpt-6.3-astra']);
+    let partial = '';
+    // 保存进度文本，校验跨数据块的中文回答和最终结果一致。
+    const onProgress = (value) => { partial = value.text; };
+    const answer = await runAccountTest(directory, { ...options, model: 'gpt-6.3-astra', effort: 'medium', prompt: '请回答测试', onProgress });
+    assert.equal(answer.text, '中文回答：请回答测试');
+    assert.equal(partial, answer.text);
+    assert.equal(answer.usage.totalTokens, 120);
+    const calls = JSON.parse(await fs.readFile(path.join(directory, 'calls.json')));
+    const start = calls.find((c) => c.method === 'thread/start').params;
+    assert.equal(start.model, 'gpt-6.3-astra');
+    assert.equal(start.ephemeral, true);
+    assert.equal(start.sandbox, 'read-only');
+    assert.equal(start.approvalPolicy, 'never');
+    assert.equal(start.config['mcp_servers.fixture.enabled'], false);
+    assert.equal(start.config['features.shell_tool'], false);
+    assert.equal(start.config[imageKey], false);
+    assert.equal(Object.hasOwn(start.config, unknownImageKey), false);
+    assert.equal(start.config.web_search, 'disabled');
+    assert.equal(start.config.project_doc_max_bytes, 0);
+    assert.notEqual(start.cwd, process.cwd());
+    await assert.rejects(fs.stat(start.cwd), /ENOENT/);
+    const pid = Number(await fs.readFile(path.join(directory, 'pid')));
+    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+  });
+}
 
 // 工具调用立即结束；限流错误脱敏，部分回答仍交给记录层保存。
 test('工具请求与失败回复不会被当作完整回答', async (t) => {
