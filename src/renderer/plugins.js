@@ -1,8 +1,9 @@
 import { dayKey } from '../shared/time.js';
 import { t, locale } from '../shared/i18n.js';
-import { pluginText, pluginMessage, parameter } from '../shared/plugins.js';
+import { MATCH3_ID, pluginText, pluginMessage, parameter } from '../shared/plugins.js';
 import { BUBBLE_FRAME, BUBBLE_SIZE } from '../shared/geometry.js';
 import { drawBubbleOutline } from './bubble-outline.js';
+import { Match3View } from './match3.js';
 
 // 所有第三方名称、选项和提示都写到纯文本节点。
 function el(tag, cls = '', text) {
@@ -101,24 +102,80 @@ function setting(form, key, field, value) {
 // 插件列表与独立设置表单不参与系统设置的保存、重置或导入。
 export class PluginsView {
   // 每次离开后重新获取最新状态，打开的表单不因后台刷新丢失。
-  constructor(root, call, toast) {
+  constructor(root, { call, command, toast, renderHeader, visible, sound, settings }) {
     this.root = root;
     this.call = (action, params = {}) => call('plugins', { action, ...params });
     this.toast = toast;
+    this.renderHeader = renderHeader;
+    this.visible = visible;
+    this.sound = sound;
+    this.settings = settings;
     this.generation = 0;
+    this.gameSession = null;
+    this.gamePane = document.getElementById('match3');
+    this.gameBack = document.getElementById('match3-back');
+    // 棋盘自行反馈错误，迟到的存档响应不会在其他页面弹出提示。
+    this.match3Command = (action, params) => command('plugins', { ...params, action, id: MATCH3_ID });
+    // 返回时恢复游戏卡片的键盘焦点。
+    this.gameBack.onclick = async () => {
+      this.showGame(null);
+      await this.load();
+      this.root.querySelector(`[data-plugin="${MATCH3_ID}"] .plug-play`)?.focus({ preventScroll: true });
+    };
     document.getElementById('plugin-import').onclick = () => this.choose();
   }
 
-  // 离开插件页时停止预览。
+  // 离开插件页时停止预览和回放，再次进入时读取最新列表。
   activate(active) {
     this.preview?.close();
     this.active = active;
     this.generation++;
     this.editing = this.detailId = this.detailTab = null;
+    this.showGame(null);
     if (active) {
+      this.root.replaceChildren();
       document.getElementById('content-scroll').scrollTop = 0;
       void this.load();
     }
+  }
+
+  // 棋盘属于插件页。切换子视图时回收旧会话，并取消尚未到达的列表刷新。
+  showGame(session) {
+    if (session === this.gameSession) return;
+    this.game?.closeBossCover();
+    this.gameSession = session;
+    this.generation++;
+    this.root.hidden = !!session;
+    this.gamePane.hidden = !session;
+    if (session) {
+      this.root.replaceChildren();
+      this.game ??= new Match3View(this.match3Command, this.sound);
+    }
+    this.setVisible(this.visible);
+    this.renderHeader();
+    document.getElementById('content-scroll').scrollTop = 0;
+    if (session) this.gameBack.focus({ preventScroll: true });
+  }
+
+  // 最小化时取消回放，恢复后取回已经结算的棋局。
+  setVisible(visible) {
+    this.visible = visible;
+    const session = visible ? this.gameSession : null;
+    if (session && this.game?.session !== session) this.updateGameSound();
+    this.game?.setSession(session);
+  }
+
+  // 设置页试听可能用过草稿，棋盘进入或收到更新时只使用已保存的总开关和音量。
+  updateGameSound() {
+    if (!this.visible || !this.gameSession) return;
+    void this.sound.configure(this.settings());
+    this.sound.warmMatch3();
+  }
+
+  // 与管理页的语言切换同步，打开的棋盘只重绘标签。
+  translate() {
+    if (this.gameSession) this.game?.translate();
+    else if (this.active) this.activate(true);
   }
 
   // 仅在用户主动选择 ZIP 后校验。预览窗口关闭会释放对应临时资源。
@@ -254,6 +311,9 @@ export class PluginsView {
         data.previousAuthor + ' ' + data.previous + ' → ' + data.manifest.author + ' ' + data.manifest.version
       );
       dialog.append(el('p', 'index-state', t('plugins.verifySource')));
+    } else if (data.retainedVersion) {
+      line('changed', data.retainedAuthor + ' ' + data.retainedVersion + ' → ' + data.manifest.author + ' ' + data.manifest.version);
+      dialog.append(el('p', 'index-state', t('plugins.retained') + ' · ' + t('plugins.verifySource')));
     }
     line('author', data.manifest.author);
     line('events', labels(data.events));
@@ -326,9 +386,13 @@ export class PluginsView {
     }
   }
 
-  // 菜单打开详情时默认定位记录页，后台变化只刷新当前视图。
-  changed(id) {
+  // 菜单默认打开记录页。游戏启停立即使旧视图失效，其他插件的刷新不打断棋局。
+  changed(id, session = this.gameSession) {
     if (!this.active || this.editing) return;
+    if (this.gameSession) {
+      if (!id && session === this.gameSession) return;
+      this.showGame(null);
+    }
     if (id && id !== '*') {
       this.detailId = id;
       this.detailTab = null;
@@ -397,12 +461,13 @@ export class PluginsView {
       el('span', 'plug-version', 'v' + m.version),
       el('span', 'plug-badge', t(item.official ? 'plugins.official' : 'plugins.community'))
     );
+    if (item.retained) title.append(el('span', 'plug-badge', t('plugins.retained')));
     copy.append(title, el('p', '', pluginText(m.description)));
     header.append(icon, copy);
     return header;
   }
 
-  // 列表只展示插件信息和启停、详情、卸载入口。
+  // 已启用的官方游戏从卡片进入棋盘，规则插件继续沿用详情页。
   card(item) {
     const id = item.manifest.id;
     const card = el('article', 'plug-card plug-list-card');
@@ -412,7 +477,7 @@ export class PluginsView {
     const actions = el('div', 'plug-list-actions');
     card.append(actions);
     if (!item.installed) {
-      actions.append(button(t('plugins.install'), () => this.call('install', { id }), 'primary plug-install'));
+      actions.append(button(t(item.retained ? 'plugins.restoreInstall' : 'plugins.install'), () => this.call('install', { id }), 'primary plug-install'));
       return card;
     }
     const enabled = toggle(item.enabled, t('plugins.enable') + ' ' + pluginText(item.manifest.name));
@@ -428,9 +493,14 @@ export class PluginsView {
     };
     const enable = el('label', 'plug-enable');
     enable.append(el('span', '', t('plugins.enable')), enabled);
+    const match3 = item.official && id === MATCH3_ID ? item.match3 : null;
+    const entry = match3
+      ? button(t(match3.saved ? 'match3.continue' : 'match3.start'), () => this.showGame(match3.session), 'primary plug-play')
+      : button(t('plugins.detail'), () => this.detail(item), 'plug-detail');
+    if (match3) entry.disabled = !match3.session;
     actions.append(
       enable,
-      button(t('plugins.detail'), () => this.detail(item), 'plug-detail'),
+      entry,
       button(t('plugins.remove'), () => this.confirmRemoval(item), 'plug-remove')
     );
     return card;
@@ -689,25 +759,35 @@ export class PluginsView {
     cancel.focus();
   }
 
-  // 只有用户在明确列出清理内容后确认，才发送卸载命令。
+  // 卸载时由用户明确选择保留实例数据或永久删除，默认焦点为取消。
   confirmRemoval(item) {
     const dialog = el('dialog', 'plug-dialog');
     const actions = el('div', 'plug-controls');
     const cancel = button(t('plugins.cancel'), () => dialog.close());
+    const error = el('p', 'plug-error');
+    error.hidden = true;
+    // 一次确认只发送一个卸载意图，失败时保留对话框和用户选择。
+    const remove = async keepData => {
+      for (const control of actions.children) control.disabled = true;
+      try {
+        await this.call('remove', { id: item.manifest.id, keepData });
+        dialog.close();
+      } catch (failure) {
+        error.textContent = failure.message;
+        error.hidden = false;
+        for (const control of actions.children) control.disabled = false;
+      }
+    };
     actions.append(
       cancel,
-      button(
-        t('plugins.remove'),
-        async () => {
-          dialog.close();
-          await this.call('remove', { id: item.manifest.id });
-        },
-        'plug-remove confirm'
-      )
+      button(t('plugins.removeKeep'), () => remove(true), 'primary plug-keep-data'),
+      button(t('plugins.removeDelete'), () => remove(false), 'plug-remove plug-delete-data confirm')
     );
+    const message = item.official && item.manifest.id === MATCH3_ID ? 'match3.remove' : 'plugins.confirm';
     dialog.append(
       el('h2', '', t('plugins.remove')),
-      el('p', '', t('plugins.confirm', { name: pluginText(item.manifest.name) })),
+      el('p', '', t(message, { name: pluginText(item.manifest.name) })),
+      error,
       actions
     );
     dialog.onclose = () => dialog.remove();

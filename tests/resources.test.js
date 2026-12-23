@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { resolveResourcePath } from '../src/main/resources.js';
+import { MATCH3_AUDIO_FILES, MATCH3_AUDIO_SOURCES } from '../src/shared/match3-audio.js';
 
 // 加载本地页面的协议不能被用来读取主进程、项目配置或目录外文件。
 test('资源白名单允许角色与界面，拒绝普通及编码路径穿越', () => {
@@ -14,4 +15,15 @@ test('资源白名单允许角色与界面，拒绝普通及编码路径穿越',
     'dragon://app/src/shared/..%5cmain/main.js', 'dragon://other/src/shared/state.js',
     'https://app/src/shared/state.js', 'dragon://app/src/shared/%ZZ'])
     assert.equal(resolveResourcePath(root, address), null, address);
+});
+
+// 只允许游戏使用的固定本机 WAV，不把整个素材目录或来源清单暴露给页面。
+test('消消乐协议按文件白名单提供音效', () => {
+  const root = path.resolve('/project');
+  for (const file of Object.values(MATCH3_AUDIO_FILES))
+    assert.equal(resolveResourcePath(root, 'dragon://app/' + file), path.join(root, file));
+  for (const file of [MATCH3_AUDIO_SOURCES, 'assets/games/match3/audio/other.wav',
+    'assets/games/match3/audio/sub/select.wav', 'assets/games/match3/audio/select.mp3',
+    'assets/games/match3/audio/..%2faudio%2fselect.wav', 'assets/games/other/audio/select.wav'])
+    assert.equal(resolveResourcePath(root, 'dragon://app/' + file), null, file);
 });

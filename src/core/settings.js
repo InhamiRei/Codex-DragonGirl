@@ -56,6 +56,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   bubbleSeconds: 10,
   pinnedBubble: false,
   showProFiveHourQuota: false,
+  showComposerUsage: false,
   bubbleTemplate: DEFAULT_BUBBLE_TEMPLATE,
   flip: false,
   autoFlip: true,
@@ -108,6 +109,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
     'subagentNotifications',
     'pinnedBubble',
     'showProFiveHourQuota',
+    'showComposerUsage',
     'flip',
     'autoFlip',
     'motion',
@@ -238,7 +240,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
       ]),
   );
   // 窗口跟随和自动启动独立裁剪，Linux 导入旧设置时仍可保留已选启动方式。
-  if (!nativeDesktop) Object.assign(d, { mode: 'desktop', multiplePets: false });
+  if (!nativeDesktop) Object.assign(d, { mode: 'desktop', multiplePets: false, showComposerUsage: false });
   if (!startupSupported) Object.assign(d, { startupMode: 'manual', launchAtLogin: false });
   return d;
 }

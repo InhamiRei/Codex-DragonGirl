@@ -63,6 +63,15 @@ function formatTurnTokens(value) {
   return value >= 1e15 ? `${compactTurnTokens.format(value / 1e15)}P` : compactTurnTokens.format(value);
 }
 
+// 输入栏只展示本轮 Tokens 和当前对话的缓存命中率。
+export function composerUsageText(usage) {
+  if (!usage) return '';
+  const format = value => Number.isSafeInteger(value) && value >= 0 ? formatTurnTokens(value) : '—';
+  const hit = Number.isFinite(usage.cacheHit) && usage.cacheHit >= 0 && usage.cacheHit <= 1
+    ? `${(usage.cacheHit * 100).toFixed(1)}%` : '—';
+  return t('presentation.composer-usage', { 0: format(usage.latest), 1: hit });
+}
+
 // 气泡和系统通知复用三个完整指标，缓存命中率以输入总量为分母。
 export function completionBubble({ input, output, cached }) {
   const metrics = [

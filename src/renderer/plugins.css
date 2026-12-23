@@ -3,7 +3,7 @@
   overflow: auto;
   scrollbar-width: thin;
 }
-#plugins {
+#plugin-list {
   display: grid;
   gap: 20px;
 }

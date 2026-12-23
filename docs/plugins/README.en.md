@@ -10,7 +10,7 @@ DragonGirl 1.10.1 supports rule-based plugins. Authors provide JSON and optional
 2. In `rules.json`, change the reminder to “Time to stand up!” and the `done` button label to “Done”. Adjust `minutes.default` in the manifest to change the default interval.
 3. Compress the directory as a ZIP. It can contain one outer directory or the two JSON files and `assets/` at its root. Use UTF-8. Exclude scripts, documentation files, system paths, network URLs, and unused assets.
 4. Open **Plugins → Import ZIP**. Review the triggers and actions and try the preview buttons. Previewing creates no records or reminders. Select **Install only** or **Install and enable**.
-5. Share the ZIP with users. To release an update, keep its `id` and increase its `version`, for example from `1.0.0` to `1.0.1`. Users can import the updated ZIP to preserve their history and compatible settings. A different ID creates a separate plugin. Uninstalling deletes the installed plugin's local settings and records, while the original ZIP remains available.
+5. Share the ZIP with users. To release an update, keep its `id` and increase its `version`, for example from `1.0.0` to `1.0.1`. Users can import the updated ZIP to preserve their history and compatible settings. A different ID creates a separate plugin. Users can keep or permanently delete local data when uninstalling. The original ZIP stays intact. To restore saved data, import the same or a newer version with the same ID.
 
 You can also reference the [official Water break plugin](../../assets/plugins/water). Change `official.water` before distributing a copy. See the [AI authoring guide](AI.en.md) if you use a coding assistant.
 

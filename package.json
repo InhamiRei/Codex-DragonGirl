@@ -2,7 +2,7 @@
   "name": "codex-dragongirl",
   "productName": "Codex DragonGirl",
   "desktopName": "dragongirl.desktop",
-  "version": "1.10.3",
+  "version": "1.10.4",
   "author": "Hey、小怪兽",
   "homepage": "https://github.com/InhamiRei/Codex-DragonGirl",
   "repository": {
@@ -43,6 +43,8 @@
     "test:blink": "node scripts/blink-smoke.mjs",
     "test:expression": "node scripts/expression-smoke.mjs",
     "test:plugins": "node scripts/plugins-smoke.mjs",
+    "test:match3": "node scripts/match3-smoke.mjs",
+    "test:composer": "node scripts/composer-usage-smoke.mjs",
     "test:menu": "node scripts/menu-smoke.mjs",
     "test:performance": "node scripts/performance-smoke.mjs",
     "test:i18n": "node scripts/i18n-smoke.mjs",

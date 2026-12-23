@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld(
     // 语言变更只传递已随应用分发的界面词条。
     onLocale: (listener) => subscribe('dg:locale', listener),
     onMonitor: (listener) => subscribe('dg:monitor', listener),
+    // 输入栏统计状态只在显示条件改变时更新。
+    onComposerStatus: (listener) => subscribe('dg:composer-status', listener),
     // 传递原生管理窗口可见性，渲染层只接收布尔状态。
     onDashboardVisibility: (listener) => subscribe('dg:dashboard-visibility', listener),
     // 只有管理窗口会收到系统外观变化，用于刷新已选的跟随系统主题。

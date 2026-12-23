@@ -6,6 +6,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { SoundEngine } from '../src/renderer/audio.js';
 import { AUDIO_FILES, AUDIO_GROUPS, eventAudioId } from '../src/shared/audio-library.js';
+import { MATCH3_AUDIO_FILES, MATCH3_AUDIO_GAINS, MATCH3_AUDIO_SOURCES } from '../src/shared/match3-audio.js';
 import { normalizeSettings } from '../src/core/settings.js';
 import { verifyAudioLibrary } from '../src/core/audio-library-store.js';
 
@@ -100,6 +101,89 @@ test('音效库只有原项目的两组点击和九个原文件', async () => {
     // 随包副本必须与原始缓存逐字节一致，不能只维护一份正确的清单而遗漏音频。
     assert.deepEqual(await fs.readFile(path.join('assets/audio', file.localFile)), bytes);
   }
+});
+
+// 独立核对用户选中的音色、原声出处、处理说明和实际随包 WAV 的字节摘要。
+test('消消乐自选音效的来源、音量及随包文件一致', async () => {
+  const source = JSON.parse(await fs.readFile(MATCH3_AUDIO_SOURCES, 'utf8'));
+  assert.equal(source.title, '龙娘消消乐自选音效');
+  assert.equal(source.license, 'CC0-1.0');
+  const cues = ['select', 'swap', 'invalid', 'match', 'drop', 'award', 'breath', 'blessing', 'flame', 'level'];
+  assert.deepEqual(Object.keys(MATCH3_AUDIO_FILES).sort(), cues.map(cue => 'match3-' + cue).sort());
+  assert.deepEqual(source.files.map(({ file }) => file).sort(), cues.map(cue => 'audio/' + cue + '.wav').sort());
+  // 核对实际选中的原声编号，连消与普通消除使用同一段圆润泡泡。
+  assert.deepEqual(source.files.map(({ sourceId }) => sourceId), [
+    'fs-677861', 'oga-rpg-pack_RPG_Sound_Pack_battle_swing2', 'interface-sounds_error_008',
+    'fs-683587', 'impact-sounds_impactWood_light_002', 'interface-sounds_confirmation_001',
+    'fs-877978', 'fs-844398', 'fs-792520', 'fs-258142',
+  ]);
+  const originals = new Set();
+  for (const { file, sourceFile, sourceUrl, sourceSha256, license, gain, processing, sha256 } of source.files) {
+    assert.match(sourceFile, /\.(wav|ogg|mp3)$/);
+    assert.match(sourceSha256, /^[0-9a-f]{64}$/);
+    assert.match(sourceUrl, /^https:\/\/(kenney\.nl\/assets\/|opengameart\.org\/content\/|freesound\.org\/people\/)/);
+    assert.equal(license, 'CC0-1.0');
+    assert.equal(gain, MATCH3_AUDIO_GAINS[path.basename(file, '.wav')]);
+    assert.equal(processing.format, 'PCM WAV 16-bit, 44.1 kHz, stereo');
+    originals.add(sourceSha256);
+    const bytes = await fs.readFile(path.join(path.dirname(MATCH3_AUDIO_SOURCES), file));
+    assert.equal(bytes.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(bytes.toString('ascii', 8, 12), 'WAVE');
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256);
+  }
+  assert.equal(originals.size, cues.length);
+});
+
+// 预热走现有解码缓存，按已保存的主音量起播，重复道具收敛到一个待播和一个播放节点。
+test('消消乐短音预热、排期与退出只影响游戏播放通道', async () => {
+  const { engine } = player();
+  const loaded = [];
+  engine.fetchFile = async url => {
+    loaded.push(url);
+    return { ok: true, arrayBuffer: () => new ArrayBuffer(12) };
+  };
+  engine.warmMatch3();
+  await Promise.all([...engine.pending.values()]);
+  assert.deepEqual(loaded, Object.values(MATCH3_AUDIO_FILES).map(file => 'dragon://app/' + file));
+  assert.equal(await engine.playMatch3('../unlisted'), false);
+  assert.equal(await engine.playMatch3('combo'), false);
+  const [breath, duplicate] = await Promise.all([engine.playMatch3('breath', 42), engine.playMatch3('breath', 42)]);
+  assert.equal(duplicate, false);
+  assert.equal(breath.startsAt, .042);
+  assert.deepEqual(breath.gain.gain.calls[0], ['value', .35 * breath.scale, breath.startsAt]);
+  const replacement = await engine.playMatch3('breath');
+  assert.deepEqual([...engine.active], [replacement]);
+  assert.equal(breath.node.stops.length, 1);
+  const notice = await engine.play('complete');
+  engine.stopMatch3();
+  assert.deepEqual([...engine.active], [notice]);
+  assert.equal(replacement.node.stops.length, 1);
+
+  // 主音量更新正在播放的节点，静音同时撤销计划稍后触发的连锁短音。
+  const flame = await engine.playMatch3('flame', 84);
+  const drop = await engine.playMatch3('drop');
+  await engine.configure({ ...engine.settings, volume: .6 });
+  assert.deepEqual(flame.gain.gain.calls.at(-1), ['value', .6 * flame.scale, flame.startsAt]);
+  assert.deepEqual(drop.gain.gain.calls.at(-1), ['target', .6 * drop.scale, 0, .008]);
+  await engine.configure({ ...engine.settings, soundEnabled: false });
+  assert.equal(flame.node.stops.length, 1);
+  assert.equal(await engine.playMatch3('select'), false);
+});
+
+// 读盘已发出但还没解码时离开或静音，解码完成只能填缓存，不能冒出延迟声。
+test('取消未解码的消消乐声音后不会补播', async () => {
+  const { engine, context } = player();
+  const deferred = Promise.withResolvers();
+  engine.fetchFile = () => deferred.promise;
+  const first = engine.playMatch3('select');
+  engine.stopMatch3();
+  const second = engine.playMatch3('select');
+  await engine.configure({ ...engine.settings, volume: 0 });
+  deferred.resolve({ ok: true, arrayBuffer: () => new ArrayBuffer(12) });
+  assert.deepEqual(await Promise.all([first, second]), [false, false]);
+  assert.equal(context.sources.length, 0);
+  await engine.configure({ ...engine.settings, volume: .35 });
+  assert.ok(await engine.playMatch3('select'));
 });
 
 // 旧版配对迁移到独立事件，已有的单项覆盖与非默认音量保留。

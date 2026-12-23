@@ -6,8 +6,11 @@ import { PluginStore } from '../core/plugin-store.js';
 import { matchesRule, quotaChanged, quotaWindows } from '../core/plugin-rules.js';
 import { activeWindow, calendar, PluginClock } from '../core/plugin-clock.js';
 import { isQuiet } from '../core/settings.js';
-import { pluginText, pluginMessage, parameter } from '../shared/plugins.js';
+import { MATCH3_ID, pluginText, pluginMessage, parameter } from '../shared/plugins.js';
 import { t } from '../shared/i18n.js';
+import { Match3Store } from './match3-store.js';
+
+const match3Commands = ['match3-open', 'match3-move', 'match3-restart', 'match3-boss-mode'];
 
 // 对外仅使用随机资源地址。ZIP 中的文件名、账号信息和真实路径不会拼进 URL。
 function media(pkg, name) {
@@ -42,7 +45,11 @@ export class PluginManager {
   // 初次加载失败也不阻塞原有统计和桌宠功能。
   async start() {
     try {
-      await this.store.load();
+      await this.store.run(async () => {
+        await this.store.load();
+        this.syncMatch3();
+      });
+      if (this.stopping) return;
       this.ready = true;
       this.clock.schedule();
       this.refresh();
@@ -53,7 +60,7 @@ export class PluginManager {
 
   // 提供受限的当前版本素材，卸载或更新后旧地址自然失效。
   resource(url) {
-    const packages = [this.store.official, this.preview, ...[...this.store.items.values()].map((i) => i.pkg)];
+    const packages = [...this.available(), this.preview, ...Array.from(this.store.items.values(), (item) => item.pkg)];
     for (const pkg of packages) {
       if (!pkg?.token || !url.startsWith('dragon://app/plugin-assets/' + pkg.token + '/')) continue;
       const name = pkg.assets.find((file) => media(pkg, file) === url);
@@ -65,7 +72,9 @@ export class PluginManager {
   // 单独发送插件变化，避免日常账本更新重新创建表单。
   refresh(openId) {
     const win = this.host.window;
-    if (win && !win.isDestroyed()) win.webContents.send('dg:plugins', openId);
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('dg:plugins', { openId, match3Session: this.match3?.session ?? null });
+    }
     for (const pet of this.pets()) pet.updateMenu();
   }
 
@@ -78,6 +87,8 @@ export class PluginManager {
     const records = !!item?.records.length || [...pkg.spec.rules, ...Object.values(pkg.spec.commands ?? {})].some((r) =>
       r.actions.some((a) => a.type === 'record')
     );
+    // 游戏状态由固定宿主提供，清单中的任何字段都不会生成交互入口。
+    const match3 = this.match3?.item === item ? this.match3 : null;
     return {
       next: Number.isFinite(next) ? next : null,
       zone: resolveTimeZone(this.host.monitor.settings.timezone),
@@ -86,6 +97,10 @@ export class PluginManager {
       manifest,
       official,
       installed: !!item,
+      retained: !item && this.store.retained.has(manifest.id),
+      ...(official && manifest.id === MATCH3_ID && {
+        match3: { session: match3?.session ?? null, saved: match3?.store.hasSave ?? false },
+      }),
       icon: media(pkg, manifest.icon),
       enabled: state?.enabled,
       settings: state?.settings ?? pkg.defaults,
@@ -105,11 +120,17 @@ export class PluginManager {
     };
   }
 
-  // 官方目录作为可安装项显示，避免已安装时出现两份。
+  // 目录与安装实例只暴露其中一份，列表和素材查找共用同一范围。
+  available() {
+    return [...this.store.official.values()].filter((pkg) => !this.store.items.has(pkg.manifest.id));
+  }
+
+  // 保持官方目录顺序，已安装项目带上用户状态。
   list() {
-    const items = [...this.store.items.values()].map((i) => this.describe(i.pkg, i));
-    const pkg = this.store.official;
-    if (pkg && !this.store.items.has(pkg.manifest.id)) items.unshift(this.describe(pkg));
+    const items = [
+      ...this.available().map((pkg) => this.describe(pkg)),
+      ...Array.from(this.store.items.values(), (item) => this.describe(item.pkg, item)),
+    ];
     return { items, warnings: this.store.warnings };
   }
 
@@ -146,6 +167,7 @@ export class PluginManager {
   async previewZip(file) {
     const pkg = await readPluginZip(file);
     const item = this.store.items.get(pkg.manifest.id);
+    const saved = item ? undefined : this.store.retained.get(pkg.manifest.id);
     const { rules, commands = {}, menu = [] } = pkg.spec;
     const actions = [...rules, ...Object.values(commands)].flatMap((entry) => entry.actions);
     const assets = Object.fromEntries(pkg.assets.map((name) => [name, media(pkg, name)]));
@@ -158,7 +180,10 @@ export class PluginManager {
       spec: pkg.spec,
       previous: item?.pkg.manifest.version,
       previousAuthor: item?.pkg.manifest.author,
-      newer: !item || compareVersions(pkg.manifest.version, item.pkg.manifest.version) > 0,
+      retainedVersion: saved?.pkg.manifest.version,
+      retainedAuthor: saved?.pkg.manifest.author,
+      newer: item ? compareVersions(pkg.manifest.version, item.pkg.manifest.version) > 0 :
+        !saved || compareVersions(pkg.manifest.version, saved.pkg.manifest.version) >= 0,
       events: [...new Set(rules.map((r) => r.on))],
       actions: [...new Set(actions.map((a) => a.type))],
       menus: menu.map((key) => pluginText(commands[key].label)),
@@ -177,8 +202,46 @@ export class PluginManager {
     if (this.openRequest === id) this.refresh(id);
   }
 
+  // 宿主只绑定官方消消乐的当前安装实例。重新启用会作废旧页面的会话编号。
+  syncMatch3() {
+    const item = this.store.items.get(MATCH3_ID);
+    if (!item?.pkg.official || item.pkg.manifest.id !== MATCH3_ID) {
+      this.match3 = null;
+      return;
+    }
+    if (this.match3?.item !== item) {
+      this.match3 = { item, store: new Match3Store(item.folder, this.host.monitor.directory) };
+    }
+    if (item.state.enabled) this.match3.session ??= randomUUID();
+    else this.match3.session = this.match3.revision = null;
+  }
+
+  // 与启停、卸载共用写入序列。迟到或重复提交的旧棋盘版本只能重新读取棋局。
+  async playMatch3(item, action, value) {
+    const game = this.match3;
+    if (value?.id !== MATCH3_ID || !item?.pkg.official || !item.state.enabled ||
+        game?.item !== item || value.session !== game.session)
+      throw Error(t('match3.unavailable'));
+    // 防老板模式属于当前官方插件的用户配置，开关不修改游戏棋局或版本编号。
+    if (action === 'match3-boss-mode') {
+      if (typeof value.enabled !== 'boolean') throw Error(t('plugins.invalid', { field: 'bossMode' }));
+      await this.store.save(item, { settings: { ...item.state.settings, bossMode: value.enabled } });
+      return { enabled: item.state.settings.bossMode };
+    }
+    const writing = action !== 'match3-open';
+    if (writing && !game.revision) throw Error(t('match3.unavailable'));
+    const refreshed = writing && value.revision !== game.revision;
+    const result = await game.store.command(refreshed ? 'match3-open' : action, { first: value.first, second: value.second });
+    if (!game.revision || (!refreshed && (action === 'match3-restart' || result.rounds?.length))) {
+      game.revision = randomUUID();
+    }
+    return { ...result, revision: game.revision, refreshed,
+      ...(action === 'match3-open' && { bossMode: item.state.settings.bossMode !== false }) };
+  }
+
   // 所有写操作都在队列中按最新状态执行。
   command(action, value = {}) {
+    if (this.stopping) throw Error(t('dashboard.the-app-is-closing'));
     if (action === 'open-request') {
       const request = this.openRequest;
       this.openRequest = null;
@@ -188,7 +251,9 @@ export class PluginManager {
     if (action === 'discard') return this.discard(value.token);
     if (action === 'command') return this.invoke(this.store.items.get(value.id), value.key, this.target({}));
     return this.store.run(async () => {
-      const item = this.store.items.get(value.id);
+      const id = value?.id;
+      const item = this.store.items.get(id);
+      if (match3Commands.includes(action)) return this.playMatch3(item, action, value);
       if (item && action === 'history') return this.history(item);
       if (item && ['edit', 'backfill', 'undo', 'delete'].includes(action)) {
         await this.store.record(item, {
@@ -212,10 +277,14 @@ export class PluginManager {
         await this.store.install(pkg, value.enabled === true);
         if (item) this.cancel(item);
         this.discard(value.token);
-      } else if (action === 'install' && !item && value.id === this.store.official?.manifest.id) {
-        await this.store.install(this.store.official, true);
+      } else if (action === 'install' && !item && this.store.official.has(id)) {
+        await this.store.install(this.store.official.get(id), true);
       } else if (item && ['toggle', 'settings', 'remove'].includes(action)) {
-        if (action === 'remove') await this.store.remove(item);
+        if (action === 'remove') {
+          if (value.keepData !== undefined && typeof value.keepData !== 'boolean')
+            throw Error(t('plugins.invalid', { field: 'keepData' }));
+          await this.store.remove(item, value.keepData === true);
+        }
         else
           await this.store.save(
             item,
@@ -225,6 +294,7 @@ export class PluginManager {
           );
         this.cancel(item);
       } else throw Error(t('plugins.invalid', { field: action }));
+      this.syncMatch3();
       this.clock.schedule();
       this.refresh();
       return this.list();

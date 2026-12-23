@@ -1,0 +1,28 @@
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  pointer-events: none;
+}
+#metrics {
+  position: absolute;
+  inset: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  visibility: hidden;
+}
+#metrics-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#metrics-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

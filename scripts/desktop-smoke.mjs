@@ -160,11 +160,18 @@ async function prepareCharacterInput() {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+// 原生窗口先移动，Chromium 随后才更新事件的屏幕坐标原点。两者对齐后再发下一次局部坐标输入。
+async function waitForCharacterOrigin(page, bounds) {
+  await page.waitForFunction(({ x, y }) => Math.abs(screenX - x) <= 1 && Math.abs(screenY - y) <= 1,
+    bounds, { timeout: 5000 });
+}
+
 // 窗口移动后重新换算本地指针位置，模拟屏幕上的同一个真实鼠标落点。
 async function dragTo(x, y) {
   const page = pageFor('character');
   await prepareCharacterInput();
   const before = await snapshot();
+  await waitForCharacterOrigin(page, before.windows.character);
   const face = await facePoint();
   const offset = { x: before.character.x - before.windows.character.x, y: before.character.y - before.windows.character.y };
   const target = { x: x + face.x - offset.x, y: y + face.y - offset.y };
@@ -176,6 +183,7 @@ async function dragTo(x, y) {
   await page.mouse.move(target.x - before.windows.character.x, target.y - before.windows.character.y);
   await until(async () => (await snapshot()).dragging, '拖动没有跨过阈值。');
   const moved = await snapshot();
+  await waitForCharacterOrigin(page, moved.windows.character);
   await page.mouse.move(target.x - moved.windows.character.x, target.y - moved.windows.character.y);
   await page.mouse.up();
   await until(async () => !(await snapshot()).dragging, '松手后仍处于拖动状态。');

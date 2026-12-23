@@ -37,6 +37,9 @@ export function parserState() {
     boundary: null,
     total: null,
     turn: '',
+    latestTurn: '',
+    latestTurnAt: 0,
+    latestTurnBoundary: false,
     status: 'unknown',
     lastAt: 0,
     quota: null,
@@ -63,6 +66,16 @@ export function isInheritedEvent(event, state, timestamp = Date.parse(event?.tim
   // 同秒的真实停止带结束时间，只有补写的中断边界可在同秒认定为继承。
   return occurredAt < createdAt || (occurredAt === createdAt && isForkInterruption(p));
 }
+// 当前轮次以实际开始或轮次上下文为准，迟到的旧请求不能覆盖已经开始的新任务。
+function observeLatestTurn(state, turn, timestamp, boundary = false) {
+  if (!turn || !Number.isFinite(timestamp)) return;
+  if (state.latestTurnBoundary && !boundary) return;
+  if ((boundary && !state.latestTurnBoundary) || timestamp >= (state.latestTurnAt || 0)) {
+    state.latestTurn = String(turn);
+    state.latestTurnAt = timestamp;
+    state.latestTurnBoundary = boundary;
+  }
+}
 // 合法时间戳外的记录不参加日统计，避免被误放到今天。
 export function parseUsageEvent(event, state, homeId) {
   const p = event?.payload || {},
@@ -88,6 +101,7 @@ export function parseUsageEvent(event, state, homeId) {
     if (p.model) state.model = p.model;
     if (p.turn_id) state.turn = p.turn_id;
     if (p.service_tier) state.tier = p.service_tier;
+    if (!isInheritedEvent(event, state, timestamp)) observeLatestTurn(state, p.turn_id, timestamp, true);
     return {};
   }
   if (p.type === 'thread_settings_applied') {
@@ -101,6 +115,7 @@ export function parseUsageEvent(event, state, homeId) {
   if (p.type === 'task_started') {
     if (!inherited) {
       state.turn = String(p.turn_id || '');
+      observeLatestTurn(state, state.turn, timestamp, true);
       state.status = 'working';
     }
     return {};
@@ -114,6 +129,7 @@ export function parseUsageEvent(event, state, homeId) {
     }
     state.status =
       p.type === 'task_complete' ? 'complete' : p.type === 'turn_aborted' ? 'cancelled' : 'error';
+    observeLatestTurn(state, p.turn_id || state.turn, timestamp);
     return {
       task: {
         thread: state.thread,
@@ -128,6 +144,7 @@ export function parseUsageEvent(event, state, homeId) {
     };
   }
   let raw, recordKind, id;
+  let turn = state.turn;
   if (kind === 'token_usage_record' && p.usage) {
     raw = tokens(p.usage);
     recordKind = p.turn_token_usage && p.thread_token_usage ? 'canonical' : 'request';
@@ -135,7 +152,12 @@ export function parseUsageEvent(event, state, homeId) {
       ? `response:${p.response_id}`
       : `record:${state.thread}:${event.ordinal ?? timestamp}`;
     if (p.thread_id && state.thread && p.thread_id !== state.thread) return {};
-    if (p.turn_id) state.turn = p.turn_id;
+    // 请求按自身轮次入账。已有明确开始边界时，迟到的旧请求不能改写后续累计快照的轮次。
+    if (p.turn_id) turn = String(p.turn_id);
+    if (!inherited) {
+      observeLatestTurn(state, p.turn_id, timestamp);
+      if (!state.latestTurnBoundary && state.latestTurn) state.turn = state.latestTurn;
+    }
   } else if (p.type === 'token_count') {
     const quota = quotaFromEvent(event);
     if (quota && (!state.quota || quota.capturedAt > state.quota.capturedAt)) state.quota = quota;
@@ -161,7 +183,7 @@ export function parseUsageEvent(event, state, homeId) {
       account: state.account,
       thread: state.thread,
       parent: state.parent,
-      turn: state.turn,
+      turn,
       time: timestamp,
       model: state.model,
       tier: state.tier,

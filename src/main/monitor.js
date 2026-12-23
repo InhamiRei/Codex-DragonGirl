@@ -917,11 +917,12 @@ export class Monitor extends EventEmitter {
   }
   // 权限只在用户点击入口时请求，后台统计无需此权限。
   requestPermission() {
-    if (!this.nativeDesktop) return;
-    spawn(nativeBridgePath(ROOT), ['--permission'], { stdio: 'ignore', windowsHide: true }).on(
-      'error',
-      () => {},
-    );
+    if (!this.nativeDesktop) return Promise.resolve();
+    return new Promise(resolve => {
+      const bridge = spawn(nativeBridgePath(ROOT), ['--permission'], { stdio: 'ignore', windowsHide: true });
+      bridge.once('error', () => resolve());
+      bridge.once('exit', () => resolve());
+    });
   }
   // 退出停止调度、结束自身查询和原生桥，并刷新数据库检查点。
   async stop() {

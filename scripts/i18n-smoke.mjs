@@ -9,6 +9,8 @@ import { SYSTEM_LOCALE } from '../src/shared/i18n.js';
 import { ART_STYLES } from '../src/shared/art-styles.js';
 import { RELEASE_DATES } from '../src/shared/release-dates.js';
 import { DASHBOARD_THEMES } from '../src/shared/dashboard-theme.js';
+import { MATCH3_ID } from '../src/shared/plugins.js';
+import { PIECES } from '../src/shared/match3.js';
 import { readReleaseVersion } from './release-payload.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -58,9 +60,10 @@ async function checkResets(page, locale) {
   // 插件页在每个语言包下验收标题、安装入口和窄窗排版。
   const labels = languageFor(locale).catalog.messages;
   await page.locator('[data-tab="plugins"]').click();
-  await page.locator('.plug-install').waitFor();
+  const installWater = page.locator('[data-plugin="official.water"] .plug-install');
+  await installWater.waitFor();
   assert.equal(await page.locator('#title').textContent(),labels['plugins.title']);
-  assert.equal(await page.locator('.plug-install').textContent(),labels['plugins.install']);
+  assert.equal(await installWater.textContent(), labels['plugins.install']);
   assert.equal(await page.locator('#content-scroll').evaluate(scroll=>scroll.scrollWidth>scroll.clientWidth+1),false);
   const source = locale === 'zh-HK' ? 'zh-TW' : locale.startsWith('zh-') ? locale : locale.split('-')[0];
   const [, , , , age, average, longest, translation] = resetSamples[source];
@@ -79,6 +82,44 @@ async function checkResets(page, locale) {
   assert.equal(await announcement.locator('.reset-original-text').textContent(), resetSamples.en[7]);
   assert.equal(await page.locator('#reset-weekdays span').count(), 7);
   assert.equal(await page.locator('#content-scroll').evaluate((scroll) => scroll.scrollWidth > scroll.clientWidth + 1), false);
+}
+
+// 六种语言的入口、棋盘和返回按钮都使用当前译文，切换语言后保留同一棋局。
+let previousBoard;
+async function checkMatch3(page, locale) {
+  const { messages } = languageFor(locale).catalog;
+  const card = page.locator(`[data-plugin="${MATCH3_ID}"]`);
+  await page.locator('[data-tab="plugins"]').click();
+  assert.equal(await card.locator('.plug-title h2').textContent(), messages['match3.title']);
+  const install = card.locator('.plug-install');
+  if (!previousBoard) {
+    assert.equal(await install.textContent(), messages['plugins.install']);
+    await install.click();
+  }
+  const play = card.locator('.plug-play');
+  assert.equal(await play.textContent(), messages[previousBoard ? 'match3.continue' : 'match3.start']);
+  await play.click();
+  await page.locator('#match3-board[aria-busy="false"]').waitFor();
+  assert.equal(await page.locator('#title').textContent(), messages['match3.title']);
+  assert.equal(await page.locator('#match3-status').textContent(), '');
+  assert.equal(await page.locator('#match3-status').getAttribute('data-state'), 'saved');
+  assert.equal(await page.locator('#match3-level').textContent(), messages['match3.level'].replace('{0}', '1'));
+  assert.equal(await page.locator('#match3-completed').count(), 0);
+  assert.equal(await page.locator('.match3-total span').textContent(), messages['match3.score']);
+  assert.equal(await page.locator('.match3-boss-toggle span').textContent(), messages['match3.bossMode']);
+  assert.equal(await page.locator('label[for="match3-progress"]').textContent(), messages['match3.progress']);
+  assert.equal(await page.locator('#match3-restart span').textContent(), messages['match3.restart']);
+  const pieces = await page.locator('#match3-board button').evaluateAll(tiles => tiles.map(tile => tile.dataset.piece));
+  assert.equal(pieces.length, 64);
+  // 棋盘复用已有按钮，换语言后同一颗普通棋子也要切换为对应语言的无障碍名称。
+  const firstPiece = PIECES[Number(pieces[0])];
+  assert.equal(await page.locator('#match3-board button').first().getAttribute('aria-label'), messages['match3.' + firstPiece]);
+  if (previousBoard) assert.deepEqual(pieces, previousBoard);
+  previousBoard = pieces;
+  const back = page.locator('#match3-back');
+  assert.equal(await back.textContent(), messages['plugins.back']);
+  await back.click();
+  await card.waitFor();
 }
 
 // 使用旧版无语言字段的设置启动，桌宠与管理窗口从同一组真实入口读取偏好。
@@ -185,6 +226,7 @@ async function checkChangelog(page, language) {
   assert.equal(await current.locator('.release-version').textContent(), 'v' + version);
   assert.equal(await current.locator('h2').textContent(), currentTitle);
   assert.deepEqual(await current.locator('.release-notes li').allTextContents(), currentChanges);
+  assert.equal(await current.locator('time').count(), 0);
   const previous = page.locator('.release-entry').nth(1);
   assert.equal(await previous.locator('.release-version').textContent(), previousTag);
   assert.equal(await previous.locator('time').getAttribute('datetime'), previousDate);
@@ -290,6 +332,7 @@ try {
   await checkReleaseIcon(page);
   await checkStaticTimeline(page);
   await checkResets(page, 'zh-CN');
+  await checkMatch3(page, 'zh-CN');
   // 用同一套真实表单依次保存六种语言中的每个可选项。
   const otherLocales = languageOptions().map(({ locale }) => locale).filter((locale) => !['zh-CN', 'en-US'].includes(locale));
   for (const value of [...otherLocales, 'en-US']) {
@@ -299,6 +342,7 @@ try {
     assert.equal(await page.locator('#bubble-template').inputValue(), messages['bubble.default-template']);
     await checkChangelog(page, value);
     await checkResets(page, value);
+    await checkMatch3(page, value);
   }
   // 确认动态页面、桌面菜单和语录均读取同一语言选择。
   for (const [view, heading] of [['overview', 'Account Overview'], ['usage', 'Usage Ledger'],

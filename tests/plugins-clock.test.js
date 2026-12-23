@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PluginClock, activeWindow, calendar } from '../src/core/plugin-clock.js';
-import { readPluginFolder } from '../src/core/plugin-package.js';
+import { WATER_ID, readPluginFolder } from '../src/core/plugin-package.js';
 
 // 隔离时区与系统时间，验证真实喝水规则避免等待 45 分钟。
 test('间隔从生效、唤醒及免打扰结束重新计时，停用不再安排任务', async () => {
-  const pkg = await readPluginFolder('assets/plugins/water', true);
+  const pkg = await readPluginFolder('assets/plugins/water', WATER_ID);
   const item = { pkg, state: { enabled: true, settings: pkg.defaults, id: pkg.manifest.id } };
   const events = [],
     prefs = { timezone: 'UTC', quietStart: '10:00', quietEnd: '11:00' };

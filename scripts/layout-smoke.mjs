@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { languageFor, languageOptions } from '../src/core/locales.js';
+import { MATCH3_ID } from '../src/shared/plugins.js';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-layout-'));
@@ -267,6 +268,70 @@ async function dashboard(page, locale, width) {
       await page.screenshot({ path: path.join(screenshots, 'companion-' + locale + '.png'), animations: 'disabled' });
     }
   }
+  // 每档尺寸核对插件卡和棋盘，收窄窗口后仍能看到整盘及重开按钮。
+  await nav('plugins');
+  const game = page.locator(`[data-plugin="${MATCH3_ID}"]`);
+  await game.waitFor();
+  if (await game.locator('.plug-install').count()) await game.locator('.plug-install').click();
+  await game.locator('.plug-play').waitFor();
+  await settled();
+  await audit(page, locale, width, 'Plugin catalog');
+  await game.locator('.plug-play').click();
+  await page.locator('#match3-board[aria-busy="false"]').waitFor();
+  await settled();
+  await audit(page, locale, width, 'Match 3');
+  assert.ok(await page.evaluate(() => {
+    const scroll = document.querySelector('#content-scroll').getBoundingClientRect();
+    return ['.match3-frame', '#match3-restart'].every(selector => {
+      const bounds = document.querySelector(selector).getBoundingClientRect();
+      return bounds.top >= scroll.top && bounds.bottom <= scroll.bottom + 1;
+    });
+  }), locale + ' ' + width + ' 棋盘及按钮应无需滚动即可使用');
+  // 六语用各自的提示长文本验证固定留白，并核对道具图标、页头总分及当前关卡进度的布局。
+  const { messages } = languageFor(locale).catalog;
+  const notice = messages['match3.passed'].replace('{0}', (6000000).toLocaleString(locale));
+  for (const stacked of width === 880 ? [false, true] : [false]) {
+    const layout = await page.evaluate(({ notice, stacked }) => {
+      const inner = document.querySelector('.content-inner');
+      const feedback = document.querySelector('#match3-feedback span');
+      // 控制内容区宽度触发堆叠，保留真实桌面窗口的最小尺寸。
+      if (stacked) inner.style.width = '445px';
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      try {
+        const before = rect('.match3-frame');
+        feedback.textContent = notice;
+        const frame = rect('.match3-frame');
+        const info = rect('.match3-info');
+        const message = rect('#match3-feedback span');
+        const level = rect('#match3-level');
+        const score = rect('#match3-score');
+        const header = rect('.page-header');
+        const progress = rect('#match3-progress');
+        const guide = [...document.querySelectorAll('.match3-guide-icon')].map(slot => {
+          const box = slot.getBoundingClientRect();
+          const image = slot.firstElementChild.getBoundingClientRect();
+          return { width: box.width, height: box.height, ratio: image.width / box.width,
+            center: (image.x + image.width / 2) - (box.x + box.width / 2),
+            label: slot.nextElementSibling.getBoundingClientRect().x };
+        });
+        return {
+          feedback: message.height > 0 && message.bottom <= frame.top && message.left >= frame.left &&
+            message.right <= frame.right && Math.abs(before.top - frame.top) < 1,
+          aligned: stacked ? info.top >= frame.bottom : Math.abs(frame.top - info.top) < 1,
+          overview: score.top >= header.top && score.bottom <= header.bottom && progress.top >= level.bottom,
+          guide: guide.every((slot, index) => Math.abs(slot.width - slot.height) < 1 &&
+            Math.abs(slot.width - guide[0].width) < 1 && Math.abs(slot.label - guide[0].label) < 1 &&
+            Math.abs(slot.center) < 1 && Math.abs(slot.ratio - [1, .91, .86][index]) < .01),
+        };
+      } finally {
+        feedback.textContent = '';
+        inner.style.removeProperty('width');
+      }
+    }, { notice, stacked });
+    assert.deepEqual(layout, { feedback: true, aligned: true, overview: true, guide: true }, locale + ' ' + width);
+  }
+  await page.locator('#match3-back').click();
+  await game.waitFor();
   await nav('changelog');
   await settled();
   await audit(page, locale, width, 'Changelog');

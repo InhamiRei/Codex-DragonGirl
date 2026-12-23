@@ -1,0 +1,208 @@
+{
+  "title": "龙娘消消乐自选音效",
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "archiveIndex": "https://github.com/Mcamento8/open-game-sfx-index",
+  "files": [
+    {
+      "file": "audio/select.wav",
+      "usage": "选择棋子",
+      "name": "细小轻响",
+      "sourceId": "fs-677861",
+      "author": "el_boss",
+      "sourcePack": "freesound",
+      "sourceFile": "677861_9129912-hq.mp3",
+      "sourceUrl": "https://freesound.org/people/el_boss/sounds/677861/",
+      "downloadUrl": "https://cdn.freesound.org/previews/677/677861_9129912-hq.mp3",
+      "sourceSha256": "d0fa17628c3039a90280e22e2c5b37f09e86df989f5992e52d0aa960f1e09b14",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 3.0103
+      },
+      "gain": 0.46,
+      "sha256": "dbb9df1167cf878917b86f9a180dc6fad5ebb8eab99e72fb3248563b44706f89"
+    },
+    {
+      "file": "audio/swap.wav",
+      "usage": "邻格交换",
+      "name": "短风划",
+      "sourceId": "oga-rpg-pack_RPG_Sound_Pack_battle_swing2",
+      "author": "artisticdude",
+      "sourcePack": "oga-rpg-pack",
+      "sourceFile": "swing2.wav",
+      "sourceUrl": "https://opengameart.org/content/rpg-sound-pack",
+      "downloadUrl": "https://raw.githubusercontent.com/Mcamento8/open-game-sfx-index/main/audio/oga-rpg-pack/RPG%20Sound%20Pack/battle/swing2.wav",
+      "sourceSha256": "2e4064e294d136e06c40cc562df969493907e6873f39895ca86b4a6b2e034c6e",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 0.74861
+      },
+      "gain": 0.48,
+      "sha256": "8928e2fef406e6080e8016ef91985b8cc02db56a0f38a394ec54697d6d0a240d"
+    },
+    {
+      "file": "audio/invalid.wav",
+      "usage": "无效交换回弹",
+      "name": "低音回弹",
+      "sourceId": "interface-sounds_error_008",
+      "author": "Kenney",
+      "sourcePack": "interface-sounds",
+      "sourceFile": "error_008.ogg",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Mcamento8/open-game-sfx-index/main/audio/interface-sounds/error_008.ogg",
+      "sourceSha256": "eba17ecb2a426bfd4a8a6acff5f8a86202b6424a77af0fd842e37809a1ab6d81",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 1.16823
+      },
+      "gain": 0.5,
+      "sha256": "6552ab98947d1c71191236733d43df7298a3229f411bc9cfa86c8711874c0c02"
+    },
+    {
+      "file": "audio/match.wav",
+      "usage": "普通消除与每一轮连续消除",
+      "name": "圆润泡泡",
+      "sourceId": "fs-683587",
+      "author": "YehawSnail",
+      "sourcePack": "freesound",
+      "sourceFile": "683587_12375565-hq.mp3",
+      "sourceUrl": "https://freesound.org/people/YehawSnail/sounds/683587/",
+      "downloadUrl": "https://cdn.freesound.org/previews/683/683587_12375565-hq.mp3",
+      "sourceSha256": "58c8e130acdd02d4e23b7fb8ea220813be04b635797ac118bcbeb0987f711873",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 1.56706
+      },
+      "gain": 0.95,
+      "sha256": "9d74c5ca4bc3a715a6beade44a3438f0d1823d6f6f0fe9edff36286ecdaa704f"
+    },
+    {
+      "file": "audio/drop.wav",
+      "usage": "棋子落定",
+      "name": "温润木粒",
+      "sourceId": "impact-sounds_impactWood_light_002",
+      "author": "Kenney",
+      "sourcePack": "impact-sounds",
+      "sourceFile": "impactWood_light_002.ogg",
+      "sourceUrl": "https://kenney.nl/assets/impact-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Mcamento8/open-game-sfx-index/main/audio/impact-sounds/impactWood_light_002.ogg",
+      "sourceSha256": "b183cf7a5bd783817e0e4b82af34ac6658fa1927049089dadc8b15c2ecc771dc",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 0.84228
+      },
+      "gain": 0.25,
+      "sha256": "0a5430f8403b135b6289000421ffac429a13f248b88fed66b3de145d8b4cce39"
+    },
+    {
+      "file": "audio/award.wav",
+      "usage": "生成道具",
+      "name": "温和奖励",
+      "sourceId": "interface-sounds_confirmation_001",
+      "author": "Kenney",
+      "sourcePack": "interface-sounds",
+      "sourceFile": "confirmation_001.ogg",
+      "sourceUrl": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://raw.githubusercontent.com/Mcamento8/open-game-sfx-index/main/audio/interface-sounds/confirmation_001.ogg",
+      "sourceSha256": "063564703b6094d70718a3e787a55cc9141611e4ecd6b6637f8828f79b4a8c3a",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 0.93632
+      },
+      "gain": 0.76,
+      "sha256": "8d9a872583ab4535894d22c977cdfffb251ca5c560b06e460186fdf4c2dd3a8a"
+    },
+    {
+      "file": "audio/breath.wav",
+      "usage": "龙息飞梭",
+      "name": "流星掠过",
+      "sourceId": "fs-877978",
+      "author": "Qvantor",
+      "sourcePack": "freesound",
+      "sourceFile": "877978_19512113-hq.mp3",
+      "sourceUrl": "https://freesound.org/people/Qvantor/sounds/877978/",
+      "downloadUrl": "https://cdn.freesound.org/previews/877/877978_19512113-hq.mp3",
+      "sourceSha256": "f53922a442064c409e7c944fb068c39168091e9fe1a49ec3302172c50a834236",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 1.06289
+      },
+      "gain": 0.76,
+      "sha256": "648107d76c04d8378cbd1410a1315f68f1c1cd6b4c650713bfbf2b650a8960be"
+    },
+    {
+      "file": "audio/blessing.wav",
+      "usage": "龙娘祝福",
+      "name": "梦幻星辉",
+      "sourceId": "fs-844398",
+      "author": "SkySpeira",
+      "sourcePack": "freesound",
+      "sourceFile": "844398_7155498-hq.mp3",
+      "sourceUrl": "https://freesound.org/people/SkySpeira/sounds/844398/",
+      "downloadUrl": "https://cdn.freesound.org/previews/844/844398_7155498-hq.mp3",
+      "sourceSha256": "b9c162464606ee6748b9116e7f0ac246a81ffa30e4312518b55c9c3c1743ac8e",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "截取短声并淡出尾音；原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 4.0
+      },
+      "gain": 0.82,
+      "sha256": "7bbdd339fc3e5f4ee8dead1df537da52cf518db302dc0b18981cc368e78a8c80"
+    },
+    {
+      "file": "audio/flame.wav",
+      "usage": "龙焰徽章",
+      "name": "卡通爆破",
+      "sourceId": "fs-792520",
+      "author": "modusmogulus",
+      "sourcePack": "freesound",
+      "sourceFile": "792520_15956618-hq.mp3",
+      "sourceUrl": "https://freesound.org/people/modusmogulus/sounds/792520/",
+      "downloadUrl": "https://cdn.freesound.org/previews/792/792520_15956618-hq.mp3",
+      "sourceSha256": "fee0bbdf6a38c60a840a06f2344589f2efb640fe3ab6d5f86bf000a7d8535f00",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 0.64346
+      },
+      "gain": 1.0,
+      "sha256": "e14cc24ff7fdfd3f9fff4bc1ffad7e924f0fb06b1fb9863a773e22e7c9508580"
+    },
+    {
+      "file": "audio/level.wav",
+      "usage": "关卡通过",
+      "name": "关卡胜利",
+      "sourceId": "fs-258142",
+      "author": "Tuudurt",
+      "sourcePack": "freesound",
+      "sourceFile": "258142_4631294-hq.mp3",
+      "sourceUrl": "https://freesound.org/people/Tuudurt/sounds/258142/",
+      "downloadUrl": "https://cdn.freesound.org/previews/258/258142_4631294-hq.mp3",
+      "sourceSha256": "f387a7835a7c644ea976b5dbda90c51f8abf4abdcff5d3bbbb50503aafa00090",
+      "license": "CC0-1.0",
+      "processing": {
+        "format": "PCM WAV 16-bit, 44.1 kHz, stereo",
+        "edit": "原声解码、裁去多余静音、匹配音量",
+        "gainApplied": 1.82026
+      },
+      "gain": 0.84,
+      "sha256": "af58d7d8176b0ab803f25c9257ee4e77380a1b88328c03f365832122d7cb0727"
+    }
+  ]
+}

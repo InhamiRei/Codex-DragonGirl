@@ -5,7 +5,7 @@ import { fromBufferPromise } from 'yauzl';
 import { isDragonFace } from '../shared/expression.js';
 import { STABLE_VERSION } from '../shared/releases.js';
 import { t } from '../shared/i18n.js';
-import { pluginSettings } from '../shared/plugins.js';
+import { MATCH3_ID, pluginSettings } from '../shared/plugins.js';
 
 const MB = 1024 * 1024;
 const MAX_PACKAGE = 12 * MB,
@@ -14,6 +14,8 @@ const MAX_PACKAGE = 12 * MB,
 const image = /\.(png|webp)$/i,
   sound = /\.(wav|mp3)$/i;
 export const WATER_ID = 'official.water';
+// 官方标识与应用内置目录一一对应，来源由宿主指定。
+export const OFFICIAL_PLUGINS = Object.freeze({ [WATER_ID]: 'water', [MATCH3_ID]: 'match3' });
 
 // 错误保留字段路径，作者能定位到有问题的规则。
 function check(ok, field) {
@@ -104,7 +106,7 @@ export async function readPluginZip(file) {
 }
 
 // 官方插件和安装副本也须通过相同的内容校验，禁止跟随磁盘符号链接。
-export async function readPluginFolder(root, official = false, installed = false) {
+export async function readPluginFolder(root, officialId, installed = false) {
   const files = new Map();
   let total = 0;
   for (const name of await fs.readdir(root, { withFileTypes: true })) {
@@ -121,7 +123,7 @@ export async function readPluginFolder(root, official = false, installed = false
       files.set(item, await fs.readFile(file));
     }
   }
-  return parsePlugin(files, official, installed);
+  return parsePlugin(files, officialId, installed);
 }
 
 // 在交给图像解码器之前检查静态图的像素上限，拒绝动画容器。
@@ -272,17 +274,19 @@ function removeLegacyBubbleMedia(manifest, spec, assets) {
 }
 
 // 共享清单与规则解析器只生成数据模型；新导入的插件只能使用纯文本气泡。
-export function parsePlugin(files, official = false, installed = false) {
+export function parsePlugin(files, officialId, installed = false) {
   const manifest = json(files, 'manifest.json'),
     spec = json(files, 'rules.json');
   fields(manifest, 'schemaVersion id name author version description icon unit settings', 'manifest');
   const { id, name, author, version, description, unit, settings = {} } = manifest;
   check(manifest.schemaVersion === 1, 'schemaVersion');
+  // ZIP 解析不传官方标识，整个 official.* 命名空间保留给宿主。
+  const official = officialId !== undefined;
   check(
     typeof id === 'string' &&
       /^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/.test(id) &&
       id.length <= 80 &&
-      (official ? id === WATER_ID : !id.startsWith('official.')),
+      (official ? Object.hasOwn(OFFICIAL_PLUGINS, officialId) && id === officialId : !id.startsWith('official.')),
     'id'
   );
   check(typeof version === 'string' && STABLE_VERSION.test(version) && version.length <= 30, 'version');

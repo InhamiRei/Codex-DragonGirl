@@ -20,7 +20,9 @@ DragonGirl is a desktop companion and a **dashboard for Codex quotas and local u
 
 ## Features
 
-- **Plugins** support offline installation and local ZIP imports. Install Water break under Plugins, set hours and serving size, then log drinks from the thought bubble above the companion or from its menu. Plugin reminders can appear alongside system bubbles. History lets you review estimated intake, edit entry times and amounts, delete entries, and add missing drinks. Disabling keeps data. Confirming uninstall deletes the plugin's local records and preferences.
+- **Plugins** support offline installation and local ZIP imports. Install Water break under Plugins, set hours and serving size, then log drinks from the thought bubble above the companion or from its menu. Plugin reminders can appear alongside system bubbles. History lets you review estimated intake, edit entry times and amounts, delete entries, and add missing drinks. Disabling keeps your data. When uninstalling, choose whether to keep it for a future install or delete it permanently.
+- **DragonGirl Match 3** is an optional official plugin. Install it from **Plugins** and choose **Start game** on its card. Drag or select adjacent gems on the 8×8 board and use power-ups to clear levels offline. Your game saves automatically when you play. Replaying a level keeps your level number and total score. With Boss mode enabled, press `Esc` to hide the board and mute game sounds. Press it again to resume.
+- **Composer Tokens** are off by default. On macOS and Windows, enable **Show Tokens in the composer** under **System Settings → Appearance** and save. The overlay shows this turn’s usage and the cache hit rate for the current local conversation. DragonGirl locates the composer by analyzing the bottom of the Codex window locally. It never saves or uploads frames and stops capture when you leave the local conversation. macOS requires Screen Recording permission.
 - **Create a plugin** with the [example](examples/plugins/eye-break), [format reference](docs/plugins/README.en.md) and [AI authoring guide](docs/plugins/AI.en.md). Plugins use declared rules and local media. The app does not execute third-party scripts.
 
 - **Desktop companion.** Drag, snap, resize, or flip the character. Transparent areas let clicks pass through. Import a custom character image or tap the built-in companions to interact. In **System Settings**, find **Snap to edges** under **Appearance** and **Show bubble on click** under **Bubble**. Turning off **Show bubble on click** also hides task and quota alert bubbles. Changing either switch applies it to all instances, including those you open later.
@@ -187,6 +189,9 @@ npm start
 node scripts/fetch-reference-audio.mjs
 npm run check
 npm test
+npm run test:match3
+# Composer test on macOS and Windows. The test app needs Screen Recording permission on macOS.
+npm run test:composer
 npm run verify:project
 ```
 

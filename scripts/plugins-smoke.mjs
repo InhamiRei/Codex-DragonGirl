@@ -1,5 +1,7 @@
 import { pluginZip, communityFiles } from '../tests/fixtures/plugin-zip.js';
-import { readPluginFolder } from '../src/core/plugin-package.js';
+import { WATER_ID, readPluginFolder } from '../src/core/plugin-package.js';
+import { MATCH3_ID } from '../src/shared/plugins.js';
+import { newGame } from '../src/shared/match3.js';
 import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -19,6 +21,7 @@ const env = {
   DRAGONGIRL_DATA_DIR: data,
   DRAGONGIRL_FIXTURE_HOME: user,
 };
+delete env.ELECTRON_RUN_AS_NODE;
 const errors = [];
 let application, page;
 
@@ -57,9 +60,63 @@ async function chooseZip(files) {
   await page.locator('#plugin-import').click();
 }
 
+// 从相同目录安装官方游戏，停用可续玩，确认卸载后旧档只迁移一次。
+async function match3() {
+  const card = page.locator(`[data-plugin="${MATCH3_ID}"]`);
+  const source = path.join(data, 'match3.json');
+  const saved = { ...newGame(), score: 730 };
+  await fs.writeFile(source, JSON.stringify(saved));
+  await card.locator('.plug-icon img').evaluate((image) => image.decode());
+  assert.equal(await card.locator('.plug-title h2').textContent(), '龙娘消消乐');
+  assert.equal(await card.locator('.plug-play').count(), 0);
+  assert.equal(await page.locator('.main-nav [data-tab="match3"]').count(), 0);
+  await card.locator('.plug-install').click();
+  await card.locator('.plug-play').filter({ hasText: '开始游戏' }).waitFor();
+  assert.equal(await card.locator('.switch').isChecked(), true);
+  await fs.access(source);
+  // 从真实管理页 IPC 拿到当前会话编号，停用后同一编号应拒绝全部游戏命令。
+  const session = await page.evaluate(async (id) => {
+    const list = await window.dragonGirl.command('plugins', { action: 'list' });
+    return list.items.find(({ manifest }) => manifest.id === id).match3.session;
+  }, MATCH3_ID);
+  await card.locator('.plug-play').click();
+  await page.locator('#match3-board[aria-busy="false"]').waitFor();
+  assert.equal(await page.locator('#match3-score').textContent(), '730');
+  await assert.rejects(fs.access(source), { code: 'ENOENT' });
+  await page.locator('#match3-back').click();
+  await card.locator('.plug-play').filter({ hasText: '继续游戏' }).waitFor();
+  await card.locator('.switch').uncheck();
+  await card.locator('.plug-play:disabled').waitFor();
+  for (const action of ['match3-open', 'match3-move', 'match3-restart']) {
+    await assert.rejects(page.evaluate((value) => window.dragonGirl.command('plugins', value),
+      { action, id: MATCH3_ID, session }), /消消乐/);
+  }
+  await card.locator('.switch').check();
+  await card.locator('.plug-play').click();
+  await page.locator('#match3-board[aria-busy="false"]').waitFor();
+  assert.equal(await page.locator('#match3-score').textContent(), '730');
+  await page.locator('#match3-back').click();
+  await card.locator('.plug-remove').click();
+  // 保留和删除是两个独立操作，默认焦点停在取消，错误占位不能当作卸载说明。
+  const dialog = page.locator('.plug-dialog[open]');
+  assert.match(await dialog.locator('p:not(.plug-error)').textContent(), /保留棋局.*永久清除/);
+  assert.equal(await dialog.locator('button:focus').textContent(), '取消');
+  assert.equal(await dialog.locator('.plug-keep-data').textContent(), '保留数据并卸载');
+  assert.equal(await dialog.locator('.plug-delete-data').textContent(), '删除数据并卸载');
+  await dialog.locator('.plug-delete-data').click();
+  await card.locator('.plug-install').click();
+  await card.locator('.plug-play').filter({ hasText: '开始游戏' }).click();
+  await page.locator('#match3-board[aria-busy="false"]').waitFor();
+  assert.equal(await page.locator('#match3-score').textContent(), '0');
+  await page.locator('#match3-back').click();
+  await card.locator('.plug-remove').click();
+  await dialog.locator('.plug-delete-data').click();
+  await card.locator('.plug-install').waitFor();
+}
+
 // 使用新标识验证社区包的取消、安装、升级和回滚。
 async function community() {
-  const pkg = await readPluginFolder(path.join(root, 'assets/plugins/water'), true);
+  const pkg = await readPluginFolder(path.join(root, 'assets/plugins/water'), WATER_ID);
   const v1 = communityFiles(pkg);
   const initialManifest = JSON.parse(v1.get('manifest.json'));
   Object.assign(initialManifest.settings, {
@@ -151,8 +208,20 @@ async function community() {
   await chooseZip(withImage);
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('.image'));
   assert.match(await card.innerText(), /v2.0.0/);
+  // 社区包保留数据后重装同版本，预览要提示来源，旧记录和兼容设置要同时恢复。
   await card.locator('.plug-remove').click();
-  await page.locator('.plug-dialog .confirm').click();
+  await page.locator('.plug-dialog .plug-keep-data').click();
+  await card.waitFor({ state: 'detached' });
+  await chooseZip(v2);
+  assert.match(await page.locator('.plug-preview .index-state').innerText(), /数据已保留/);
+  await page.locator('.plug-accept').click();
+  await card.locator('.plug-detail').click();
+  assert.match(await page.locator('.plug-summary').innerText(), /250 mL/);
+  await page.locator('.plug-config').click();
+  assert.equal(await page.inputValue('#plug-field-interval'), '60');
+  await page.locator('.plug-back').click();
+  await card.locator('.plug-remove').click();
+  await page.locator('.plug-dialog .plug-delete-data').click();
   await card.waitFor({ state: 'detached' });
 }
 
@@ -190,8 +259,8 @@ try {
   await extra.locator('.plug-remove').click();
   await page.locator('.plug-dialog .confirm').click();
   await extra.waitFor({ state: 'detached' });
-  await page.locator('.plug-install').click();
   const water = page.locator('[data-plugin="official.water"]');
+  await water.locator('.plug-install').click();
   await water.locator('.plug-detail').waitFor();
   assert.equal(await water.locator('.plug-summary').count(), 0);
   assert.doesNotMatch(await water.innerText(), /Codex DragonGirl/);
@@ -437,7 +506,9 @@ try {
   await page.waitForFunction(() => document.querySelector('#plugins .plug-enable .switch')?.checked === false);
   await page.locator('.plug-remove').click();
   await page.locator('.plug-dialog .confirm').click();
-  await page.locator('.plug-install').waitFor();
+  // 应用已重启，使用新管理窗口里的喝水插件卡片。
+  await page.locator(`[data-plugin="${WATER_ID}"] .plug-install`).waitFor();
+  await match3();
   await community();
   assert.deepEqual(errors, []);
   console.log('插件桌面检查通过', executablePath ?? '源码');

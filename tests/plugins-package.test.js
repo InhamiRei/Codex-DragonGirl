@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveFiles, parsePlugin, readPluginFolder } from '../src/core/plugin-package.js';
+import { OFFICIAL_PLUGINS, WATER_ID, archiveFiles, parsePlugin, readPluginFolder } from '../src/core/plugin-package.js';
 import { pluginZip, communityFiles } from './fixtures/plugin-zip.js';
-import { pluginMessage, pluginSettings, pluginText } from '../src/shared/plugins.js';
+import { MATCH3_ID, pluginMessage, pluginSettings, pluginText } from '../src/shared/plugins.js';
 
-const water = await readPluginFolder('assets/plugins/water', true);
+const water = await readPluginFolder('assets/plugins/water', WATER_ID);
 const files = communityFiles(water);
 
 // 确认内容与外层目录名无关，官方来源由主程序决定。
@@ -16,6 +16,31 @@ test('官方目录和社区 ZIP 使用同一格式、素材和默认选项', asy
     assert.deepEqual(result.files, files);
   }
   assert.throws(() => parsePlugin(water.files));
+});
+
+// 每个官方目录必须与白名单中的标识匹配，社区 ZIP 无法声明宿主入口。
+test('官方包按标识逐项验证，社区不能冒用官方标识或宿主字段', async () => {
+  assert.deepEqual(OFFICIAL_PLUGINS, { [WATER_ID]: 'water', [MATCH3_ID]: 'match3' });
+  const folder = 'assets/plugins/match3';
+  const game = await readPluginFolder(folder, MATCH3_ID);
+  assert.equal(game.official, true);
+  assert.deepEqual(game.spec.rules, []);
+  assert.deepEqual(game.assets, ['assets/dragon.webp']);
+  await assert.rejects(readPluginFolder(folder, WATER_ID));
+  assert.throws(() => parsePlugin(water.files, MATCH3_ID));
+  for (const pkg of [water, game]) {
+    const archive = await archiveFiles(pluginZip(pkg.files));
+    assert.throws(() => parsePlugin(archive));
+  }
+  const community = new Map(game.files);
+  const manifest = { ...game.manifest, id: 'official.other' };
+  community.set('manifest.json', Buffer.from(JSON.stringify(manifest)));
+  assert.throws(() => parsePlugin(community));
+  assert.throws(() => parsePlugin(community, manifest.id));
+  manifest.id = 'community.match3';
+  manifest.host = MATCH3_ID;
+  community.set('manifest.json', Buffer.from(JSON.stringify(manifest)));
+  assert.throws(() => parsePlugin(community));
 });
 
 // 未声明文件、危险路径、重复文件、异常大小和越权动作须在安装前失败。
@@ -96,7 +121,7 @@ test('兼容已有配图插件的历史安装副本', () => {
   old.set('manifest.json', Buffer.from(JSON.stringify(manifest)));
   old.set('rules.json', Buffer.from(JSON.stringify(spec)));
   assert.throws(() => parsePlugin(old));
-  const installed = parsePlugin(old, false, true);
+  const installed = parsePlugin(old, undefined, true);
   assert.equal(installed.manifest.settings.image, undefined);
   assert.deepEqual(installed.spec, water.spec);
   assert.deepEqual(installed.defaults, water.defaults);

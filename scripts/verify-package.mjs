@@ -26,11 +26,11 @@ const archiveChecks = [
   '应用和两个原生组件包含 ARM64',
 ];
 
-// 只有完整验收才启动原生窗口和输入测试，保留原有的顺序与隔离用户目录。
+// 完整验收从解包成品启动原生窗口，插件与棋盘测试使用各自的隔离用户目录。
 function verifyDesktop(exe) {
   const env = { ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe };
   for (const script of [
-    'plugins-smoke.mjs', 'app-smoke.mjs', 'account-activity-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
+    'plugins-smoke.mjs', 'match3-smoke.mjs', 'app-smoke.mjs', 'account-activity-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
     'update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs',
     'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs', 'account-tests-smoke.mjs',
     'performance-smoke.mjs', 'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs',
@@ -41,6 +41,7 @@ function verifyDesktop(exe) {
   return [
     '脱离工程目录启动',
     '官方插件安装、打卡、统计及社区 ZIP 离线预览和更新',
+    '官方消消乐素材、旧档迁移、离线游玩与卸载重装',
     '主题切换、保存重启和 macOS 原生按钮安全区',
     '五实例完整界面测试',
     '本机累计、独立官方日用量、账户切换与热力图和折线图',

@@ -8,7 +8,7 @@ const hook = registerHooks({
   // 仅拦截原生 Electron 模块，其余项目依赖仍按真实源码加载。
   resolve(specifier, context, nextResolve) {
     if (specifier === 'electron') return {
-      url: 'data:text/javascript,export const BrowserWindow={},Menu={},Tray={},nativeImage={},ipcMain={},screen={},powerMonitor={},globalShortcut={},app={},dialog={},Notification={},nativeTheme={},shell={};',
+      url: 'data:text/javascript,export const BrowserWindow={},Menu={},Tray={},nativeImage={},ipcMain={},screen={},powerMonitor={},globalShortcut={},app={},dialog={},Notification={},nativeTheme={},shell={},systemPreferences={};',
       shortCircuit: true,
     };
     return nextResolve(specifier, context);

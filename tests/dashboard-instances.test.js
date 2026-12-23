@@ -9,7 +9,7 @@ import { normalizeSettings, SettingsStore } from '../src/core/settings.js';
 // 只替换原生窗口和选目录对话框。保留实际命令、配置写入队列和多实例同步。
 const electron = 'data:text/javascript,' + encodeURIComponent(
   'export const dialog = {}, app = {}, Menu = {}, Tray = {}, globalShortcut = {}, screen = {}, powerMonitor = {}, ' +
-  'BrowserWindow = {}, ipcMain = {}, nativeImage = {}, nativeTheme = {}, Notification = {}, shell = {};',
+  'BrowserWindow = {}, ipcMain = {}, nativeImage = {}, nativeTheme = {}, Notification = {}, shell = {}, systemPreferences = {};',
 );
 const hook = registerHooks({
   // 仅让应用模块改用内存中的 Electron 替身。

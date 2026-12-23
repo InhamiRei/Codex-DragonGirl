@@ -422,6 +422,19 @@ test('请求记录去重，混合格式不丢旧用量', async (t) => {
   assert.equal(ledger.report().total, 140);
 });
 
+// 时间索引两侧都使用开区间，恰好相隔一秒的独立请求不能被当作重复快照。
+test('请求与快照仅在时间差小于一秒且计数相符时去重', async t => {
+  const { ledger } = await fixture(t);
+  for (const offset of [-1000, -999, 0, 999, 1000]) {
+    const thread = 'time-' + offset;
+    for (const [kind, time] of [['request', 5000 + offset], ['delta', 5000]]) {
+      ledger.insert.run(thread + kind, 'home', 'account', thread, '', 'turn', time, 'model', 'default', '', '',
+        kind, 100, 50, 0, 20, 0, 120);
+    }
+    assert.equal(ledger.rows({ thread }).length, Math.abs(offset) < 1000 ? 1 : 2);
+  }
+});
+
 // 交叉验证普通请求与完整请求在有无账号标识时的去重范围。
 test('无账号标识时请求只覆盖本目录的累计快照，同一已知账号仍跨目录去重', async (t) => {
   const { dir, ledger } = await fixture(t);

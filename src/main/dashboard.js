@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS, isQuiet, normalizeSettings } from '../core/settings.j
 import { LINUX_APP_ICON } from '../core/platform.js';
 import { completionBubble, planLabel, instanceLabel, quotaAvailableWindows, quotaDisplayWindows, windowLabel } from '../shared/presentation.js';
 import { Companion, companionAppearance } from './companion.js';
+import { ComposerOverlay } from './composer-overlay.js';
 import { followWindowFrame, followProcess } from '../shared/follow-window.js';
 import { clamp } from '../shared/geometry.js';
 import { COMPANION_SWITCHES } from '../shared/state.js';
@@ -95,8 +96,12 @@ export class Dashboard {
     // 独立推送更新进度，关闭面板时由主进程继续管理下载。
     updates?.on('change', (state) => this.sendUpdateState(state));
     this.pets = new Map();
+    this.composerOverlay = new ComposerOverlay(monitor, status => {
+      if (this.window && !this.window.isDestroyed()) this.window.webContents.send('dg:composer-status', status);
+    });
     // 插件独立于管理窗口实例，整个进程只创建一份。
-    this.plugins = new PluginManager(this,path.join(ROOT,'assets/plugins/water'));
+    // 官方目录下的包由插件管理器按固定白名单加载。
+    this.plugins = new PluginManager(this, path.join(ROOT, 'assets/plugins'));
     this.pendingFollowOffsets = new Map();
     this.assetDirectory = path.join(monitor.directory, 'assets');
     this.bundledAudioDirectory = path.join(ROOT, 'assets/audio');
@@ -162,27 +167,30 @@ export class Dashboard {
       if (this.window && !this.window.isDestroyed()) this.window.webContents.send('dg:locale', language);
       this.resets?.setLocale(language.locale);
       for (const pet of [this.primary, ...this.pets.values()]) pet.updateLanguage(language);
+      this.composerOverlay.layout();
     });
     monitor.on('update', (snapshot) => {
       // 数据刷新通常不改变外观，只有已保存的主题变化时才读取原生窗口底色。
       const themeChanged = this.latest?.settings.dashboardTheme !== snapshot.settings.dashboardTheme;
       this.latest = snapshot;
       this.plugins.sync(snapshot.settings);
+      this.composerOverlay.sync();
       if (this.window && !this.window.isDestroyed()) {
         if (themeChanged) this.syncWindowBackground();
         this.window.webContents.send('dg:monitor', snapshot);
       }
       void this.updatePets().catch((error) => console.error('同步角色失败：', error.message));
     });
-    monitor.on('windows', () => this.follow());
+    monitor.on('windows', () => { this.follow(); this.composerOverlay.sync(); });
     // 休眠后的任务日志补查独立于账本，退出时移除监听。
     this.onResume = () => {
       this.plugins.resume();
+      this.composerOverlay.resume();
       monitor.apiUsage?.resume();
       monitor.reconcileTaskLogs();
       this.resets?.schedule();
     };
-    this.onSuspend = () => this.plugins.pause();
+    this.onSuspend = () => { this.plugins.pause(); this.composerOverlay.suspend(); };
     powerMonitor.on('suspend', this.onSuspend);
     powerMonitor.on('resume', this.onResume);
     // 规则只消费监控器已核验的额度变化。
@@ -807,6 +815,7 @@ export class Dashboard {
     // 界面版本来自当前运行的应用元数据，发行升级后无需再手动修改页面文案。
     if (command === 'snapshot') return {
       ...this.monitor.snapshot(),
+      composerStatus: this.composerOverlay.status,
       appearance: this.primary.state,
       appVersion: app.getVersion(),
       dashboardVisible: !!this.window?.isVisible() && !this.window.isMinimized(),
@@ -827,7 +836,10 @@ export class Dashboard {
       this.monitor.requestPermission();
       return true;
     }
+    // 输入栏录屏权限有独立的授权入口，与原生窗口跟随权限区别判断。
+    if (command === 'composer-permission') return this.composerOverlay.requestPermission();
     if (command === 'settings' || command === 'replace-settings') {
+      const wasComposerEnabled = this.monitor.settings.showComposerUsage;
       // 普通表单保留最新的拖动位置和桌宠外观，避免旧草稿覆盖刚应用的装备。
       const persist = (settings) => this.monitor.saveSettings(command === 'replace-settings'
         ? settings : (current) => ({
@@ -843,9 +855,13 @@ export class Dashboard {
             dragonEyeId: current.dragonEyeId,
             dragonEyeColor: current.dragonEyeColor,
           }));
-      return this.startup
+      const saved = await (this.startup
         ? this.startup.save(value, persist)
-        : persist(value);
+        : persist(value));
+      // 用户首次保存开启时主动引导授权，后台刷新和重新启动不反复打开系统设置。
+      if (!wasComposerEnabled && saved.showComposerUsage && this.composerOverlay.capturePermission() !== 'granted')
+        void this.composerOverlay.requestPermission().catch(error => console.warn('打开输入栏录屏权限失败：', error.message));
+      return saved;
     }
     if (command === 'appearance') {
       // 切换多开模式可能正在加载附属角色，等各自的偏好读完再应用本次改动。
@@ -994,6 +1010,7 @@ export class Dashboard {
   // 退出前关闭所有附属角色，取消后台窗口资源。
   async stop() {
     this.stopping = true;
+    await this.composerOverlay.stop().catch(error => console.error('关闭输入栏统计失败：', error.message));
     powerMonitor.removeListener('suspend',this.onSuspend);
     await this.plugins.stop();
     await this.resets?.stop();

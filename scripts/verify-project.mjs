@@ -25,8 +25,8 @@ else suite.push(
     .map((name) => [name, [`scripts/${name}.mjs`]]),
 );
 
-// 统一启动监控和隔离桌宠，覆盖插件、不落盘预览与安装生命周期。
-suite.push(['plugins',['scripts/plugins-smoke.mjs']]);
+// 在隔离用户目录验收插件安装和预览，以及消消乐的输入、迁移和续玩。
+suite.push(['plugins', ['scripts/plugins-smoke.mjs']], ['match3', ['scripts/match3-smoke.mjs']]);
 // 五种 API 来源都在测试目录使用模拟数据，涵盖 Linux 和 Windows 的管理窗口。
 suite.push(['api-usage', ['scripts/app-smoke.mjs', '--api-sources-only']]);
 // 官方账户活动使用隔离账户和日记录，核对日期缺口、零值、自动补缺和两种图表。

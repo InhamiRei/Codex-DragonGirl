@@ -6,6 +6,8 @@ import fs from 'node:fs/promises';
 import { PluginManager } from '../src/main/plugins.js';
 import { matchesRule } from '../src/core/plugin-rules.js';
 import { parsePlugin, WATER_ID } from '../src/core/plugin-package.js';
+import { MATCH3_ID } from '../src/shared/plugins.js';
+import { findMove, newGame, ROW, validGame } from '../src/shared/match3.js';
 
 // 模拟可观测的展现与菜单，核心运行逻辑、设置和记录使用正式实现。
 function companion(id) {
@@ -37,7 +39,7 @@ function companion(id) {
 }
 
 // 每个用例独立存盘，不接触真实账号、日志或托盘。
-async function fixture(t) {
+async function fixture(t, installWater = true) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-actions-'));
   const host = {
     primary: companion('a'),
@@ -45,16 +47,261 @@ async function fixture(t) {
     monitor: { directory, settings: { timezone: 'UTC' } },
     notifyPlugin() {},
   };
-  const plugins = new PluginManager(host, 'assets/plugins/water');
+  const plugins = new PluginManager(host, 'assets/plugins');
   t.after(async () => {
     await plugins.stop();
     await fs.rm(directory, { recursive: true, force: true });
   });
   await plugins.start();
-  await plugins.command('install', { id: WATER_ID });
+  if (installWater) await plugins.command('install', { id: WATER_ID });
   const item = plugins.store.items.get(WATER_ID);
   return { plugins, host, item };
 }
+
+// 记录卡与游戏卡同属官方目录，只有当前启用的游戏实例拥有宿主会话。
+test('两个官方包可选安装，封面与游戏权限随安装实例生效', async (t) => {
+  const { plugins } = await fixture(t, false);
+  const available = plugins.list().items;
+  assert.deepEqual(available.map(({ manifest }) => manifest.id), [WATER_ID, MATCH3_ID]);
+  for (const item of available) {
+    assert.equal(item.official, true);
+    assert.equal(item.installed, false);
+    assert.ok(Buffer.isBuffer(plugins.resource(item.icon)));
+  }
+  await assert.rejects(plugins.command('match3-open', { id: MATCH3_ID }));
+  await plugins.command('install', { id: WATER_ID });
+  assert.equal(plugins.resource(available[0].icon), null);
+  const list = await plugins.command('install', { id: MATCH3_ID });
+  const game = list.items.find(({ manifest }) => manifest.id === MATCH3_ID);
+  assert.equal(list.items.length, 2);
+  assert.equal(game.match3.saved, false);
+  assert.ok(game.match3.session);
+  assert.ok(plugins.resource(game.icon).equals(plugins.store.official.get(MATCH3_ID).files.get(game.manifest.icon)));
+  assert.equal(plugins.resource(available[1].icon), null);
+  const community = await plugins.store.install(sample('community.match3', []), true);
+  assert.equal(plugins.describe(community.pkg, community).match3, undefined);
+  for (const id of [WATER_ID, 'community.match3']) {
+    await assert.rejects(plugins.command('match3-open', { id, session: game.match3.session }));
+  }
+  await plugins.command('remove', { id: MATCH3_ID });
+  assert.equal(plugins.resource(game.icon), null);
+});
+
+// 同一队列决定交换和启停的顺序，棋盘编号防止两个请求用同一局面重复交换。
+test('独立旧档一次迁移，重复操作、停用和卸载重装保持安装隔离', async (t) => {
+  const { plugins, host } = await fixture(t, false);
+  const id = MATCH3_ID;
+  const source = path.join(host.monitor.directory, 'match3.json');
+  const saved = { ...newGame(), score: 460 };
+  await fs.writeFile(source, JSON.stringify(saved));
+  await plugins.command('install', { id });
+  const item = plugins.store.items.get(id);
+  const file = path.join(item.folder, 'match3.json');
+  await fs.access(source);
+  await assert.rejects(fs.access(file), { code: 'ENOENT' });
+  const access = { id, session: plugins.describe(item.pkg, item).match3.session };
+  await assert.rejects(plugins.command('match3-restart', access));
+  const opened = await plugins.command('match3-open', access);
+  assert.deepEqual(opened.game, saved);
+  assert.equal(opened.bossMode, true);
+  assert.equal(plugins.describe(item.pkg, item).match3.saved, true);
+  await assert.rejects(fs.access(source), { code: 'ENOENT' });
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), saved);
+  await assert.rejects(fs.access(path.join(item.folder, item.state.release, 'match3.json')), { code: 'ENOENT' });
+  const [first, second] = findMove(saved.board);
+  const input = { ...access, revision: opened.revision, first, second };
+  const move = plugins.command('match3-move', input);
+  const duplicate = plugins.command('match3-move', input);
+  const disable = plugins.command('toggle', { id, enabled: false });
+  const rejected = assert.rejects(plugins.command('match3-move', input));
+  const [moved, repeated] = await Promise.all([move, duplicate, disable, rejected]);
+  assert.ok(moved.game.score > saved.score);
+  assert.equal(repeated.refreshed, true);
+  assert.deepEqual(repeated.game, moved.game);
+  for (const action of ['match3-open', 'match3-move', 'match3-restart']) {
+    await assert.rejects(plugins.command(action, input));
+  }
+  await plugins.command('toggle', { id, enabled: true });
+  const enabled = { id, session: plugins.describe(item.pkg, item).match3.session };
+  assert.notEqual(enabled.session, access.session);
+  await assert.rejects(plugins.command('match3-open', access));
+  assert.deepEqual((await plugins.command('match3-open', enabled)).game, moved.game);
+  await plugins.command('remove', { id });
+  await plugins.command('install', { id });
+  const reinstalled = plugins.store.items.get(id);
+  assert.notEqual(reinstalled.folder, item.folder);
+  await assert.rejects(fs.access(item.folder), { code: 'ENOENT' });
+  await assert.rejects(plugins.command('match3-open', enabled));
+  const fresh = await plugins.command('match3-open', { id, session: plugins.describe(reinstalled.pkg, reinstalled).match3.session });
+  assert.equal(fresh.game.score, 0);
+  assert.ok(validGame(fresh.game));
+});
+
+// 旧版格式写入失败时保留原件，有现成的实例存档时不移动独立版存档。
+test('旧档转换可重试，并且只在安装实例缺少棋局时接管旧档', async (t) => {
+  const { plugins, host } = await fixture(t, false);
+  const id = MATCH3_ID;
+  const source = path.join(host.monitor.directory, 'match3.json');
+  const board = Array.from({ length: 64 }, (_, index) => (Math.floor(index / 8) * 2 + index % 8) % 6);
+  board[0] = 11;
+  const legacy = JSON.stringify({ version: 1, board, score: 1110 });
+  await fs.writeFile(source, legacy);
+  await plugins.command('install', { id });
+  const item = plugins.store.items.get(id);
+  const file = path.join(item.folder, 'match3.json');
+  const access = { id, session: plugins.describe(item.pkg, item).match3.session };
+  const rename = fs.rename;
+  const stub = t.mock.method(fs, 'rename', async (from, to) => {
+    if (from === file + '.tmp' && to === file) throw Error('无法提交棋局');
+    return rename(from, to);
+  });
+  await assert.rejects(plugins.command('match3-open', access), /无法提交棋局/);
+  assert.equal(await fs.readFile(source, 'utf8'), legacy);
+  await assert.rejects(fs.access(file), { code: 'ENOENT' });
+  stub.mock.restore();
+  const result = await plugins.command('match3-open', access);
+  assert.equal(result.game.score, 1110);
+  assert.equal(result.game.board[0], ROW);
+  assert.ok(validGame(result.game));
+  await fs.writeFile(source, legacy);
+  await plugins.stop();
+  const restarted = new PluginManager(host, 'assets/plugins');
+  t.after(() => restarted.stop());
+  await restarted.start();
+  const restored = restarted.store.items.get(id);
+  const reopened = await restarted.command('match3-open', { id, session: restarted.describe(restored.pkg, restored).match3.session });
+  assert.deepEqual(reopened.game, result.game);
+  assert.equal(await fs.readFile(source, 'utf8'), legacy);
+});
+
+// 退出等待已排队的写入，官方包更新保留安装编号和停用前的棋局。
+test('退出等待交换写入并在官方游戏包升级后恢复同一存档', async (t) => {
+  const { plugins, host } = await fixture(t, false);
+  const id = MATCH3_ID;
+  await plugins.command('install', { id });
+  const item = plugins.store.items.get(id);
+  const access = { id, session: plugins.describe(item.pkg, item).match3.session };
+  const opened = await plugins.command('match3-open', access);
+  assert.equal(opened.bossMode, true);
+  assert.deepEqual(await plugins.command('match3-boss-mode', { ...access, enabled: false }), { enabled: false });
+  const [first, second] = findMove(opened.game.board);
+  const move = plugins.command('match3-move', { ...access, revision: opened.revision, first, second });
+  const disable = plugins.command('toggle', { id, enabled: false });
+  const [moved] = await Promise.all([move, disable, plugins.stop()]);
+  assert.ok(moved.game.score > 0);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(item.folder, 'match3.json'), 'utf8')), moved.game);
+  const bundle = path.join(host.monitor.directory, 'bundled');
+  await fs.cp('assets/plugins', bundle, { recursive: true });
+  const manifest = { ...item.pkg.manifest, version: '2.0.0' };
+  await fs.writeFile(path.join(bundle, 'match3/manifest.json'), JSON.stringify(manifest));
+  const next = new PluginManager(host, bundle);
+  t.after(() => next.stop());
+  await next.start();
+  const upgraded = next.store.items.get(id);
+  assert.equal(upgraded.pkg.manifest.version, '2.0.0');
+  assert.equal(upgraded.folder, item.folder);
+  assert.notEqual(upgraded.state.release, item.state.release);
+  assert.equal(upgraded.state.enabled, false);
+  assert.equal(upgraded.state.settings.bossMode, false);
+  await next.command('toggle', { id, enabled: true });
+  const reopened = await next.command('match3-open', { id, session: next.describe(upgraded.pkg, upgraded).match3.session });
+  assert.deepEqual(reopened.game, moved.game);
+  assert.equal(reopened.bossMode, false);
+});
+
+// 喝水和消消乐选择保留数据后均真正卸载，重启及新版重装后恢复原配置、记录和棋局。
+test('保留数据卸载后离线停用，重装同一官方插件恢复数据，删除选项仍永久清除', async t => {
+  const { plugins, host, item: water } = await fixture(t);
+  await plugins.command('settings', { id: WATER_ID, settings: { ...water.state.settings, cup: 425 }, sound: true, notify: true, volume: 38 });
+  await plugins.command('backfill', { id: WATER_ID, time: Date.UTC(2024, 3, 5), amount: 180 });
+  const waterState = structuredClone(water.state);
+  const waterRows = structuredClone(water.records);
+  const waterFolder = water.folder;
+
+  await plugins.command('install', { id: MATCH3_ID });
+  const game = plugins.store.items.get(MATCH3_ID);
+  const gameFolder = game.folder;
+  const access = { id: MATCH3_ID, session: plugins.describe(game.pkg, game).match3.session };
+  const opened = await plugins.command('match3-open', access);
+  await plugins.command('match3-boss-mode', { ...access, enabled: false });
+  const [first, second] = findMove(opened.game.board);
+  const moved = await plugins.command('match3-move', { ...access, revision: opened.revision, first, second });
+  assert.ok(moved.game.score > 0);
+  await plugins.command('remove', { id: WATER_ID, keepData: true });
+  await plugins.command('remove', { id: MATCH3_ID, keepData: true });
+  assert.equal(plugins.store.items.size, 0);
+  assert.equal(plugins.clock.due.size, 0);
+  assert.ok(plugins.list().items.every(entry => !entry.installed && entry.retained));
+  await assert.rejects(plugins.command('match3-open', access));
+  await assert.rejects(fs.access(waterFolder), { code: 'ENOENT' });
+  await fs.access(waterFolder + '.retained');
+  await fs.access(gameFolder + '.retained');
+  // 卸载后释放整包素材和历史明细，列表只需来源、版本及恢复路径。
+  for (const saved of plugins.store.retained.values()) {
+    assert.equal(saved.pkg.files, undefined);
+    assert.equal(saved.records, undefined);
+  }
+  await plugins.stop();
+
+  // 新宿主包含更新的插件包，保留实例仍然处于卸载状态，安装时才恢复并迁移。
+  const bundle = path.join(host.monitor.directory, 'bundled-retained');
+  await fs.cp('assets/plugins', bundle, { recursive: true });
+  for (const name of ['water', 'match3']) {
+    const file = path.join(bundle, name, 'manifest.json');
+    const manifest = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...manifest, version: '2.0.0' }));
+  }
+  const next = new PluginManager(host, bundle);
+  t.after(() => next.stop());
+  await next.start();
+  assert.equal(next.store.items.size, 0);
+  assert.ok(next.list().items.every(entry => entry.retained && !entry.installed));
+  assert.equal(next.store.retained.get(WATER_ID).records, undefined);
+  assert.equal(next.store.retained.get(MATCH3_ID).pkg.files, undefined);
+
+  // 原安装路径被占用时激活失败，保留实例的数据仍在，去掉测试障碍即可重试。
+  const retainedState = path.join(gameFolder + '.retained', 'state.json');
+  const previousState = JSON.parse(await fs.readFile(retainedState, 'utf8'));
+  await fs.mkdir(gameFolder);
+  await fs.writeFile(path.join(gameFolder, 'test-blocker'), 'fixture');
+  await assert.rejects(next.command('install', { id: MATCH3_ID }));
+  assert.equal(next.store.items.has(MATCH3_ID), false);
+  assert.deepEqual(JSON.parse(await fs.readFile(retainedState, 'utf8')), previousState);
+  assert.notEqual(next.store.retained.get(MATCH3_ID).pkg.manifest.version, '2.0.0');
+  assert.deepEqual((await fs.readdir(gameFolder + '.retained', { withFileTypes: true }))
+    .filter(entry => entry.isDirectory()).map(entry => entry.name), [previousState.release]);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(gameFolder + '.retained', 'match3.json'), 'utf8')), moved.game);
+  await fs.rm(gameFolder, { recursive: true });
+
+  await next.command('install', { id: MATCH3_ID });
+  await next.command('install', { id: WATER_ID });
+  const restoredGame = next.store.items.get(MATCH3_ID);
+  const restoredWater = next.store.items.get(WATER_ID);
+  assert.equal(restoredGame.folder, gameFolder);
+  assert.equal(restoredWater.folder, waterFolder);
+  assert.equal(restoredGame.pkg.manifest.version, '2.0.0');
+  assert.equal(restoredWater.pkg.manifest.version, '2.0.0');
+  for (const key of ['settings', 'sound', 'notify', 'volume'])
+    assert.deepEqual(restoredWater.state[key], waterState[key]);
+  assert.deepEqual(restoredWater.records, waterRows);
+  const restoredAccess = { id: MATCH3_ID, session: next.describe(restoredGame.pkg, restoredGame).match3.session };
+  const restored = await next.command('match3-open', restoredAccess);
+  assert.deepEqual(restored.game, moved.game);
+  assert.equal(restored.bossMode, false);
+  assert.equal(next.store.retained.size, 0);
+
+  // 明确选择删除后，再安装获得两个全新的实例。
+  await next.command('remove', { id: MATCH3_ID, keepData: false });
+  await next.command('remove', { id: WATER_ID, keepData: false });
+  assert.ok(next.list().items.every(entry => !entry.retained));
+  await next.command('install', { id: WATER_ID });
+  await next.command('install', { id: MATCH3_ID });
+  assert.equal(next.store.items.get(WATER_ID).records.length, 0);
+  const fresh = next.store.items.get(MATCH3_ID);
+  const freshGame = await next.command('match3-open', { id: MATCH3_ID, session: next.describe(fresh.pkg, fresh).match3.session });
+  assert.equal(freshGame.game.score, 0);
+  assert.equal(freshGame.bossMode, true);
+});
 
 // 显式记录与后台调度分开验证，确保补录不干预计时。
 test('一键打卡、换杯、修改历史、重启和卸载互不串改', async (t) => {
@@ -79,13 +326,13 @@ test('一键打卡、换杯、修改历史、重启和卸载互不串改', async
   assert.equal(plugins.clock.due.get(rule).at, at);
   await plugins.command('toggle', { id, enabled: false });
   assert.equal(plugins.clock.due.size, 0);
-  const second = new PluginManager(host, 'assets/plugins/water');
+  const second = new PluginManager(host, 'assets/plugins');
   await second.start();
   await second.stop();
-  assert.equal(second.list().items[0].metrics.total, 1000);
+  assert.equal(second.list().items.find((item) => item.manifest.id === WATER_ID).metrics.total, 1000);
   await plugins.command('remove', { id });
   await plugins.command('install', { id });
-  assert.equal(plugins.list().items[0].metrics.count, 0);
+  assert.equal(plugins.list().items.find((item) => item.manifest.id === WATER_ID).metrics.count, 0);
 });
 
 // 修改时间跨月后，重启再次修改或删除同一记录仍然只有一份数据。
@@ -98,13 +345,13 @@ test('跨月修改时间和水量、删除记录及重启保持一致', async (t
   const recordId = item.records[0].id;
   await plugins.command('edit', { id, recordId, time: second, amount: 250 });
   assert.deepEqual(item.records.map(row => [row.time, row.amount]), [[first + 60000, 100], [second, 250]]);
-  const restarted = new PluginManager(host, 'assets/plugins/water');
+  const restarted = new PluginManager(host, 'assets/plugins');
   await restarted.start();
   const restored = restarted.store.items.get(id);
   assert.deepEqual(restored.records, item.records);
   await restarted.command('delete', { id, recordId });
   await restarted.stop();
-  const again = new PluginManager(host, 'assets/plugins/water');
+  const again = new PluginManager(host, 'assets/plugins');
   await again.start();
   assert.deepEqual(again.store.items.get(id).records.map(row => row.amount), [100]);
   await again.stop();
@@ -113,18 +360,18 @@ test('跨月修改时间和水量、删除记录及重启保持一致', async (t
 // 更新内置图标时沿用官方插件的版本迁移，原有安装状态、设置和打卡记录不被覆盖。
 test('已有喝水插件升级后使用新图标并保留记录', async (t) => {
   const { plugins, host } = await fixture(t);
-  const current = plugins.store.official;
+  const current = plugins.store.official.get(WATER_ID);
   const files = new Map(current.files);
   const manifest = { ...current.manifest, version: '1.0.1', icon: 'assets/old.webp' };
   files.delete(current.manifest.icon);
   files.set(manifest.icon, await fs.readFile('assets/characters/avatars/dragon.webp'));
   files.set('manifest.json', Buffer.from(JSON.stringify(manifest)));
   await plugins.command('remove', { id: WATER_ID });
-  const old = await plugins.store.install(parsePlugin(files, true), true);
+  const old = await plugins.store.install(parsePlugin(files, WATER_ID), true);
   await plugins.command('settings', { id: WATER_ID, settings: { ...old.state.settings, cup: 425 } });
   await plugins.command('backfill', { id: WATER_ID, amount: 125, time: Date.UTC(2020, 0, 1) });
   await plugins.stop();
-  const next = new PluginManager(host, 'assets/plugins/water');
+  const next = new PluginManager(host, 'assets/plugins');
   t.after(() => next.stop());
   await next.start();
   const upgraded = next.store.items.get(WATER_ID);
@@ -181,7 +428,7 @@ test('社区插件移除记录动作后仍保留历史入口', async (t) => {
   next.manifest.version = '1.1.0';
   next.files.set('manifest.json', Buffer.from(JSON.stringify(next.manifest)));
   await plugins.store.install(parsePlugin(next.files), true);
-  const restarted = new PluginManager(host, 'assets/plugins/water');
+  const restarted = new PluginManager(host, 'assets/plugins');
   t.after(() => restarted.stop());
   await restarted.start();
   const data = await restarted.command('history', { id });
@@ -416,7 +663,7 @@ test('取消、仅安装、过期预览、更新写入错误及旧版恢复', as
   const { plugins } = await fixture(t);
   const { pluginZip, communityFiles } = await import('./fixtures/plugin-zip.js');
   const archive = path.join(plugins.store.root, 'sample.zip');
-  const files = communityFiles(plugins.store.official);
+  const files = communityFiles(plugins.store.official.get(WATER_ID));
   const id = 'sample.break';
   await fs.writeFile(archive, pluginZip(files));
   const old = await plugins.previewZip(archive);
@@ -427,7 +674,7 @@ test('取消、仅安装、过期预览、更新写入错误及旧版恢复', as
   assert.equal(plugins.resource(oldIcon), null);
   await assert.rejects(plugins.command('accept', { id, token: old.token }));
   const preview = await plugins.previewZip(archive);
-  await fs.writeFile(archive, pluginZip(communityFiles(plugins.store.official, '2.0.0')));
+  await fs.writeFile(archive, pluginZip(communityFiles(plugins.store.official.get(WATER_ID), '2.0.0')));
   await plugins.command('accept', { id, token: preview.token, enabled: false });
   const first = plugins.store.items.get(id);
   const firstIcon = plugins.describe(first.pkg, first).icon;

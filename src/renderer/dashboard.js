@@ -196,12 +196,13 @@ const pageTitles = {
   settings: ['ui.system-settings', 'dashboard.manage-appearance-sounds-language-and-statistics'],
 };
 
-// 页面标题和页头操作跟随当前路由及语言，更新时间轴时无需重新切页。
+// 页面标题和操作跟随当前路由及语言，棋盘沿用插件页导航。
 function renderPageHeader() {
-  const [title, subtitle] = pageTitles[activeTab];
+  const game = activeTab === 'plugins' && !!plugins?.gameSession;
+  const [title, subtitle] = game ? ['match3.title', 'match3.subtitle'] : pageTitles[activeTab];
   $('#title').textContent = t(title);
   $('#subtitle').hidden = !subtitle;
-  $('#subtitle').textContent = subtitle ? t(subtitle) : '';
+  $('#subtitle-copy').textContent = subtitle ? t(subtitle) : '';
   $('#toggle-filter').hidden = activeTab !== 'usage';
   $('#activity-scope').hidden = activeTab !== 'usage';
   $('#connection').hidden = activeTab === 'usage';
@@ -209,7 +210,11 @@ function renderPageHeader() {
   const hideUsageStatus = history || activeTab === 'plugins' || activeTab === 'dragon-config' || activeTab === 'reset-tracker';
   $('.header-actions').hidden = hideUsageStatus;
   $('.page-footer').hidden = hideUsageStatus;
-  $('#plugin-import').hidden = activeTab !== 'plugins';
+  $('#plugin-import').hidden = activeTab !== 'plugins' || game;
+  $('#match3-actions').hidden = !game;
+  $('#match3-header-total').hidden = !game;
+  $('#match3-dance').hidden = !game;
+  $('.page-header').classList.toggle('match3-header', game);
   $('#changelog-actions').hidden = !history;
   $('#reset-actions').hidden = activeTab !== 'reset-tracker';
   $('#index-state').hidden = hideUsageStatus || !$('#index-state').textContent;
@@ -746,15 +751,20 @@ function applySnowSettings({ snowEnabled, snowSpeed, snowStyle }) {
 
 // 桌面后台推送同步已保存的角色，表单中正在编辑的设置继续保留。
 function receive(next, refreshInstances = false) {
-  syncCharacterDraft(state?.settings, next.settings);
+  const previousSettings = state?.settings;
+  syncCharacterDraft(previousSettings, next.settings);
   const instancesChanged = draft && next.instances && (state.instances.length !== next.instances.length
     || next.instances.some((item, i) => item.id !== state.instances[i].id || item.name !== state.instances[i].name));
   const systemChanged = next.systemZone && next.systemZone !== state.systemZone;
   state = { ...state, ...next };
+  // 后台推送的总音量和静音也立即应用到正在运行的游戏。
+  if (state.settings.soundEnabled !== previousSettings?.soundEnabled || state.settings.volume !== previousSettings?.volume)
+    plugins?.updateGameSound();
   if (systemChanged) updateSystemZone();
   if (draft && (refreshInstances || instancesChanged)) renderInstanceSettings();
   applySnowSettings(state.settings);
   renderMonitorStatus();
+  renderComposerStatus();
   if (activeTab === 'overview') renderOverview();
   renderRefresh();
   syncLedgerActivity();
@@ -1082,6 +1092,16 @@ function syncSnowControls(form) {
   form.elements.snowStyle.disabled = disabled;
 }
 
+// 输入栏开关显示实际运行状态，录屏权限不足时提供独立的系统设置入口。
+function renderComposerStatus() {
+  const status = state?.settings?.showComposerUsage && state.composerStatus;
+  const text = $('#composer-usage-status');
+  const permission = $('#composer-permission');
+  text.hidden = !status || status === 'disabled';
+  text.textContent = text.hidden ? '' : t(`ui.composer-status-${status}`);
+  permission.hidden = status !== 'permission';
+}
+
 // 表单草稿与已保存设置分离，试听不会提前保存。
 function fillSettings(settings) {
   draft = structuredClone(settings);
@@ -1113,6 +1133,7 @@ function fillSettings(settings) {
   $('#permission-status').textContent = state.screenPermission
     ? t('dashboard.window-information-access-granted')
     : t('dashboard.check-window-permissions-if-following-fails-usage');
+  renderComposerStatus();
   if (activeTab === 'settings' && activeSettingsTab === 'sound') renderSoundSettings();
   if (state.startupSupported) void refreshStartupStatus();
   renderPrices();
@@ -1337,7 +1358,7 @@ function changeLanguage(language) {
   receive(state, true);
   updateFilterButton();
   if (report) renderReport();
-  if (activeTab === 'plugins') plugins.activate(true);
+  plugins.translate();
   if (activeTab === 'changelog') changelog.render();
   if (activeTab === 'reset-tracker') resetTracker.render();
   paintUpdate();
@@ -1354,12 +1375,14 @@ async function start() {
   // 先订阅再取快照，初始化期间发生的显示或隐藏事件优先。
   const stopVisibility = bridge.onDashboardVisibility(visible => {
     dashboardVisible = visible;
+    plugins?.setVisible(visible);
     if (state) applySnowSettings(state.settings);
     syncLedgerActivity();
   });
   // 管理窗口关闭或重载时解除原生和画布订阅并释放像素缓冲。
   window.addEventListener('pagehide', () => {
     stopVisibility();
+    plugins?.setVisible(false);
     applySnowSettings({ snowEnabled: false });
   }, { once: true });
   state = await call('snapshot');
@@ -1389,7 +1412,8 @@ async function start() {
   for (const row of document.querySelectorAll('[data-native-desktop]')) row.hidden = !state.nativeDesktop;
   $('#startup-setting').hidden = !state.startupSupported;
   $('#app-version').textContent = `v${state.appVersion}`;
-  plugins = new PluginsView($('#plugins'),call,toast);
+  plugins = new PluginsView($('#plugin-list'), { call, command: bridge.command, toast,
+    renderHeader: renderPageHeader, visible: dashboardVisible, sound, settings: () => state.settings });
   // 菜单可能在管理页刚启动时请求打开历史，握手后只消费一次。
   const openPlugins = async () => {
     const id = await call('plugins',{action:'open-request'});
@@ -1398,7 +1422,7 @@ async function start() {
       plugins.changed(id);
     }
   };
-  bridge.onPlugins(id=>id ? void openPlugins() : plugins.changed());
+  bridge.onPlugins(({ openId, match3Session }) => openId ? void openPlugins() : plugins.changed(null, match3Session));
   void openPlugins();
   changelog = new ChangelogView($('#changelog'), state.appVersion, bridge.command);
   resetTracker = new ResetTrackerView($('#reset-tracker'), call, reportingZone(), state.resetReminders);
@@ -1430,6 +1454,7 @@ async function start() {
   appearance = state.appearance;
   receive(state);
   bridge.onMonitor(receive);
+  bridge.onComposerStatus(status => { state.composerStatus = status; renderComposerStatus(); });
   bridge.onLocale(changeLanguage);
   // 修复会结束当前试听并重建设备，设置草稿保持当前内容。
   bridge.onAudioReady(receiveAudioRepair);
@@ -1578,6 +1603,7 @@ async function start() {
     $('#dirty-hint').textContent = t('dashboard.defaults-restored-in-the-draft-save-to');
   });
   action('#permission', () => call('permission'));
+  action('#composer-permission', () => call('composer-permission'));
   // 修复优先使用内置原声，缺少可用副本时才需要下载，并显示实际失败原因。
   action('#install-audio', async () => {
     const button = $('#install-audio');

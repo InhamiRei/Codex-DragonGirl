@@ -1,5 +1,8 @@
 import { locale } from './i18n.js';
 
+// 消消乐的宿主入口固定绑定此官方标识。
+export const MATCH3_ID = 'official.match3';
+
 // 只按已存在的语言键选取纯文本；第三方可以只提供一种语言。
 export function pluginText(value, language = locale) {
   if (typeof value === 'string') return value;

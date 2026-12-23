@@ -8,15 +8,15 @@ import { DRAGON_CROWN_MASK, DRAGON_FOREGROUND, DRAGON_GEAR, DRAGON_HAIRSTYLES, D
 import { KANNA_OUTFITS, KANNA_OUTFIT_REGION } from '../src/shared/kanna-outfits.js';
 import { MARO_OUTFITS, MARO_OUTFIT_OFFSETS, maroOutfitLayer } from '../src/shared/maro-outfits.js';
 import { fileDigest } from '../src/core/file-digest.js';
+import { PIECES } from '../src/shared/match3.js';
+import { MATCH3_AUDIO_FILES, MATCH3_AUDIO_SOURCES } from '../src/shared/match3-audio.js';
 
 // 发布包只收录运行模块、内置角色、原声和出处。README 海报与开发验收文件留在仓库。
 const runtimeFolders = [
   ['locales', /^[A-Za-z0-9-]+\.json$/],
   ['src', /\.(?:js|cjs|html|css)$/],
-  // 正式包只附带经过版本管理的官方插件数据，第三方插件始终保存在用户目录。
   ['docs/plugins', /\.md$/],
   ['examples/plugins/eye-break', /\.json$/],
-  ['assets/plugins/water', /\.(?:json|png|webp|wav|mp3)$/],
   ['assets/characters', /\.(?:png|webp)$/],
 ];
 const audioFiles = [...AUDIO_FILES.map((file) => file.localFile), 'original-audio-sources.json'];
@@ -126,7 +126,11 @@ export function* dragonStyleLayers() {
 
 // 构建和验收共用收录规则。独立桌面版不打包其他系统的原生组件。
 async function releaseFiles(root, nativeExtension) {
-  const files = (await Promise.all(runtimeFolders.map(([folder, pattern]) => listFiles(root, folder, pattern)))).flat();
+  // 汇总任务只读版本和摘要，不安装依赖。仅在打包或核对应用内容时加载插件解析器及其 ZIP 库。
+  const { OFFICIAL_PLUGINS, readPluginFolder } = await import('../src/core/plugin-package.js');
+  // 只收录官方插件目录，第三方插件始终保存在用户目录。
+  const pluginFolders = Object.values(OFFICIAL_PLUGINS).map(folder => ['assets/plugins/' + folder, /\.(?:json|png|webp|wav|mp3)$/]);
+  const files = (await Promise.all([...runtimeFolders, ...pluginFolders].map(([folder, pattern]) => listFiles(root, folder, pattern)))).flat();
   // 安装包必须包含完整立绘、角色头像、分层发型素材以及配置页使用的部件缩略图。
   const gearArtwork = new Set([
     ...CHARACTERS.flatMap(({ image, avatar }) => [image, avatar]),
@@ -151,12 +155,27 @@ async function releaseFiles(root, nativeExtension) {
   const included = new Set(files);
   const missing = [...gearArtwork].filter(file => !included.has(path.normalize(file)));
   if (missing.length) throw new Error('发布包缺少角色素材：' + missing.join(', '));
+  // 逐一核对随包注册的官方清单与封面，并检查宿主代码和棋盘所需的每张素材。
+  for (const [id, folder] of Object.entries(OFFICIAL_PLUGINS)) {
+    const pkg = await readPluginFolder(path.join(root, 'assets/plugins', folder), id);
+    if (!pkg.manifest.icon) throw new Error('官方插件缺少封面：' + id);
+  }
+  const match3Files = [
+    'src/main/match3-store.js', 'src/shared/match3.js', 'src/shared/match3-audio.js',
+    'src/renderer/match3.js', 'src/renderer/match3-effects.js', 'src/renderer/match3-power-fx.js', 'src/renderer/match3.css',
+    ...[...PIECES, 'dragon-dash', 'dragon-dash-vertical', 'dragon-girl', 'sun-seal', 'dragon-dance', 'dragon-dance-still']
+      .map((piece) => 'assets/characters/match3/' + piece + '.webp'),
+  ];
+  const missingMatch3 = match3Files.filter((file) => !included.has(path.normalize(file)));
+  if (missingMatch3.length) throw new Error('发布包缺少消消乐文件：' + missingMatch3.join(', '));
   return [
     ...files,
     // 运行期离线读取 ZIP 需要解析库、其依赖和各自许可证，避免依赖源码目录。
     ...['yauzl','pend'].flatMap(pkg => ['package.json','index.js','LICENSE',
       ...(pkg === 'yauzl' ? ['crc32.js','fd-slicer.js'] : [])].map(file => path.join('node_modules',pkg,file))),
     ...audioFiles.map((name) => path.join('assets/audio', name)),
+    // 游戏内置原声逐个列出，工作目录中的试听文件不进入发布包。
+    ...[...Object.values(MATCH3_AUDIO_FILES), MATCH3_AUDIO_SOURCES].map(file => path.normalize(file)),
     ...(nativeExtension === null ? [] : ['dragongirl-native', 'dragongirl-startup']
       .map((name) => path.join('native/bin', name + nativeExtension))),
     // 只有 Windows 的角色需要拦截鼠标激活消息。

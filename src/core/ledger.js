@@ -12,11 +12,13 @@ const READ_CHUNK_BYTES = 256 * 1024;
 
 // 数据库只存用量元数据；对话正文不写入表或诊断文件。
 export class Ledger {
-  // 初始化仅当前用户可读写的数据库，并建立可迁移的索引结构。
+  // 初始化仅当前用户可读写的数据库；单会话实时统计也可使用无落盘的内存账本。
   constructor(file) {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, 'wx', 0o600));
-    else fs.chmodSync(file, 0o600);
+    if (file !== ':memory:') {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, 'wx', 0o600));
+      else fs.chmodSync(file, 0o600);
+    }
     this.db = new DatabaseSync(file);
     // 只用账本明细的变动使汇总失效。旧任务表仍可按保留期限清理。
     this.usageChanges = 0;
@@ -24,6 +26,7 @@ export class Ledger {
       CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,home TEXT NOT NULL,inode TEXT,offset INTEGER NOT NULL,state TEXT NOT NULL,mtime REAL,size INTEGER);
       CREATE TABLE IF NOT EXISTS events(key TEXT PRIMARY KEY,home TEXT,account TEXT,thread TEXT,parent TEXT,turn TEXT,time INTEGER,model TEXT,tier TEXT,project TEXT,source TEXT,kind TEXT,input_tokens INTEGER,cached_input_tokens INTEGER,cache_write_input_tokens INTEGER,output_tokens INTEGER,reasoning_output_tokens INTEGER,total_tokens INTEGER);
       CREATE INDEX IF NOT EXISTS events_time ON events(time); CREATE INDEX IF NOT EXISTS events_turn ON events(thread,turn,kind); CREATE INDEX IF NOT EXISTS events_home ON events(home); CREATE INDEX IF NOT EXISTS events_canonical ON events(thread,account,kind,turn,time);
+      CREATE INDEX IF NOT EXISTS events_request_time ON events(thread,account,time) WHERE kind='request';
       CREATE TABLE IF NOT EXISTS origins(file TEXT,key TEXT,PRIMARY KEY(file,key));
       CREATE INDEX IF NOT EXISTS origins_key ON origins(key);
       CREATE TABLE IF NOT EXISTS tasks(home TEXT,thread TEXT,turn TEXT,status TEXT,time INTEGER,model TEXT,project TEXT,parent TEXT,source TEXT,PRIMARY KEY(home,thread,turn));
@@ -196,16 +199,18 @@ export class Ledger {
   rows(filter = {}) {
     const clauses = [
         // 与日志事件主键保持一致，缺少账号标识时按目录隔离，不能让另一目录的请求吞掉本目录增量。
-        `NOT (e.kind='delta' AND EXISTS(
-          SELECT 1 FROM events r WHERE r.thread=e.thread AND r.account=e.account
-          AND (e.account<>'' OR r.home=e.home) AND (
-            (r.kind='canonical' AND r.turn=e.turn AND (e.turn<>'' OR e.time>=(
+        // 按轮次与时间范围分别查索引，避免长对话的每条快照都扫描此前的全部请求。
+        `NOT (e.kind='delta' AND (
+          EXISTS(SELECT 1 FROM events r WHERE r.thread=e.thread AND r.account=e.account
+            AND (e.account<>'' OR r.home=e.home) AND r.kind='canonical' AND r.turn=e.turn
+            AND (e.turn<>'' OR e.time>=(
               SELECT MIN(c.time)-1000 FROM events c WHERE c.thread=e.thread AND c.account=e.account
               AND (e.account<>'' OR c.home=e.home) AND c.kind='canonical'
             )))
-            OR (r.kind='request' AND ABS(r.time-e.time)<1000 AND r.total_tokens=e.total_tokens
-              AND r.input_tokens=e.input_tokens AND r.output_tokens=e.output_tokens)
-          )
+          OR EXISTS(SELECT 1 FROM events r WHERE r.thread=e.thread AND r.account=e.account
+            AND (e.account<>'' OR r.home=e.home) AND r.kind='request'
+            AND r.time>e.time-1000 AND r.time<e.time+1000 AND r.total_tokens=e.total_tokens
+            AND r.input_tokens=e.input_tokens AND r.output_tokens=e.output_tokens)
         ))`,
       ],
       args = [];

@@ -44,8 +44,9 @@ try {
   const cases = [
     ['linux-smoke.mjs', [debExecutable]],
     ['linux-smoke.mjs', [path.join(imageApp, manifest.executable)]],
-    // 两份成品的代码已逐文件核对，主题生命周期在解包后的 Debian 成品验收一次。
+    // 两份成品的代码已逐文件核对，插件和主题从解包后的 Debian 成品验收。
     ['plugins-smoke.mjs', []],
+    ['match3-smoke.mjs', []],
     ['theme-smoke.mjs', []],
     ['app-smoke.mjs', ['--reset-tracker-only']],
     // 中转站用真实桌面界面和隔离查询夹具验证会话结束时的自动结算。

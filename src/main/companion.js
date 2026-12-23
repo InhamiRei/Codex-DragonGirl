@@ -74,6 +74,8 @@ const CHARACTER_ACTIONS = {
 // 桌面层只负责窗口、手势与持久化，角色绘制和气泡内容各自独立。
 export class Companion {
   static registry = new Set();
+  // 附着在 Codex 输入栏的透明统计窗口也属于本应用，不能参与其他角色的遮挡判断。
+  static auxiliaryWindows = new Set();
   static ipcRegistered = false;
   // 所有运行数据都留在本应用目录，测试时可以完全隔离。
   constructor(dataDirectory, { testMode = false, secondary = false, delegate = null, initiallySuppressed = false, appearance = {} } = {}) {
@@ -1213,7 +1215,8 @@ export class Companion {
 
   // 桌宠自己的透明窗口和临时震荡波都参与层级判断，不能把彼此当成其他应用的遮挡。
   static ownedWindowIds() {
-    return [...Companion.registry].flatMap((pet) => [...pet.windows.values(), pet.prayerWave?.window])
+    const pets = [...Companion.registry].flatMap((pet) => [...pet.windows.values(), pet.prayerWave?.window]);
+    return [...pets, ...Companion.auxiliaryWindows]
       .filter((window) => window && !window.isDestroyed()).map((window) => window.getMediaSourceId().split(':')[1]);
   }
 
