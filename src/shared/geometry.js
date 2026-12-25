@@ -121,10 +121,12 @@ export function resizeCharacter(rect, size, placement, workArea) {
   return constrainCharacter({ ...size, x, y: rect.y + rect.height - size.height }, workArea);
 }
 
-// 以角色实际宽度缩放；小角色收缓缩小速度，50% 档仍保留 80% 字号。小屏幕按两轴一起限幅。
-export function bubbleDimensions(characterWidth = CHARACTER_WIDTH, workArea) {
+// 跟随时沿用小角色的字号保护。固定档基于标准气泡，避免角色大小再次影响文字和泡链。
+export function bubbleDimensions(characterWidth = CHARACTER_WIDTH, workArea, bubbleScale = 'auto') {
   const relative = characterWidth / CHARACTER_WIDTH;
-  const preferred = relative < 1 ? 0.6 + 0.4 * relative : relative;
+  const automatic = relative < 1 ? 0.6 + 0.4 * relative : relative;
+  const preferred = bubbleScale === 'auto' ? automatic : bubbleScale;
+  // 小工作区只临时限制显示比例，回到较大的显示器时仍能恢复用户选择。
   const scale = workArea ? Math.min(preferred, Math.max(1, workArea.width - 8) / BUBBLE_SIZE.width,
     Math.max(1, workArea.height - 8) / BUBBLE_SIZE.height) : preferred;
   return {
@@ -145,6 +147,16 @@ export function bubbleOutline({ width, height }, tailX) {
   const arc = radiusY * Math.sqrt(Math.max(0, 1 - ((anchorX - centerX) / radiusX) ** 2));
   const tailTop = centerY + arc + stroke / 2 + thoughtGap;
   return { centerX, centerY, radiusX, radiusY, anchorX, tailTop };
+}
+
+// 两个气泡共用同一倍率的椭圆，按外描边判断是否相交。透明角和思绪泡不拦截首次点击。
+export function bubbleBodiesOverlap(first, second, scale) {
+  const width = (BUBBLE_SIZE.width - BUBBLE_FRAME.width) * scale;
+  const height = (BUBBLE_SIZE.height - BUBBLE_FRAME.height) * scale;
+  // 下方气泡的思绪泡在上边，主体随画布翻转。
+  const top = ({ bounds, side }) => bounds.y +
+    (side === 'below' ? BUBBLE_FRAME.thoughtSpace : BUBBLE_FRAME.inset) * scale;
+  return ((first.bounds.x - second.bounds.x) / width) ** 2 + ((top(first) - top(second)) / height) ** 2 < 1;
 }
 
 // 小圆泡的末端指向头侧，反推泡链在椭圆上的起点；桌面边缘夹紧窗口后也要重新换算。
@@ -221,21 +233,29 @@ export function placePluginBubble(character, workArea, size = bubbleDimensions(c
   const width = Math.min(size.width, Math.max(1, workArea.width - 8));
   const height = Math.min(size.height, Math.max(1, workArea.height - 8));
   const scale = size.scale ?? 1;
-  const center = character.x + character.width / 2;
-  const x = Math.round(clamp(center - width / 2, workArea.x + 4, workArea.x + workArea.width - width - 4));
-  // 头顶气泡的两颗思绪泡垂直排列，共用一个指向角色中心的锚点。
-  const shape = bubbleOutline(BUBBLE_SIZE, (center - x) / scale);
-  const tailX = shape.anchorX * scale;
   const top = workArea.y + 4;
   const bottom = workArea.y + workArea.height - 4;
   const gap = Math.round(Math.max(4, 6 * scale));
   const above = character.y - gap - height;
   const below = character.y + character.height + gap;
-  // 上下都放不下时复用原版头侧避让，避免在小屏上遮住角色。
-  if (above < top && below + height > bottom) return placeBubble(character, workArea, size);
+  // 上下都放不下时两个气泡会落到完全相同的头侧位置。沿侧边错开，给下层留出点击区域。
+  if (above < top && below + height > bottom) {
+    const layout = placeBubble(character, workArea, size);
+    const { bounds } = layout;
+    const offset = Math.round(40 * scale);
+    const down = bottom - height - bounds.y >= bounds.y - top;
+    bounds.y = clamp(bounds.y + (down ? offset : -offset), top, bottom - height);
+    return layout;
+  }
+  // 贴边时允许外框伸出工作区，大泡和两颗小泡始终共用角色中线。仅原生窗口位置需要取整。
+  const tailX = BUBBLE_SIZE.width * scale / 2;
+  const x = Math.round(character.x + character.width / 2 - tailX);
+  // 内容按设计画布坐标避开工作区外的部分，按钮仍在当前屏幕内，不改变气泡倍率。
+  const clipLeft = Math.max(0, workArea.x - x) / scale;
+  const clipRight = Math.max(0, x + width - workArea.x - workArea.width) / scale;
   const side = above >= top ? 'above' : 'below';
   const y = Math.round(clamp(side === 'above' ? above : below, top, bottom - height));
-  return { bounds: { x, y, width, height }, side, horizontal: 'center', tailX };
+  return { bounds: { x, y, width, height }, side, horizontal: 'center', tailX, clipLeft, clipRight };
 }
 
 // 原生光标轮询也使用同一个矩形判定，兼容负坐标的副显示器。

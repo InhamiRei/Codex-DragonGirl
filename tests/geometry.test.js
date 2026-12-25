@@ -2,11 +2,73 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { snapCharacter, constrainCharacter, capturePlacement, restorePlacement, characterSize,
   resizeCharacter, placeBubble, bubbleDimensions, bubbleOutline, stageBounds, EDGE_MARGIN, BUBBLE_FRAME,
-  placePluginBubble } from '../src/shared/geometry.js';
+  placePluginBubble, bubbleBodiesOverlap } from '../src/shared/geometry.js';
 import { normalizeState } from '../src/shared/state.js';
+import { normalizeSettings } from '../src/core/settings.js';
+import { WAIT_LIST, waitBadgeBounds, waitListBounds } from '../src/shared/wait-layout.js';
 
 const display = { id: 1, workArea: { x: 0, y: 25, width: 1440, height: 850 } };
 const size = { width: 260, height: 231 };
+
+// 透明窗口可以越过工作区，信封与列表都必须可见，左右贴边时列表不能挡住按钮。
+test('四角色和自定义图在各档缩放、负坐标及窄屏下都能展开信封', () => {
+  for (const area of [display.workArea, { x:-1430,y:-800,width:1430,height:800 }, { x:0,y:0,width:320,height:600 }]) {
+    for (const scale of [.5, 1, 1.5]) {
+      const dims = characterSize(scale, area);
+      for (const x of [area.x, area.x + area.width - dims.width]) for (const y of [area.y, area.y + area.height - dims.height]) {
+        const rect = { x, y, ...dims };
+        for (const role of ['dragon','maro','kokkoro','kanna','custom']) {
+          const badge = waitBadgeBounds(rect, area, role, true);
+          const overhang = Math.max(0, rect.x - badge.x, badge.x + badge.width - rect.x - rect.width);
+          const list = waitListBounds(rect, area, 8, true, overhang);
+          assert.deepEqual(list, waitListBounds(rect, area, 4, true, overhang));
+          for (const box of [badge, list]) {
+            assert.ok(box.x >= area.x && box.x + box.width <= area.x + area.width);
+            assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height);
+          }
+          if (area.width > 800) {
+            assert.ok(badge.x >= list.x + list.width || badge.x + badge.width <= list.x);
+            assert.equal(badge.x > rect.x + rect.width / 2, x === area.x);
+          }
+        }
+      }
+    }
+  }
+});
+
+// 按 60% 角色的实际窗口核对新锚点，贴左换到右侧也保留相同的竖向位置和外侧距离。
+test('信封向左下微调，贴左边时镜像外侧间距并保持原尺寸', () => {
+  const rect = { x: 32, y: 32, width: 156, height: 139 };
+  const visible = { x: 0, y: 0, width: 220, height: 203 };
+  const badge = waitBadgeBounds(rect, visible, 'dragon', false);
+  assert.deepEqual(badge, { x: 18, y: 39, width: 36, height: 36 });
+  const mirrored = waitBadgeBounds(rect, { ...visible, x: 32, width: 188 }, 'dragon', true);
+  assert.deepEqual(mirrored, { ...badge, x: visible.width - badge.x - badge.width });
+});
+
+// 信封外伸量包含装扮避让，列表在左右两侧均须给按钮保留完整的点击区域。
+test('单条、多条与多实例待办框贴近信封，左右两侧的可见间距均为十像素', () => {
+  const area = display.workArea;
+  for (const overhang of [0, 14, 24, 32]) for (const count of [1, 4]) for (const named of [false, true]) {
+    const rect = { x: area.width - 156, y: 700, width: 156, height: 139 };
+    const left = waitListBounds(rect, area, count, named, overhang);
+    assert.equal(rect.x - overhang - (left.x + left.width - WAIT_LIST.inset), 10);
+    const right = waitListBounds({ ...rect, x: 0 }, area, count, named, overhang);
+    assert.equal(right.x + WAIT_LIST.inset - (rect.width + overhang), 10);
+  }
+});
+
+// 用不对称帽檐检查实际遮挡和翻转，避免把数字本身镜像。
+test('信封只在头饰靠近时向外避让', () => {
+  const rect = { x:32, y:32, width:160, height:160 };
+  const mask = { width:160, height:160, alpha:new Uint8Array(160 * 160) };
+  const area = stageBounds(rect);
+  const initial = waitBadgeBounds(rect, area, 'dragon', false, mask);
+  for (let y=0; y<32; y++) mask.alpha.fill(255, y*160+15, y*160+36);
+  const moved = waitBadgeBounds(rect, area, 'dragon', false, mask);
+  assert.ok(moved.x < initial.x && moved.y < initial.y);
+  assert.deepEqual(waitBadgeBounds(rect, area, 'dragon', true, mask), initial);
+});
 
 // 同时验证左右和上下边，吸附依据角色而不是透明窗口边距。
 test('四边与角落吸附，关闭吸附仍保留屏幕边界保护', () => {
@@ -58,7 +120,71 @@ test('独立气泡自动避让上边与右边', () => {
   assert.ok(bottom.bounds.x >= 4);
 });
 
-// 插件使用原版固定尺寸并独立放在头顶，贴边时翻转并保留在显示器内。
+// 新档位独立于角色比例，旧设置跟随角色；校验原生边界与小屏限幅共用同一倍率。
+test('气泡固定档不受角色大小影响，插件和系统保持统一大小', () => {
+  const area = display.workArea;
+  assert.equal(normalizeSettings({}).bubbleScale, 'auto');
+  assert.equal(bubbleDimensions(130, area).scale, 0.8);
+  for (const choice of [1, 1.25, 1.5]) {
+    const fixed = normalizeSettings({ bubbleScale: String(choice) }).bubbleScale;
+    assert.equal(normalizeSettings({ bubbleScale: fixed }).bubbleScale, choice);
+    for (const scale of [.5, 1, 1.5]) {
+      const character = characterSize(scale, area);
+      const dimensions = bubbleDimensions(character.width, area, fixed);
+      assert.equal(dimensions.scale, choice);
+      const size = bubbleDimensions(260, area, choice);
+      assert.deepEqual(dimensions, size);
+      for (const x of [area.x, area.x + area.width - character.width]) {
+        const pet = { ...character, x, y: area.y + area.height - character.height };
+        const system = placeBubble(pet, area, dimensions);
+        const plugin = placePluginBubble(pet, area, dimensions);
+        assert.equal(plugin.horizontal, 'center');
+        // 系统窗口留在工作区内。头顶插件外框可越界，两颗小泡和椭圆必须同时居中。
+        assert.ok(system.bounds.x >= area.x && system.bounds.x + dimensions.width <= area.x + area.width);
+        const center = pet.x + pet.width / 2;
+        assert.ok(Math.abs(plugin.bounds.x + plugin.tailX - center) <= .5);
+        assert.ok(Math.abs(plugin.bounds.x + plugin.bounds.width / 2 - center) <= 1);
+        assert.equal(plugin.clipLeft, Math.max(0, area.x - plugin.bounds.x) / choice);
+        assert.equal(plugin.clipRight, Math.max(0, plugin.bounds.x + dimensions.width - area.x - area.width) / choice);
+        for (const layout of [system, plugin]) {
+          assert.equal(layout.bounds.width, dimensions.width);
+          assert.equal(layout.bounds.height, dimensions.height);
+          assert.ok(layout.bounds.y >= area.y && layout.bounds.y + dimensions.height <= area.y + area.height);
+        }
+      }
+    }
+  }
+  // 非白名单数值、异常表单及缺失字段回到原版跟随，避免保存非法画布。
+  for (const bubbleScale of [-1, 0, null, 'auto', '150%', Infinity, true, 3]) {
+    assert.equal(normalizeSettings({ bubbleScale }).bubbleScale, 'auto');
+  }
+  const small = { x: -450, y: 0, width: 248, height: 180 };
+  const reduced = bubbleDimensions(130, small, 1.5);
+  assert.ok(reduced.width <= small.width - 8 && reduced.height <= small.height - 8);
+  assert.ok(reduced.scale < 1);
+  assert.equal(bubbleDimensions(130, area, 1.5).scale, 1.5);
+});
+
+// 区分可见主体和透明边距，翻到下方时椭圆也要按画布镜像，负坐标不改变判定。
+test('判断重叠时使用实际椭圆，紧凑屏幕仍能点到下层', () => {
+  const first = { side: 'above', bounds: { x: -500, y: -100 } };
+  const second = { side: 'above', bounds: { x: -170, y: 90 } };
+  assert.equal(bubbleBodiesOverlap(first, second, 1.5), false);
+  second.bounds = { x: -500, y: 120 };
+  assert.equal(bubbleBodiesOverlap(first, second, 1.5), true);
+  second.side = 'below';
+  assert.equal(bubbleBodiesOverlap(first, second, 1.5), false);
+  const area = { x: 0, y: 0, width: 1200, height: 600 };
+  const pet = { x: 1000, y: 242, width: 130, height: 116 };
+  const size = bubbleDimensions(pet.width, area, 1.5);
+  const system = placeBubble(pet, area, size);
+  const plugin = placePluginBubble(pet, area, size);
+  assert.ok(Math.abs(plugin.bounds.y - system.bounds.y) >= 30);
+  assert.ok(plugin.bounds.y >= 4 && plugin.bounds.y + size.height <= area.height - 4);
+  assert.equal(bubbleBodiesOverlap(system, plugin, size.scale), true);
+});
+
+// 贴顶时翻转到角色下方，水平贴边仍然沿角色中线对齐。
 test('插件气泡和系统气泡始终同尺寸，在负坐标屏幕上对准头顶', () => {
   const area = { x: -1440, y: -100, width: 1440, height: 900 };
   const character = { x: -240, y: 570, width: 160, height: 142 };
@@ -72,7 +198,8 @@ test('插件气泡和系统气泡始终同尺寸，在负坐标屏幕上对准�
   const edge = placePluginBubble({ ...character, x: -160, y: area.y }, area);
   assert.equal(edge.side, 'below');
   assert.equal(edge.horizontal, 'center');
-  assert.ok(edge.bounds.x + edge.bounds.width <= area.x + area.width - 4);
+  assert.ok(Math.abs(edge.bounds.x + edge.tailX - (-80)) <= .5);
+  assert.ok(edge.clipRight > 0 && edge.clipLeft === 0);
   for (const width of [130, 160, 260, 325, 390]) {
     const pet = { ...character, width, height: Math.round(width * .89) };
     const system = placeBubble(pet, area).bounds;

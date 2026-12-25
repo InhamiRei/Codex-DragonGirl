@@ -180,6 +180,7 @@ async function checkCompanionCopy(page, messages) {
   for (const [id, label, hint] of [
     ['snap-enabled', 'ui.snap-to-edges', 'ui.snap-to-a-nearby-screen-edge-after'],
     ['speech-enabled', 'ui.show-bubble-on-click', 'ui.show-bubble-on-click-description'],
+    ['bubble-scale', 'ui.bubble-size', 'ui.bubble-size-description'],
   ]) {
     assert.equal(await page.locator('label[for="' + id + '"]').textContent(), messages[label]);
     assert.equal(await page.locator('#' + id).getAttribute('aria-describedby'), id + '-hint');

@@ -452,11 +452,11 @@ internal static class DragonBridge
         List<IntPtr> owned = OwnedHandles(request["owned"], owner);
         IntPtr host = new IntPtr(Convert.ToInt64(request["host"]));
         const uint flags = 0x213; // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER。
-        // 桌面模式的恢复命令也通过同一管道排队，覆盖模式切换前尚未执行的跟随请求。
+        // 独立桌面的信封、列表和气泡可能都已经置顶，但彼此顺序不对。按传入顺序依次置前，不激活窗口。
         if (host == IntPtr.Zero)
         {
             foreach (IntPtr window in overlays)
-                if (!IsTopmost(window)) SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, flags);
+                if (IsWindowVisible(window) || !IsTopmost(window)) SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, flags);
             return;
         }
         uint hostPid;

@@ -72,7 +72,7 @@ Each group supports up to eight actions and at most one of each type. Feedback a
 
 | `type` | Function |
 | --- | --- |
-| `bubble` | Requires `text`, either a single message or a list chosen randomly. `buttons` references up to two commands. The companion displays text and action buttons using its fixed-size thought bubble, independently of system bubbles. Use concise messages and labels. |
+| `bubble` | Requires `text`, either a single message or a list chosen randomly. `buttons` references up to two commands. The companion displays text and action buttons in a thought bubble above its head. Plugin and system bubbles share the Bubble size setting and can appear together. When the bubbles overlap, the first one stays in front. Clicking the lower bubble brings it forward. A second click runs the button action or dismisses the bubble. Use concise messages and labels. |
 | `sound` | `file` references audio. Playback requires both plugin sound and global sound preferences to be enabled. |
 | `expression` | `name` accepts `happy`, `sad`, or supported expressions such as `heart`, `white-eyes`, `spiral-eyes`, `omurice`, `prayer`, and `hair`. |
 | `record` | Adds an entry with optional `amount` or a numeric setting reference. Defaults to 1. Put manual check-ins in commands. |

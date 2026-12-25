@@ -1229,11 +1229,23 @@ async function verifyDashboard() {
   const snap = page.locator('#snap-enabled');
   const speechSwitch = page.locator('#speech-enabled');
   await page.locator('[data-settings-tab="bubble"]').click();
+  // 旧配置默认跟随，固定档位沿用草稿流程。还原设置和取消都不能改动已保存的比例。
+  const bubbleScale = page.locator('#bubble-scale');
+  assert.equal(await bubbleScale.inputValue(), 'auto');
+  await choose('#bubble-scale', '1.5');
+  assert.equal(await application.evaluate(() => globalThis.__dragonGirlApp.companion.appearance.settings.bubbleScale), 'auto');
+  await page.locator('#save-settings').click();
+  await until(() => application.evaluate(() => globalThis.__dragonGirlApp.companion.appearance.settings.bubbleScale === 1.5),
+    '保存后角色没有加载气泡大小');
+  assert.equal(JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8')).bubbleScale, 1.5);
   assert.equal(await speechSwitch.isChecked(), false);
   assert.equal(await snap.isChecked(), false);
   await page.locator('#reset-settings').click();
   await until(async () => await speechSwitch.isChecked() && await snap.isChecked(), '默认草稿未开启点击气泡与吸附');
+  assert.equal(await bubbleScale.inputValue(), 'auto');
   await page.locator('#cancel-settings').click();
+  assert.equal(await bubbleScale.inputValue(), '1.5');
+  await choose('#bubble-scale', 'auto');
   assert.equal(await speechSwitch.isChecked(), false);
   assert.equal(await snap.isChecked(), false);
   assert.equal(await application.evaluate(() => {
@@ -1289,6 +1301,7 @@ async function verifyDashboard() {
     }));
     a.monitor.settings.mode = 'follow';
     a.monitor.settings.multiplePets = true;
+    a.monitor.settings.bubbleScale = 1.25;
     a.monitor.publish();
   });
   await until(
@@ -1308,14 +1321,17 @@ async function verifyDashboard() {
     companion.prayForCode();
     for (const pet of dashboard.pets.values()) pet.toggleBubble();
     const opened = pets.every(pet => pet.bubbleVisible);
+    // 新创建的附属角色与已有主角色必须共享保存的气泡倍率。
+    const scales = pets.map(pet => pet.bubbleModel.scale);
     await dashboard.command('appearance', { speechEnabled: false });
     const synced = pets.every(pet => !pet.state.speechEnabled && pet.state.snapEnabled);
     const visible = pets.map(pet => pet.bubbleVisible);
     companion.hideBubble();
     await dashboard.command('appearance', { speechEnabled: true });
-    return { opened, synced, visible, restored: pets.every(pet => pet.state.speechEnabled) };
+    return { opened, scales, synced, visible, restored: pets.every(pet => pet.state.speechEnabled) };
   });
-  assert.deepEqual(switched, { opened: true, synced: true, visible: [true, false, false, false, false], restored: true });
+  assert.deepEqual(switched, { opened: true, scales: Array(5).fill(1.25), synced: true,
+    visible: [true, false, false, false, false], restored: true });
   const before = await application.evaluate(() => ({
     ...globalThis.__dragonGirlApp.companion.character,
   }));
@@ -1375,6 +1391,100 @@ async function verifyDashboard() {
     return hidden;
   });
   assert.equal(staysHidden, true);
+  // 五只角色分开显示待办。不同实例故意复用请求编号和对话名，不能合并计数。
+  const inboxes = await application.evaluate(() => {
+    const { monitor, companion, dashboard } = globalThis.__dragonGirlApp;
+    const [a, , c] = monitor.instances;
+    // 建立两组待办，保留没有任何提醒的 B 作为切换目标。
+    const card = (home, index) => ({ home, name: '多实例检查', event: 'question', thread: 'mail-test',
+      turn: 'turn', request: 'call_' + index, time: Date.now() });
+    monitor.receiveTaskEvents([], [], [card(a.id, 1), card(a.id, 2), card(a.id, 3), card(c.id, 1)]);
+    const groups = [companion, ...dashboard.pets.values()].map(pet => ({
+      count: pet.waits.length, label: pet.instanceName, named: pet.waits.some(wait => wait.instanceName),
+    }));
+    monitor.settings.multiplePets = false;
+    monitor.publish();
+    return groups;
+  });
+  assert.deepEqual(inboxes.map(box => box.count), [3, 0, 1, 0, 0]);
+  assert.ok(inboxes.every(box => !box.named));
+  await until(() => application.evaluate(() => {
+    const { dashboard, companion } = globalThis.__dragonGirlApp;
+    return !dashboard.petUpdate && !dashboard.pets.size && !companion.suppressedByFollow;
+  }), '单角色跟随模式未就绪');
+  const hostPage = application.windows().find(win => win.url().endsWith('/character.html'));
+  const badge = hostPage.locator('#wait-badge');
+  // 单只角色显示全部四条。只移除 C 的同名请求，A 的三条仍须保留。
+  await hostPage.waitForFunction(() => document.querySelector('#wait-badge span').textContent === '4');
+  // 悬停、按下和展开时，信封与数字都要保持原来的位置和尺寸。
+  const badgeLayout = () => badge.evaluate(button => [button, button.querySelector('svg'), button.querySelector('span')].map(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return [x, y, width, height, getComputedStyle(node).transform];
+  }));
+  await hostPage.mouse.move(1, 1);
+  const resting = await badgeLayout();
+  await badge.hover();
+  assert.deepEqual(await badgeLayout(), resting, '悬停时信封移动');
+  const openingInbox = application.waitForEvent('window', { timeout: 8000 });
+  await hostPage.mouse.down();
+  assert.deepEqual(await badgeLayout(), resting, '按下时信封缩放或移动');
+  await hostPage.mouse.up();
+  const inboxPage = await openingInbox;
+  await inboxPage.waitForFunction(() => document.querySelectorAll('li .instance:not([hidden])').length === 4);
+  assert.deepEqual(await badgeLayout(), resting, '展开列表时信封移动');
+  // 以窗口内容区和实际按钮位置核对外伸量，确保换装后的测量结果已送到主进程。
+  const spacing = await application.evaluate(() => {
+    const { companion: pet } = globalThis.__dragonGirlApp;
+    return { role: pet.character, frame: pet.windows.get('character').getContentBounds(), overhang: pet.waitBadgeOverhang };
+  });
+  const [buttonX, , buttonWidth] = resting[0];
+  const relativeX = spacing.frame.x + buttonX - spacing.role.x;
+  assert.equal(spacing.overhang, Math.max(0, -relativeX, relativeX + buttonWidth - spacing.role.width));
+  // 对齐的是文字起点，带内边距的标签即使外框对齐也不能通过。
+  assert.ok(await inboxPage.locator('li').evaluateAll(rows => rows.every(row => {
+    const label = row.querySelector('.instance'), state = row.querySelector('.meta span');
+    const style = getComputedStyle(label);
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    return style.padding === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      Math.abs(text.getBoundingClientRect().left - state.getBoundingClientRect().left) < .5;
+  })), '实例名应为无底色无内边距的文字，左边缘与等待状态对齐');
+  // 首行实例名与对话标题只用颜色区分，字体大小、字重和行高保持一致。
+  assert.ok(await inboxPage.locator('.subject').evaluateAll(rows => rows.every(row => {
+    const label = getComputedStyle(row.querySelector('.instance'));
+    const title = getComputedStyle(row.querySelector('strong'));
+    return label.fontSize === '14px' && label.fontSize === title.fontSize &&
+      label.fontWeight === title.fontWeight && label.lineHeight === title.lineHeight && label.color !== title.color;
+  })), '实例名和对话标题应同字号、同字重、同行高');
+  const origins = await inboxPage.locator('li .instance').allTextContents();
+  assert.deepEqual(origins, [inboxes[2].label, ...Array(3).fill(inboxes[0].label)]);
+  await inboxPage.locator('li .dismiss').first().click();
+  await inboxPage.waitForFunction(() => document.querySelectorAll('li').length === 3);
+  // 在没有待办的 B 和已有待办的 A 之间来回切换，打开的列表始终保留总数与来源。
+  for (const index of [1, 0]) {
+    await application.evaluate((_, target) => {
+      const { monitor } = globalThis.__dragonGirlApp;
+      monitor.processes.forEach((process, i) => { process.frontmost = i === target; });
+      monitor.publish();
+    }, index);
+    await until(() => application.evaluate((_, target) => {
+      const { monitor, dashboard, companion } = globalThis.__dragonGirlApp;
+      return !dashboard.petUpdate && companion.instanceId === monitor.instances[target].id &&
+        companion.followPID === monitor.processes[target].pid;
+    }, index), '角色未跟到测试实例 ' + index);
+    await hostPage.waitForFunction(() => {
+      const node = document.querySelector('#wait-badge');
+      return !node.hidden && node.textContent.trim() === '3' && node.getAttribute('aria-expanded') === 'true';
+    }, null, { timeout: 5000 });
+    assert.deepEqual(await inboxPage.locator('li .instance').allTextContents(), Array(3).fill(inboxes[0].label));
+  }
+  // 清除验收样例，后续用量和表情检查继续使用原有实例。
+  await application.evaluate(() => {
+    const { monitor } = globalThis.__dragonGirlApp;
+    for (const id of monitor.pendingWaits.keys()) monitor.dismissWait(id);
+  });
+  await badge.waitFor({ state: 'hidden' });
+  console.log('多实例信封通过：五角色分别为 3/0/1/0/0，单角色汇总四条，移除 C 后跟随 B、A 均保留 A 的三条及来源');
   await application.evaluate(() => {
     const a = globalThis.__dragonGirlApp;
     a.monitor.processes[0].windows = [];
@@ -1390,6 +1500,7 @@ async function verifyDashboard() {
     const a = globalThis.__dragonGirlApp;
     a.monitor.settings.multiplePets = false;
     a.monitor.settings.mode = 'desktop';
+    a.monitor.settings.bubbleScale = 'auto';
     a.monitor.publish();
   });
   await until(
@@ -1685,14 +1796,18 @@ async function verifyDashboard() {
   // 旧版配置读取新默认值，保存后通过真实 IPC 更新独立检查间隔和子代理开关。
   const reminderInterval = page.locator('#task-check-seconds');
   const subagentSwitch = page.locator('#subagent-notifications');
+  // 旧设置升级后等待提醒默认静音，开启其中一种不会连带开启另一种。
+  assert.equal(await page.locator('#question-sound').isChecked(), false);
+  assert.equal(await page.locator('#approval-sound').isChecked(), false);
+  await page.locator('#approval-sound').check();
   assert.equal(await reminderInterval.inputValue(), '2');
   assert.equal(await subagentSwitch.isChecked(), false);
   await reminderInterval.fill('6');
   await subagentSwitch.check();
   await page.locator('#save-settings').click();
   await until(() => application.evaluate(() => {
-    const { taskCheckSeconds, subagentNotifications } = globalThis.__dragonGirlApp.monitor.settings;
-    return taskCheckSeconds === 6 && subagentNotifications;
+    const { taskCheckSeconds, subagentNotifications, questionSound, approvalSound } = globalThis.__dragonGirlApp.monitor.settings;
+    return taskCheckSeconds === 6 && subagentNotifications && !questionSound && approvalSound;
   }), '任务提醒设置未保存');
   await page.screenshot({
     animations: 'disabled',

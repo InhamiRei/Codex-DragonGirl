@@ -315,6 +315,17 @@ try {
     assert.equal(long.scrollbar, 'none');
     assert.equal(long.gutter, 0);
     assert.equal(await page.locator('#message').textContent(), longText);
+    // 已打开的长文本切换固定档位，检查阅读位置不回跳，调整角色大小也不改写字号。
+    const scroll = await page.locator('#bubble-content').evaluate(node => { node.scrollTop = 80; return node.scrollTop; });
+    for (const value of [1.5, 'auto']) {
+      const previous = await application.evaluate((_, value) => {
+        const c = globalThis.__dragonGirlTest;
+        c.setAppearance({ ...c.appearance, settings: { ...c.appearance.settings, bubbleScale: value } });
+        return c.bubbleModel.scale;
+      }, value);
+      await page.waitForFunction(factor => Number(document.documentElement.style.getPropertyValue('--bubble-scale')) === factor, previous);
+      assert.equal(await page.locator('#bubble-content').evaluate(node => node.scrollTop), scroll);
+    }
     const bounds = await page.locator('#bubble-content').boundingBox();
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await page.mouse.wheel(0, 10000);

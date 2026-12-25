@@ -317,9 +317,10 @@ function render(model) {
   const keepVisible = !opening && document.body.dataset.ready === 'true';
   const sameTyping = prayerTyping !== null && prayerTyping.id === model.typingId;
   const noticeId = String(model.noticeId ?? '');
-  // 异步估算只改当前完成气泡的指标，用户读到的位置和用量刷新一样保留。
+  // 缩放时沿用本轮的阅读位置。新一条通知和角色语录仍从开头显示。
   const keepScroll = !opening && document.body.dataset.kind === model.kind &&
-    (model.kind === 'usage' || (noticeId && document.body.dataset.noticeId === noticeId)
+    (model.kind === 'usage' || model.kind === 'speech' && message.textContent === withoutFinalPunctuation(model.text)
+      || (noticeId && document.body.dataset.noticeId === noticeId)
       || (model.kind === 'prayer' && (sameTyping || model.typingId == null)));
   const scrollTop = keepScroll ? contentPane.scrollTop : 0;
   if (!sameTyping) stopPrayerTyping();

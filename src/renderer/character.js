@@ -3,7 +3,8 @@ import { t, useLanguage } from '../shared/i18n.js';
 import { translateDocument } from './i18n-dom.js';
 import { SoundEngine } from './audio.js';
 import { PressSpring } from '../shared/spring.js';
-import { imagePoint, opaqueAt } from '../shared/hit-test.js';
+import { imagePoint, opaqueAt, roundedRectContains } from '../shared/hit-test.js';
+import { waitBadgeBounds } from '../shared/wait-layout.js';
 import { EyeTracker } from './eyes.js';
 import { IdleActionCycle } from './idle-action-cycle.js';
 import { DragonMotion } from './dragon-motion.js';
@@ -34,6 +35,10 @@ const PRAYER_EYE_AREA = [319, 602, 718, 273];
 const bridge = window.dragonGirl;
 const stage = document.getElementById('stage');
 const character = document.getElementById('character');
+const waitBadge = document.getElementById('wait-badge');
+const waitCount = waitBadge.querySelector('span');
+let badgeRect;
+let badgeOverhang;
 const portraitSlot = document.getElementById('portrait-slot');
 const prayerPortrait = document.getElementById('prayer-portrait');
 const prayerHalf = document.getElementById('prayer-half');
@@ -112,9 +117,38 @@ function isCharacterHit(point) {
   return dragonMotion.hit(imageLocation) ?? opaqueAt(mask, imageLocation);
 }
 
+// 使用当前穿搭的透明度避让头饰。数字只在超过两位后压缩，辅助说明始终保留真实计数。
+function updateWaitBadge() {
+  const mail = layout?.mail;
+  waitBadge.hidden = !mail?.count;
+  if (waitBadge.hidden) {
+    badgeRect = null;
+    badgeOverhang = undefined;
+    return;
+  }
+  const role = characterByAsset(layout.asset)?.id ?? 'custom';
+  badgeRect = waitBadgeBounds(layout.rect, mail.visible, role, layout.flipped, baseMask);
+  // 完成头饰避让后只回传信封伸出立绘的宽度，角色平移或开关列表时无需重复发送。
+  const overhang = Math.max(0, layout.rect.x - badgeRect.x,
+    badgeRect.x + badgeRect.width - layout.rect.x - layout.rect.width);
+  if (overhang !== badgeOverhang) {
+    badgeOverhang = overhang;
+    bridge.measureWaitBadge(overhang);
+  }
+  waitBadge.style.left = badgeRect.x + 'px';
+  waitBadge.style.top = badgeRect.y + 'px';
+  waitBadge.style.width = badgeRect.width + 'px';
+  waitBadge.dataset.role = role;
+  waitBadge.toggleAttribute('data-wide', mail.count >= 10);
+  waitCount.textContent = mail.count > 99 ? '99+' : String(mail.count);
+  waitBadge.setAttribute('aria-expanded', String(mail.open));
+  waitBadge.setAttribute('aria-label', t('wait.count', { count: mail.count }));
+}
+
 // 只更新命中而不重新计算视线目标，身体每帧移动不会形成鼠标追逐的反馈循环。
 function updateInteractive() {
-  const enabled = layout?.visible !== false && (activePointer !== null || isCharacterHit(lastCursor));
+  const overBadge = badgeRect && lastCursor && roundedRectContains(lastCursor, badgeRect, 10);
+  const enabled = layout?.visible !== false && (activePointer !== null || !!overBadge || isCharacterHit(lastCursor));
   if (enabled === lastInteractive) return;
   lastInteractive = enabled;
   bridge.interactive(enabled);
@@ -459,6 +493,7 @@ async function loadPortrait(model, request) {
     const pending = request.expression;
     const resume = pending && pending.sequence === expressionRequest;
     displayPortrait(picture, model, request);
+    updateWaitBadge();
     configureEyes();
     paintCharacter();
     routeCursor(lastCursor);
@@ -505,6 +540,7 @@ function applyLayout(model) {
   character.style.top = `${model.rect.y}px`;
   character.style.width = `${model.rect.width}px`;
   character.style.height = `${model.rect.height}px`;
+  updateWaitBadge();
   if (prayerProgress !== null && portraitArtwork?.whiteBlink) paintPrayer(prayerProgress);
   routeCursor(lastCursor);
   if (!flip.settled || (animation && immediate)) wakeSpring();
@@ -739,6 +775,7 @@ async function start() {
   bridge.onLocale((language) => {
     useLanguage(language);
     translateDocument();
+    updateWaitBadge();
     const definition = characterByAsset(layout?.asset);
     stage.setAttribute('aria-label', t('character.drag-to-move-click-to-talk-or', { 0: definition?.name || t('character.desktop-companion-2') }));
     if (portraitArtwork && portraitArtwork.getAttribute('aria-hidden') !== 'true')
@@ -787,6 +824,10 @@ async function start() {
     }
   });
   bridge.onCancelled(() => finishPointer(null, true, false));
+  // 点击信封不进入角色手势，不弹气泡、不播放按压声，也不会触发发饰菜单。
+  waitBadge.addEventListener('pointerdown', event => event.stopPropagation());
+  waitBadge.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); });
+  waitBadge.addEventListener('click', () => bridge.toggleWaits());
   stage.addEventListener('pointerdown', beginPointer);
   stage.addEventListener('pointermove', movePointer);
   stage.addEventListener('pointerup', (event) => finishPointer(event, false));

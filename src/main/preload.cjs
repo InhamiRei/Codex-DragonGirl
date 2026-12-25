@@ -68,6 +68,13 @@ contextBridge.exposeInMainWorld(
     menu: (point) => ipcRenderer.send('dg:menu', point),
     // 发饰只请求受限的角色菜单，不提供任意命令或脚本执行入口。
     characterMenu: (point) => ipcRenderer.send('dg:character-menu', point),
+    // 信封与待办列表分别校验窗口，只允许查看、收起和按本机编号移除提醒。
+    toggleWaits: () => ipcRenderer.send('dg:toggle-waits'),
+    // 角色只报告信封外伸量，原生窗口的尺寸和位置仍由主进程计算。
+    measureWaitBadge: (overhang) => ipcRenderer.send('dg:wait-badge-measured', overhang),
+    closeWaits: () => ipcRenderer.send('dg:close-waits'),
+    dismissWait: (id) => ipcRenderer.send('dg:dismiss-wait', id),
+    onWaitList: (listener) => subscribe('dg:wait-list', listener),
     closeBubble: () => ipcRenderer.send('dg:close-bubble'),
     // 仅发送气泡交互意图，由主进程根据当前内容决定显示语录还是收起。
     advanceBubble: () => ipcRenderer.send('dg:advance-bubble'),

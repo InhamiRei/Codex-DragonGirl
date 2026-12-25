@@ -54,7 +54,9 @@ test('保存主题、桌宠开关和气泡显示偏好不重扫账本或发现�
   const saved = await monitor.saveSettings({ ...monitor.settings, dashboardTheme: 'dark' });
   assert.equal(saved.dashboardTheme, 'dark');
   await monitor.saveSettings(saved);
-  await monitor.saveSettings({ ...saved, showProFiveHourQuota: true, pinnedBubble: true, bubbleSeconds: 8 });
+  const resized = await monitor.saveSettings({ ...saved, showProFiveHourQuota: true, pinnedBubble: true,
+    bubbleSeconds: 8, bubbleScale: '1.25' });
+  assert.equal(resized.bubbleScale, 1.25);
   assert.equal(publish.mock.callCount(), 3);
   assert.equal(discover.mock.callCount(), 0);
 });

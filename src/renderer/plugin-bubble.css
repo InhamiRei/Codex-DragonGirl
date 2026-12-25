@@ -1,3 +1,7 @@
+#plugin-card {
+  padding-left: max(32px, calc(var(--clip-left, 0px) - 3px));
+  padding-right: max(32px, calc(var(--clip-right, 0px) - 3px));
+}
 .plugin-bubble-content {
   display: flex;
   flex-direction: column;

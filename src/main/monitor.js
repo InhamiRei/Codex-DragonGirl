@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SettingsStore, isQuiet } from '../core/settings.js';
+import { WAIT_MAX_AGE } from '../core/desktop-waits.js';
 import { discoverHomes, publicInstance } from '../core/instances.js';
 import { readRecentQuota } from '../core/log-snapshot.js';
 import { instanceLabel } from '../shared/presentation.js';
@@ -24,6 +25,16 @@ const QUOTA_FRESH_MS = 120000;
 const CLI_RETRY_MS = 5000;
 // 现有原声最长约 1.66 秒，队列留出完整播放和阅读气泡的时间。
 const TASK_NOTICE_GAP_MS = 1750;
+
+// 回复只撤销对应卡片。明确结束的轮次、后续新轮次也能清除已失效的等待提醒。
+function waitEnded(wait, boundary) {
+  if (wait.home !== boundary.home || wait.thread !== boundary.thread) return false;
+  if (boundary.request) return wait.event === boundary.event && wait.request === boundary.request &&
+    (!boundary.turn || !wait.turn || boundary.turn === wait.turn) &&
+    (wait.event === 'question' || boundary.time >= wait.time);
+  if (boundary.start) return boundary.turn !== wait.turn && boundary.time > wait.time;
+  return wait.turn && boundary.turn ? wait.turn === boundary.turn : boundary.time >= wait.time;
+}
 
 // 只有会影响目录发现结果的字段需要重新查找实例。
 function instanceSettingsChanged(previous, saved) {
@@ -72,6 +83,11 @@ export class Monitor extends EventEmitter {
     this.alerts = new AlertTracker();
     this.activeTasks = new Map();
     this.seenTaskTurns = new Set();
+    // 提问和审批按卡片单独去重，不占用本轮完成通知的标记。
+    this.seenWaits = new Map();
+    this.waitBoundaries = [];
+    this.pendingWaits = new Map();
+    this.nextWaitId = 0;
     this.mainTaskNotices = [];
     this.subagentTaskNotices = [];
     this.taskNoticeAvailableAt = 0;
@@ -289,6 +305,8 @@ export class Monitor extends EventEmitter {
     this.apiUsage?.setTimezone(this.timezone);
     this.instances = next;
     if (changed || !this.configured) {
+      // 被隐藏或移除的实例不再向其它桌宠展示旧对话名。
+      this.receiveWaitEvents([], [], new Set(next.map(instance => instance.id)));
       this.configured = true;
       if (this.taskWorker) this.configureTaskWorker();
       else if (!this.taskWorkerRetry) this.startTaskWorker();
@@ -304,7 +322,8 @@ export class Monitor extends EventEmitter {
     let worker;
     try {
       worker = new Worker(new URL('../workers/task-worker.js', import.meta.url), {
-        workerData: { startedAt: this.taskStartedAt },
+        workerData: { startedAt: this.taskStartedAt, waitRoots: this.testMode || process.env.DRAGONGIRL_TEST === '1'
+          ? [path.join(this.directory, 'test-desktop-logs')] : undefined },
       });
     } catch {
       this.retryTaskWorker();
@@ -313,7 +332,7 @@ export class Monitor extends EventEmitter {
     this.taskWorker = worker;
     worker.on('message', (message) => {
       if (this.taskWorker !== worker) return;
-      if (message.type === 'tasks') this.receiveTaskEvents(message.tasks, message.starts);
+      if (message.type === 'tasks') this.receiveTaskEvents(message.tasks, message.starts, message.waits);
       else if (message.type === 'task-starts') this.receiveTaskEvents([], message.starts);
     });
     // 错误随后会触发退出，由退出处理统一恢复，避免重复启动。
@@ -336,6 +355,7 @@ export class Monitor extends EventEmitter {
   configureTaskWorker() {
     this.taskWorker?.postMessage({ type: 'configure', interval: this.settings.taskCheckSeconds * 1000,
       instances: this.instances.map(({ id, home }) => ({ id, home })) });
+    this.syncWaitApprovals();
   }
   // 系统恢复后核对遗漏的目录变化，随后沿用各会话的读取位置。
   reconcileTaskLogs() {
@@ -701,8 +721,60 @@ export class Monitor extends EventEmitter {
     }
   }
 
+  // 工作线程只需知道待匹配的审批编号，不需要缓存名称或回答。
+  syncWaitApprovals() {
+    const waits = [...this.pendingWaits.values()].filter(wait => wait.event === 'approval')
+      .map(({ home, thread, request, event }) => ({ home, thread, request, event }));
+    this.taskWorker?.postMessage({ type: 'approvals', waits });
+  }
+
+  // 列表使用进程内递增编号，旧按钮不会误删新请求。手动移除不会向 Codex 提交任何决定。
+  dismissWait(id) {
+    if (!this.pendingWaits.delete(id)) return;
+    this.mainTaskNotices = this.mainTaskNotices.filter(task => task.waitId !== id);
+    this.syncWaitApprovals();
+    this.emit('waits-changed');
+  }
+
+  // 静音的等待不占用任务完成的展示队列，已入队的声音在实际播放前再次检查开关。
+  waitSoundEnabled(event) {
+    return this.settings.soundEnabled && (event === 'question' ? this.settings.questionSound : this.settings.approvalSound);
+  }
+
+  // 有效期只用于去重和过滤旧日志。已显示的信封始终保留到对应请求解除。
+  receiveWaitEvents(waits, boundaries, known) {
+    const oldest = Date.now() - WAIT_MAX_AGE;
+    for (const [key, time] of this.seenWaits) if (time < oldest) this.seenWaits.delete(key);
+    this.waitBoundaries = this.waitBoundaries.filter(event => event.time >= oldest);
+    const closed = [...boundaries, ...waits.filter(event => event.resolved)];
+    let changed = false;
+    for (const event of closed) if (event.time >= oldest) this.waitBoundaries.push(event);
+    for (const [id, wait] of this.pendingWaits) {
+      if (known.has(wait.home) && !closed.some(event => waitEnded(wait, event))) continue;
+      this.pendingWaits.delete(id);
+      changed = true;
+    }
+    this.mainTaskNotices = this.mainTaskNotices.filter(task => !task.waitId ||
+      (task.time >= oldest && this.pendingWaits.has(task.waitId)));
+    const pending = new Set([...this.pendingWaits.values()].map(wait => wait.key));
+    for (const wait of waits) {
+      if (wait.resolved || !known.has(wait.home) || wait.time < oldest || !['question', 'approval'].includes(wait.event)) continue;
+      const key = JSON.stringify([wait.home, wait.thread, wait.turn, wait.event, wait.request]);
+      if (pending.has(key) || this.seenWaits.has(key)) continue;
+      this.seenWaits.set(key, wait.time);
+      if (isQuiet(this.settings) || this.waitBoundaries.some(event => waitEnded(wait, event))) continue;
+      const id = ++this.nextWaitId;
+      this.pendingWaits.set(id, { ...wait, key, id });
+      changed = true;
+      if (this.waitSoundEnabled(wait.event))
+        this.mainTaskNotices.push({ home: wait.home, event: wait.event, time: wait.time, waitId: id });
+    }
+    if (changed || waits.some(wait => wait.event === 'approval')) this.syncWaitApprovals();
+    if (changed) this.emit('waits-changed');
+  }
+
   // 计费观测先于免打扰和提醒去重；同一批的子代理通知排在主任务之后。
-  receiveTaskEvents(tasks, starts = []) {
+  receiveTaskEvents(tasks, starts = [], waits = []) {
     if (this.stopped) return;
     const known = new Set(this.instances.map(({ id }) => id));
     const terminals = new Map();
@@ -712,6 +784,7 @@ export class Monitor extends EventEmitter {
       if (!terminals.has(key) || task.status === 'complete') terminals.set(key, task);
     }
     const relay = this.apiUsage?.observeTasks(starts.filter((task) => known.has(task.home)), [...terminals.values()]);
+    this.receiveWaitEvents(waits, [...starts, ...terminals.values()].filter(task => task.source === '主任务'), known);
     const results = new Map();
     for (const task of tasks) {
       if (!known.has(task.home)) continue;
@@ -725,7 +798,7 @@ export class Monitor extends EventEmitter {
         || (prior.status === 'complete' && task.turnUsage && !prior.turnUsage))))
         results.set(key, task);
     }
-    if (!results.size) return;
+    if (!results.size && !waits.length) return;
     const quiet = isQuiet(this.settings);
     for (const [key, task] of results) {
       // 免打扰或关闭子代理时同样消费事件，之后开启时不补播。
@@ -756,8 +829,15 @@ export class Monitor extends EventEmitter {
       const task = (main ? this.mainTaskNotices : this.subagentTaskNotices).shift();
       const instance = this.instances.find(({ id }) => id === task.home);
       if (!instance || (!main && !this.settings.subagentNotifications)) continue;
+      if (task.waitId && (!this.pendingWaits.has(task.waitId) || !this.waitSoundEnabled(task.event)
+        || Date.now() - task.time > WAIT_MAX_AGE)) continue;
       this.lastTaskNoticeWasSubagent = !main;
       this.taskNoticeAvailableAt = Date.now() + TASK_NOTICE_GAP_MS;
+      if (task.waitId) {
+        // 不走任务通知，以免打断用量气泡、抢焦点或触发插件。
+        this.emit('wait-sound', task.home, task.event);
+        continue;
+      }
       this.notify(instance, main ? {
         dialogueKind: task.status === 'complete' ? 'complete' : task.status === 'cancelled' ? 'cancelled' : 'error',
         event: task.status === 'error' ? 'error' : 'complete',

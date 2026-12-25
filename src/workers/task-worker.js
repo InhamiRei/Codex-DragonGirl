@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { isInheritedEvent, parserState, parseUsageEvent, TASK_END_EVENTS, tokens } from '../core/usage-parser.js';
 import { readLogLines } from '../core/log-lines.js';
+import { waitResolutions, DesktopWaitReader } from '../core/desktop-waits.js';
 
 // 定期检查近期日志，目录监听跟踪旧会话的追加，低频核对补齐漏掉的系统事件。
 const RECONCILE_MS = 60000;
@@ -15,6 +16,8 @@ const LOG_MARKERS = LOG_TYPES.map((type) => `"${type}"`);
 const EVENT_MARKERS = EVENT_TYPES.map((type) => `"${type}"`);
 const EMPTY_USAGE = Object.freeze(tokens());
 const sources = new Map();
+// 多实例共用桌面通知日志，测试工作线程只能查看传入的隔离目录。
+const desktopWaits = new DesktopWaitReader(workerData.startedAt, workerData.waitRoots);
 let interval, timer, scanning = false;
 
 // 与账本一样用文件编号和创建时间识别更换，支持 Windows 和 macOS。
@@ -200,6 +203,14 @@ async function checkFile(source, file, changedByWatch) {
     }
     for await (const entry of logLines(file, start, stat.size)) {
       offset = entry.offset;
+      // 任务继续执行时也可撤销已处理的卡片。没有对应审批时跳过操作结果，避免反序列化工具输出。
+      if (state.source === '主任务' && state.thread) {
+        const approvals = source.approvals.get(state.thread);
+        for (const answer of waitResolutions(entry.line, state.thread, approvals)) {
+          if (answer.time > workerData.startedAt && !isInheritedEvent(answer, state, answer.time))
+            tasks.push({ home: source.id, thread: state.thread, request: answer.request, time: answer.time, event: answer.event, resolved: true });
+        }
+      }
       const task = applyTaskEvent(taskEvent(entry.line), state, source.id);
       if (!task) continue;
       if (!(task.time > workerData.startedAt)) continue;
@@ -320,16 +331,31 @@ async function checkSource(source) {
   return sources.get(source.id) === source ? tasks : [];
 }
 
+// 只为主进程尚未移除的审批保留匹配编号，避免将无关命令的标识送到主进程。
+function trackApprovals(waits) {
+  for (const { home, thread, request, event } of waits) {
+    const map = sources.get(home)?.approvals;
+    if (!map || event !== 'approval') continue;
+    if (!map.has(thread)) map.set(thread, new Set());
+    map.get(thread).add(request);
+  }
+}
+
 // 同一批发送开始和结束边界；只有开始时用独立消息，保持原有完成任务消息的契约。
 async function scan() {
   timer = null;
   scanning = true;
   try {
+    // 先读通知，再查同一批会话的答复和结束边界，已经处理的卡片无需进入展示队列。
+    const waits = await desktopWaits.scan(sources).catch(() => []);
+    trackApprovals(waits);
     const batches = await Promise.allSettled([...sources.values()].map(checkSource));
     const events = batches.flatMap((batch) => batch.status === 'fulfilled' ? batch.value : []);
     const starts = events.filter((task) => task.start);
-    const tasks = events.filter((task) => !task.start);
-    if (tasks.length) parentPort.postMessage({ type: 'tasks', tasks, ...(starts.length ? { starts } : {}) });
+    const tasks = events.filter((task) => !task.start && !task.resolved);
+    waits.push(...events.filter(task => task.resolved));
+    if (tasks.length || waits.length)
+      parentPort.postMessage({ type: 'tasks', tasks, ...(starts.length ? { starts } : {}), ...(waits.length ? { waits } : {}) });
     else if (starts.length) parentPort.postMessage({ type: 'task-starts', starts });
   } finally {
     scanning = false;
@@ -361,7 +387,7 @@ function configure({ instances, interval: nextInterval }) {
   let added = false;
   for (const { id, home } of instances) {
     if (sources.has(id)) continue;
-    sources.set(id, { id, home, root: path.join(home, 'sessions'), files: new Map(),
+    sources.set(id, { id, home, root: path.join(home, 'sessions'), files: new Map(), approvals: new Map(),
       recent: new Map(), polledFolders: new Map(), changed: new Set(), folders: new Set(), retries: new Set(), reconcile: true });
     added = true;
   }
@@ -376,6 +402,10 @@ function configure({ instances, interval: nextInterval }) {
 // 一个 Worker 负责所有实例，核对过程与账本的查询和重建队列独立。
 parentPort.on('message', (message) => {
   if (message.type === 'configure') configure(message);
+  if (message.type === 'approvals') {
+    for (const source of sources.values()) source.approvals.clear();
+    trackApprovals(message.waits);
+  }
   if (message.type === 'reconcile') reconcileSources();
 });
 setInterval(reconcileSources, RECONCILE_MS).unref();

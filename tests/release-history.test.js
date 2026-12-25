@@ -29,16 +29,18 @@ test('语言目录自动列出已安装语言并覆盖离线发布历史', () =>
     for (const [locale, label] of titles) {
       useLanguage(languageFor(locale));
       assert.equal(t('changelog.title'), label);
-      const current = releaseTranslation('1.10.4');
+      const current = releaseTranslation('1.10.5');
       assert.equal(current.length, 4);
-      assert.match(current.at(-1), /Tokens/);
+      assert.match(current[1], /100%.*125%.*150%/);
+      assert.match(current.at(-1), /Codex/);
+      assert.match(releaseTranslation('1.10.4').at(-1), /Tokens/);
       assert.equal(releaseTranslation('1.10.3').length, 2);
       assert.equal(releaseTranslation('1.10.2').length, 4);
       for (const [version] of RELEASE_DATES) assert.ok(releaseTranslation(version).length > 1, version);
     }
-    // 离线历史使用 1.10.3 的正式发布日期，本机版 1.10.4 只显示版本说明。
-    assert.deepEqual(RELEASE_DATES[0], ['1.10.3', '2026-12-22T02:05:20Z']);
-    assert.equal(RELEASE_DATES.some(([version]) => version === '1.10.4'), false);
+    // 离线历史使用 1.10.4 的正式发布日期，本机版 1.10.5 只显示版本说明。
+    assert.deepEqual(RELEASE_DATES[0], ['1.10.4', '2026-12-23T10:54:58Z']);
+    assert.equal(RELEASE_DATES.some(([version]) => version === '1.10.5'), false);
   } finally {
     useLanguage(languageFor('zh-CN'));
   }

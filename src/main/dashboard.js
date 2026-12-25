@@ -125,6 +125,8 @@ export class Dashboard {
       pluginMenu: pet=>this.plugins.menu(pet),
       pluginMenuKey: ()=>this.plugins.menuKey(),
       pluginAction: (pet,choice)=>this.plugins.interact(pet,choice.id,choice.key,choice.token),
+      // 编号仅对应当前运行中的一条提醒，移除操作不会访问 Codex。
+      dismissWait: id => monitor.dismissWait(id),
       refresh: () => void monitor.refreshAll().catch(() => {}),
       bubbleFor: (c) => this.bubbleFor(c),
       saveFollowOffset: (c, offset) => this.saveFollowOffset(c, offset),
@@ -195,10 +197,15 @@ export class Dashboard {
     powerMonitor.on('resume', this.onResume);
     // 规则只消费监控器已核验的额度变化。
     monitor.on('plugin-quota',(home,quota)=>this.plugins.quota(home,quota));
+    // 信封立即更新，声音单独排队。等待不再占用普通气泡、任务插件或系统通知。
+    monitor.on('waits-changed', () => this.syncWaitLists());
+    monitor.on('wait-sound', (home, event) => {
+      // 提示音仍可提醒后台实例；切换信封时不再补播。
+      if (!this.stopping) (this.petForHome(home) ?? this.primary).notify(event);
+    });
     monitor.on('notice', (notice) => {
       if (this.stopping) return;
-      const pet =
-        [this.primary, ...this.pets.values()].find((c) => c.instanceId === notice.home) || this.primary;
+      const pet = this.petForHome(notice.home) ?? this.primary;
       // 气泡与系统通知共用本轮数据，缺少数据时沿用当前角色的完成台词。
       const completion = notice.turnUsage ? completionBubble(notice.turnUsage) : null;
       const text = completion?.text ?? (notice.dialogueKind ? pet.nextDialogue(notice.dialogueKind) : notice.text);
@@ -217,6 +224,47 @@ export class Dashboard {
         n.show();
       }
     });
+  }
+
+  // 只返回绑定同一实例的角色。同目录的多个进程只显示一份信封。
+  petForHome(home) {
+    return [this.primary, ...this.pets.values()].find(pet => !pet.stopping && pet.instanceId === home);
+  }
+
+  // 角色创建与信封分配共用同一条规则。独立桌面始终只有主角色。
+  get separatePets() {
+    const { mode, multiplePets } = this.monitor.settings;
+    return mode === 'follow' && multiplePets;
+  }
+
+  // 汇总时沿用管理页显示名，重名实例加上各自在实例列表中的序号，不向列表传目录或账户资料。
+  waitInstanceNames() {
+    const instances = this.latest?.instances ?? this.monitor.instances;
+    const labels = new Map();
+    if (this.separatePets || instances.length < 2 || !this.monitor.pendingWaits.size) return labels;
+    const names = instances.map(instance => instanceLabel(instance, this.monitor.settings));
+    const duplicates = new Set(names.filter((name, i) => names.indexOf(name) !== i));
+    instances.forEach(({ id }, i) => {
+      labels.set(id, duplicates.has(names[i]) ? `#${i + 1} · ${names[i]}` : names[i]);
+    });
+    return labels;
+  }
+
+  // 单角色汇总所有实例，多个角色各自接收对应实例的待办。切换前台不会消费或重播提醒。
+  syncWaitLists() {
+    if (this.stopping) return;
+    const lists = new Map();
+    const names = this.waitInstanceNames();
+    for (const { id, home, event, name, time } of this.monitor.pendingWaits.values()) {
+      const pet = this.separatePets ? this.petForHome(home) : this.primary;
+      // 分开显示时没有对应角色的待办留在监控器里，直到关联角色重新出现。
+      if (!pet) continue;
+      if (!lists.has(pet)) lists.set(pet, []);
+      const instanceName = names.get(home);
+      lists.get(pet).push({ id, event, name, time, ...(instanceName ? { instanceName } : {}) });
+    }
+    for (const pet of [this.primary, ...this.pets.values()])
+      pet.setWaits((lists.get(pet) || []).sort((a, b) => b.time - a.time || b.id - a.id));
   }
   // 工作区缩小或所在显示器断开时，让标题栏和底部操作都留在可访问范围内。
   fitWindow(window, initialDisplay) {
@@ -460,13 +508,16 @@ export class Dashboard {
   async syncPets() {
     const settings = this.monitor.settings,
       selected = this.selected();
+    // 开启分实例或重新绑定角色时先收起旧列表，单只龙娘在实例间移动时仍保留汇总。
+    if (this.separatePets && (this.primary.instanceId !== selected?.id || this.primary.waits?.[0]?.instanceName))
+      this.primary.setWaits([]);
     this.primary.instanceId = selected?.id;
     this.primary.home = selected?.home;
     // 共用账户目录的多个进程失去前台时，继续跟随刚才使用的那一个。
     const primaryProcess = followProcess(this.monitor.processes, selected?.home, this.primary.followPID);
     this.primary.followPID = primaryProcess?.pid;
     const extra =
-      settings.multiplePets && settings.mode === 'follow'
+      this.separatePets
         ? this.monitor.processes.filter(
             (p) =>
               p.pid !== primaryProcess?.pid && this.latest?.instances.some((i) => i.home === p.home),
@@ -510,6 +561,7 @@ export class Dashboard {
       pet.updateMenu();
       pet.refreshUsageBubble();
     }
+    this.syncWaitLists();
     this.follow();
   }
   // 菜单和陪伴配置使用相同的角色设置，切换时保留位置和其他偏好。
@@ -589,6 +641,8 @@ export class Dashboard {
           pet.applyCharacter();
           if (pet.visible) pet.show();
         }
+        // 独立桌面的多个置顶窗口也要按系统实际顺序检查，不能只看 Electron 的置顶标记。
+        if (process.platform === 'win32') pet.checkDesktopOrder(this.monitor.windowOrder);
         pet.syncPrayerWave();
         continue;
       }

@@ -54,9 +54,15 @@ test('普通设置草稿不能撤销添加目录，重置仍能移除手动目�
 // 模拟原生进程快照，主角色跟随 A，附属角色始终由第二个 PID 提供。
 test('附属角色及时刷新别名，PID 绑定到另一目录时回收旧角色并改用新实例', async (t) => {
   // 主角色在本例只作为跟随入口，不创建真实窗口。
-  const primary = { updateMenu() {}, setAppearance() {}, refreshUsageBubble() {} };
+  const primary = {
+    updateMenu() {}, setAppearance() {}, refreshUsageBubble() {},
+    // 只保留真正交给主角色的字段，检查切换账户后的重新分配。
+    setWaits(waits) { this.waits = waits; },
+  };
   const monitor = {
     directory: os.tmpdir(),
+    pendingWaits: new Map(['a', 'b', 'c'].map((home, i) => [i + 1,
+      { id:i + 1, home, name:home, event:'question', time:i, request:'私有编号', thread:'对话编号' }])),
     settings: { ...normalizeSettings(), mode: 'follow', multiplePets: true },
     processes: [{ home: 'a', pid: 1, frontmost: true }, { home: 'b', pid: 2 }],
   };
@@ -65,7 +71,7 @@ test('附属角色及时刷新别名，PID 绑定到另一目录时回收旧角�
     primary, monitor, latest: { instances }, pets: new Map(), follow() {},
   });
   t.mock.method(Companion.prototype, 'start', async () => {});
-  t.mock.method(Companion.prototype, 'stop', async function () { this.stopping = true; });
+  t.mock.method(Companion.prototype, 'stop', async function () { this.stopping = true; Companion.registry.delete(this); });
   t.mock.method(Companion.prototype, 'setAppearance', () => {});
   await dashboard.syncPets();
   const old = dashboard.pets.get(2);
@@ -73,6 +79,8 @@ test('附属角色及时刷新别名，PID 绑定到另一目录时回收旧角�
     Companion.registry.delete(old);
     for (const pet of dashboard.pets.values()) Companion.registry.delete(pet);
   });
+  assert.deepEqual(primary.waits.map(wait => wait.name), ['a']);
+  assert.deepEqual(old.waits, [{ id:2, event:'question', name:'b', time:1 }]);
   instances[1].name = monitor.settings.aliases.b = '新别名';
   await dashboard.syncPets();
   assert.equal(dashboard.pets.get(2), old);
@@ -83,4 +91,70 @@ test('附属角色及时刷新别名，PID 绑定到另一目录时回收旧角�
   assert.equal(dashboard.pets.size, 1);
   assert.equal(dashboard.pets.get(2).home, 'c');
   assert.equal(dashboard.pets.get(2).instanceId, 'c');
+  assert.deepEqual(primary.waits.map(wait => wait.name), ['a']);
+  assert.deepEqual(dashboard.pets.get(2).waits.map(wait => wait.name), ['c']);
+  monitor.settings.multiplePets = false;
+  await dashboard.syncPets();
+  assert.deepEqual(primary.waits.map(wait => wait.name), ['c', 'b', 'a']);
+  assert.deepEqual(primary.waits.map(wait => wait.instanceName), ['c', '新别名', 'a']);
+  assert.equal(monitor.pendingWaits.size, 3);
+});
+
+// 单只角色汇总后台实例，固定前台或改别名都不能漏掉未处理的卡片。
+test('单角色跟随 B 时保留 A 的三条提醒，修改别名、重名和分开显示时同步更新', async () => {
+  const instances = ['a','b'].map(home => ({ home, id:home, name:home, frontmost:home === 'a' }));
+  const monitor = {
+    settings:{ ...normalizeSettings(), mode:'follow', multiplePets:false },
+    processes:instances.map(({ home }, index) => ({ pid:9001 + index, home })),
+    pendingWaits:new Map([1,2,3].map(id => [id, { id, home:'a', name:'相同标题', time:id, event:'question' }])),
+  };
+  const primary = new Companion(os.tmpdir());
+  const dashboard = Object.assign(Object.create(Dashboard.prototype), {
+    primary, monitor, latest:{ instances }, pets:new Map(), follow() {},
+  });
+  // 使用真实的信封更新和窗口释放逻辑，省去原生立绘加载。
+  primary.setAppearance = () => {};
+  primary.updateMenu = () => {};
+  primary.refreshUsageBubble = () => {};
+  // 模拟前台焦点改变和切到其他程序，检查当前编号、排序和计数。
+  async function select(frontmost, expected, ids) {
+    for (const instance of instances) instance.frontmost = instance.id === frontmost;
+    await dashboard.syncPets();
+    assert.equal(primary.instanceId, expected);
+    assert.deepEqual(primary.waits.map(wait => wait.id), ids);
+  }
+  try {
+    await select('a', 'a', [3,2,1]);
+    await select('b', 'b', [3,2,1]);
+    assert.ok(primary.waits.every(wait => wait.instanceName === 'a'));
+    monitor.pendingWaits.set(4, { id:4, home:'b', name:'相同标题', time:4, event:'approval' });
+    dashboard.syncWaitLists();
+    assert.deepEqual(primary.waits.map(wait => wait.instanceName), ['b','a','a','a']);
+    // 改名不更换提醒编号，相同别名也要能区分来源。
+    instances[0].name = monitor.settings.aliases.a = '项目';
+    instances[1].name = monitor.settings.aliases.b = '项目';
+    await select(null, 'b', [4,3,2,1]);
+    assert.deepEqual(primary.waits.map(wait => wait.instanceName), ['#2 · 项目','#1 · 项目','#1 · 项目','#1 · 项目']);
+    monitor.pendingWaits.delete(3);
+    monitor.settings.selectedHome = 'a';
+    await select('b', 'a', [4,2,1]);
+    // 切到每实例一只，即使 B 暂时没有进程也不能把它的待办继续发给 A。
+    let destroyed = false;
+    primary.waitListOpen = true;
+    primary.windows.set('wait-list', { isDestroyed:() => false, destroy() { destroyed = true; } });
+    monitor.settings.multiplePets = true;
+    monitor.processes = monitor.processes.slice(0,1);
+    await select('b', 'a', [2,1]);
+    assert.ok(destroyed && !primary.waitListOpen && !primary.windows.has('wait-list'));
+    assert.ok(primary.waits.every(wait => !wait.instanceName));
+    // 独立桌面始终是一只角色；恢复到单账号时，即使待办编号不变也要隐藏来源。
+    monitor.settings.mode = 'desktop';
+    await select('b', 'a', [4,2,1]);
+    monitor.pendingWaits.delete(4);
+    instances.pop();
+    await select('a', 'a', [2,1]);
+    assert.ok(primary.waits.every(wait => !Object.hasOwn(wait, 'instanceName')));
+  } finally {
+    Companion.registry.delete(primary);
+  }
 });

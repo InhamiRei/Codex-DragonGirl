@@ -164,6 +164,77 @@ async function expectStack(host, cover, covered, bubble = true, raised = !covere
   catch (error) { throw new Error(`${error.message}\n${JSON.stringify(last)}`); }
 }
 
+// 系统快照独立验证两扇原生窗口的前后顺序，避免仅在页面或主进程状态中交换层级。
+async function checkBubbleOrder(host) {
+  const { scale, bubbleScale, pluginId } = await application.evaluate(() => {
+    const { companion: pet } = globalThis.__dragonGirlApp;
+    const scale = pet.state.scale, bubbleScale = pet.appearance.settings.bubbleScale;
+    pet.setScale(.5);
+    pet.setAppearance({ ...pet.appearance, settings: { ...pet.appearance.settings, bubbleScale: 1.5 } });
+    pet.showBubble('先显示的系统气泡', 'speech');
+    pet.showPluginBubble({ text: '后显示的插件提醒', plugin: { id: 'test.order', token: 'order', buttons: [] } });
+    return { scale, bubbleScale, pluginId: pet.windows.get('plugin-bubble').getMediaSourceId().split(':')[1] };
+  });
+  // 等待窗口实际进入正确的原生层级，跟随心跳也必须保留最近一次点击的选择。
+  const expectOrder = async (front, back) => {
+    await until(() => {
+      const { order } = systemState(host.child.pid);
+      return order.indexOf(front) >= 0 && order.indexOf(front) < order.indexOf(back) &&
+        order.indexOf(back) < order.indexOf(ids.character);
+    }, '两个气泡的实际窗口层级与显示或点击顺序不符');
+  };
+  await expectOrder(ids.bubble, pluginId);
+  // 原生窗口进入系统列表时，Playwright 可能尚未收到新页面的导航事件。
+  const plugin = await until(() => application.windows().find(page => page.url().endsWith('/plugin-bubble.html')),
+    '未找到已显示的插件气泡页面');
+  await plugin.locator('#plugin-card').click({ position: { x: 170, y: 50 } });
+  await expectOrder(pluginId, ids.bubble);
+  const system = application.windows().find(page => page.url().endsWith('/bubble.html'));
+  await system.locator('#bubble').click({ position: { x: 60, y: 80 } });
+  await expectOrder(ids.bubble, pluginId);
+  // 在两个气泡保持可见时加入一条待办。直接核对操作系统的叠放顺序，避免气泡遮挡信封。
+  const waitId = await application.evaluate(() => {
+    const { companion, monitor } = globalThis.__dragonGirlApp;
+    monitor.receiveTaskEvents([], [], [{ home:companion.instanceId, thread:'wait-order', request:'card', name:'层级验证',
+      time:Date.now(), event:'question', turn:companion.followMode ? 'follow' : 'desktop' }]);
+    return companion.waits[0]?.id;
+  });
+  assert.ok(waitId);
+  const character = application.windows().find(page => page.url().endsWith('/character.html'));
+  await character.locator('#wait-badge').click({ timeout:5000 });
+  const listId = await until(() => application.evaluate(() => {
+    const window = globalThis.__dragonGirlApp.companion.windows.get('wait-list');
+    return window?.isVisible() && window.getMediaSourceId().split(':')[1];
+  }), '无法展开待办列表');
+  // 用户点击下层气泡后，两只气泡可以换位，但均不能跑到信封或列表前面。
+  const expectMailOrder = async (upper, lower) => {
+    const expected = [listId, ids.character, upper, lower];
+    let actual;
+    try {
+      await until(() => {
+        const { order } = systemState(host.child.pid);
+        actual = order.filter(id => expected.includes(id));
+        return actual.join(',') === expected.join(',');
+      }, '信封、待办列表或气泡的原生顺序不正确');
+    } catch (error) {
+      // 只记录本次隔离测试创建的四个窗口，便于区分窗口缺失和顺序错误。
+      throw new Error(error.message + ' ' + JSON.stringify({ expected, actual, state:await companionState() }));
+    }
+  };
+  await expectMailOrder(ids.bubble, pluginId);
+  await plugin.locator('#plugin-card').click({ position: { x: 170, y: 50 } });
+  await expectMailOrder(pluginId, ids.bubble);
+  await application.evaluate((_, id) => globalThis.__dragonGirlApp.monitor.dismissWait(id), waitId);
+  await expectOrder(pluginId, ids.bubble);
+  await application.evaluate((_, { scale, bubbleScale }) => {
+    const { companion: pet } = globalThis.__dragonGirlApp;
+    pet.hidePluginBubble();
+    pet.hideBubble();
+    pet.setAppearance({ ...pet.appearance, settings: { ...pet.appearance.settings, bubbleScale } });
+    pet.setScale(scale);
+  }, { scale, bubbleScale });
+}
+
 // 通过真实 HWND 读取扩展样式，覆盖 Electron 动态修改激活状态前后的结果。
 async function checkWindowsWindowStyle(host, view, id) {
   const WS_EX_TOOLWINDOW = 0x80;
@@ -735,6 +806,7 @@ try {
   assert.equal(desktop.windows.character.visible, true);
   assert.equal(desktop.windows.character.topmost, true);
   assert.equal(desktop.windows.bubble.topmost, true);
+  await checkBubbleOrder(host);
   // 独立桌面也可以在 Codex 上播放波纹；把测试角色移到波纹实际经过的位置，检查其保持在特效上方。
   await send(host, 'restore');
   await raise(host, cover);
@@ -782,6 +854,7 @@ try {
   await send(host, 'restore');
   await raise(host, cover);
   await expectStack(host, cover, false, false);
+  await checkBubbleOrder(host);
   const frontBeforeWave = systemState(host.child.pid).host.frontmost;
   // 按原生窗口实例记录穿透设置，校验时读取这次实际显示的特效窗口。
   await application.evaluate(({ BrowserWindow }) => {
@@ -893,6 +966,7 @@ try {
   report.checks.push('震荡波放出时收起气泡、渐变波纹扫过宿主远角、鼠标穿透、结束和最小化清理');
   report.checks.push('特效位于角色后方、窗口桥中断立即收起并在自动重连后恢复');
   report.checks.push('同进程管理页遮挡角色与气泡并保留焦点');
+  report.checks.push('独立桌面和跟随模式下，重叠的气泡按打开顺序排列，点击后双向交换实际层级');
   if (!isMac) report.checks.push('Windows 大型非模态面板、阻塞对话框与最大化宿主聚焦', '真实点击透明角落交给宿主、脸部打开气泡',
     '角色、系统与插件气泡、波纹使用工具窗口，管理窗口保留任务栏入口',
     '同进程置顶工具窗实际遮挡角色与气泡，主窗最小化时收起，聚焦恢复原主窗',

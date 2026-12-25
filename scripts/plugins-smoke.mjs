@@ -6,6 +6,7 @@ import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -225,6 +226,166 @@ async function community() {
   await card.waitFor({ state: 'detached' });
 }
 
+// 从隔离桌面通知和会话日志走到实际信封。验收覆盖切换角色、气泡共存、自动解除和手动移除。
+async function verifyWaitInbox() {
+  const folder = path.join(data, 'test-desktop-logs');
+  const thread = '33333333-3333-7333-8333-333333333333';
+  const turn = '44444444-4444-7444-8444-444444444444';
+  const db = new DatabaseSync(path.join(user, '.codex', 'state_5.sqlite'));
+  try {
+    db.exec('CREATE TABLE threads(id TEXT, name TEXT, source TEXT, thread_source TEXT, archived INTEGER)');
+    db.prepare("INSERT INTO threads VALUES (?, '检查代码', 'vscode', 'user', 0)").run(thread);
+  } finally { db.close(); }
+  await fs.mkdir(folder, { recursive: true });
+  const file = path.join(folder, 'codex-desktop-test.log');
+  const character = application.windows().find(w => w.url().endsWith('/character.html'));
+  const badge = character.locator('#wait-badge');
+  character.setDefaultTimeout(8000);
+  // 临时记录声音事件，不播放测试音效。其它派送入口在本次等待验收中都不应该收到调用。
+  await application.evaluate(({ Notification }) => {
+    const { monitor, dashboard, companion: pet } = globalThis.__dragonGirlApp;
+    pet.hideBubble();
+    pet.hidePluginBubble();
+    pet.setScale(.5);
+    monitor.settings.approvalSound = true;
+    globalThis.__waitSignals = [];
+    Notification.prototype.show = () => globalThis.__waitSignals.push('system');
+    dashboard.plugins.task = () => globalThis.__waitSignals.push('plugin');
+    const target = pet.windows.get('character').webContents;
+    const original = target.send.bind(target);
+    // 只拦截声音，保留角色和气泡的正常通信。
+    target.send = (channel, ...args) => {
+      if (channel === 'dg:sound') globalThis.__waitSignals.push(args[0]);
+      else original(channel, ...args);
+    };
+  });
+  // 写入完成后立即触发同一条增量检查路径，无需猜测定时器何时触发。
+  const append = async (line) => {
+    await fs.appendFile(file, new Date().toISOString() + ' info [desktop-notifications] ' + line + '\n');
+    await application.evaluate(() => globalThis.__dragonGirlApp.monitor.reconcileTaskLogs());
+  };
+  // 计数来自同一角色窗口，检查数字时也确认按钮确实可见。
+  const count = n => character.waitForFunction(expected => {
+    const badge = document.getElementById('wait-badge');
+    return expected === 0 ? badge.hidden : !badge.hidden && badge.textContent.trim() === String(expected);
+  }, n);
+  const item = JSON.stringify(['request_user_input_async', 'call_wait', 0]);
+  const id = JSON.stringify(['profile', 'user', 'local', thread, turn, item]);
+  await append('forward show kind=question notificationId=async-question-' + id);
+  await count(1);
+  assert.deepEqual(await application.evaluate(() => globalThis.__waitSignals), []);
+  // 点击原客户端的通知仍然没有提交答案，同卡重复日志不会加一。
+  await append('notification click open notificationId=async-question-' + id);
+  await append('forward show kind=question notificationId=async-question-' + id);
+  await append('show notification conversationId=' + thread + ' kind=permission requestId=57');
+  await count(2);
+  assert.deepEqual(await application.evaluate(() => {
+    const pet = globalThis.__dragonGirlApp.companion;
+    return [globalThis.__waitSignals, pet.bubbleVisible, pet.windows.has('wait-list')];
+  }), [['approval'], false, false]);
+  const opening = application.waitForEvent('window', { timeout:8000 });
+  await badge.click();
+  const list = await opening;
+  list.setDefaultTimeout(8000);
+  await list.locator('[data-event="question"]').filter({ hasText:'等你回答' }).waitFor();
+  await list.locator('[data-event="approval"]').filter({ hasText:'等你批准' }).waitFor();
+  assert.deepEqual(await list.locator('li strong').allTextContents(), ['检查代码', '检查代码']);
+  assert.equal(await list.locator('time').first().textContent(), '刚刚');
+  assert.equal(await application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('wait-list').isFocusable()), false);
+  if (process.env.DRAGONGIRL_PLUGIN_SHOTS)
+    await list.screenshot({ scale:'css', path:path.join(process.env.DRAGONGIRL_PLUGIN_SHOTS,'wait-list.png') });
+  await list.locator('#close').click();
+  await character.locator('#wait-badge[aria-expanded="false"]').waitFor();
+  await count(2);
+  // 使用真实换装流程与同一只信封，不能因切角色清空、串色或重复发声。
+  const colors = new Set();
+  for (const [role, scale] of [['dragon', .6], ['maro', 1], ['kokkoro', 1.5], ['kanna', .5]]) {
+    await application.evaluate(async (_, { role, scale }) => {
+      const { dashboard, companion } = globalThis.__dragonGirlApp;
+      // 绵羊帽和单马尾的外轮廓不同于默认散发，检查换装时的真实避让位置。
+      if (role === 'dragon') await dashboard.monitor.saveSettings(settings => ({
+        ...settings, dragonHairstyleId:'ponytail', dragonOutfitId:'milk-lamb',
+      }), { refreshUsage:false });
+      await dashboard.selectCharacter(role);
+      companion.setScale(scale);
+    }, { role, scale });
+    await character.waitForFunction(role => {
+      const asset = document.querySelector('#portrait')?.dataset.asset;
+      return document.querySelector('#wait-badge').dataset.role === role && (role === 'dragon'
+        ? document.querySelector('#portrait')?.dataset.outfit === 'milk-lamb' : asset?.includes('/' + role + '/'));
+    }, role);
+    await count(2);
+    colors.add(await badge.locator('span').evaluate(node => getComputedStyle(node).backgroundColor));
+    const bounds = await badge.boundingBox();
+    assert.ok(bounds.width >= 35 && bounds.width <= 45 && bounds.height >= 35);
+    // 点击框必须完整处于当前工作区，贴边的透明外框可以越界。
+    assert.equal(await application.evaluate((_, box) => {
+      const pet = globalThis.__dragonGirlApp.companion;
+      const frame = pet.windows.get('character').getBounds(), area = pet.display.workArea;
+      const x = frame.x + box.x, y = frame.y + box.y;
+      return x >= area.x && x + box.width <= area.x + area.width &&
+        y >= area.y && y + box.height <= area.y + area.height;
+    }, bounds), true);
+    if (process.env.DRAGONGIRL_PLUGIN_SHOTS)
+      await character.screenshot({ scale:'css', path:path.join(process.env.DRAGONGIRL_PLUGIN_SHOTS,'mail-' + role + '.png') });
+  }
+  assert.equal(colors.size, 4);
+  await badge.click();
+  await character.locator('#wait-badge[aria-expanded="true"]').waitFor();
+  // 新气泡不能覆盖已展开列表，也不能覆盖或清除信封。
+  await application.evaluate(() => {
+    const pet = globalThis.__dragonGirlApp.companion;
+    pet.showBubble('用量保留', 'speech');
+    pet.showPluginBubble({ text:'喝水保留', plugin:{ id:'test.mail', token:'keep', buttons:[] } });
+  });
+  await count(2);
+  assert.deepEqual(await application.evaluate(() => {
+    const pet = globalThis.__dragonGirlApp.companion;
+    return [pet.orderedWindows().at(-1) === pet.windows.get('wait-list'), pet.waitListOpen, !!pet.gesture.active];
+  }), [true, true, false]);
+  // 真实格式的答复只移除提问，保留同一会话的审批。
+  const text = '<send_user_message_question_reply>' + JSON.stringify([{ questionItemId:item, answer:'样例' }]) + '</send_user_message_question_reply>';
+  const events = [{ type:'session_meta', payload:{ id:thread, source:'vscode' } },
+    { type:'response_item', payload:{ type:'message', role:'user', content:[{ type:'input_text', text }] } }];
+  await fs.writeFile(path.join(user, '.codex', 'sessions', 'answer.jsonl'),
+    events.map(event => JSON.stringify({ timestamp:new Date(), ...event }) + '\n').join(''));
+  await application.evaluate(() => globalThis.__dragonGirlApp.monitor.reconcileTaskLogs());
+  await count(1);
+  await list.locator('[data-event="question"]').waitFor({ state:'detached' });
+  // 临时验证长列表可滚动和二次开关，过期的单条编号以及其它窗口发来的移除请求都不可用。
+  await application.evaluate(() => {
+    const { monitor, companion } = globalThis.__dragonGirlApp;
+    const time = Date.now();
+    const extra = Array.from({ length:5 }, (_, i) => ({ home:companion.instanceId, name:'长对话名'.repeat(14),
+      event:'question', time, thread:'another', turn:'next', request:'extra-' + i }));
+    monitor.receiveTaskEvents([], [], extra);
+  });
+  await count(6);
+  await list.waitForFunction(() => document.querySelectorAll('li').length === 6);
+  assert.ok(await list.locator('#items').evaluate(node => node.scrollHeight > node.clientHeight && node.scrollWidth === node.clientWidth));
+  const idToKeep = await list.locator('[data-event="approval"]').getAttribute('data-id');
+  await character.evaluate(id => window.dragonGirl.dismissWait(Number(id)), idToKeep);
+  await badge.click();
+  await character.locator('#wait-badge[aria-expanded="false"]').waitFor();
+  await count(6);
+  await badge.click();
+  await character.locator('#wait-badge[aria-expanded="true"]').waitFor();
+  await application.evaluate(() => {
+    const { monitor, companion } = globalThis.__dragonGirlApp;
+    monitor.receiveTaskEvents([], [{ start:true, source:'主任务', home:companion.instanceId, thread:'another', turn:'following', time:Date.now()+1 }]);
+  });
+  await count(1);
+  await list.waitForFunction(() => document.querySelectorAll('li').length === 1);
+  await list.locator('[data-event="approval"] .dismiss').click();
+  await count(0);
+  assert.deepEqual(await application.evaluate(() => {
+    const { companion:pet, monitor } = globalThis.__dragonGirlApp;
+    return [globalThis.__waitSignals, monitor.pendingWaits.size, pet.windows.has('wait-list'),
+      pet.bubbleVisible, pet.pluginBubbleVisible, pet.bubbleModel.text, pet.pluginBubbleModel.text];
+  }), [['approval'], 0, false, true, true, '用量保留', '喝水保留']);
+  console.log('星星信封通过：四角色、同卡去重、静音提问、审批提示音、列表收起、自动解除和手动移除');
+}
+
 try {
   await fs.mkdir(data);
   await fs.mkdir(path.join(user, '.codex', 'sessions'), { recursive: true });
@@ -334,8 +495,100 @@ try {
   });
   assert.deepEqual(await verticalTail(), { direction: 'center', aligned: true, sizes: ['14px', '10px', '8px', '6px'] });
   await snapshotBubble(bubble);
+  // 固定档按标准画布计算。独立窗口、文字、按钮和两颗小泡应同倍率放大，不能重复乘角色比例。
+  const scaleBubble = async (scale) => {
+    const scales = await application.evaluate((_, value) => {
+      const pet = globalThis.__dragonGirlApp.companion;
+      pet.setAppearance({ ...pet.appearance, settings: { ...pet.appearance.settings, bubbleScale: value } });
+      return [pet.bubbleModel.scale, pet.pluginBubbleModel.scale];
+    }, scale);
+    assert.deepEqual(scales, [scale, scale]);
+    await bubble.waitForFunction(expected => document.body.dataset.ready === 'true' &&
+      Number(document.documentElement.style.getPropertyValue('--bubble-scale')) === expected, scale);
+  };
+  // 比较真实缩放后的元素边界，不把设计画布上固定的 CSS 像素当作实际外观尺寸。
+  const pluginSizes = async () => bubble.evaluate(() => {
+    const canvas = document.getElementById('canvas');
+    const factor = canvas.getBoundingClientRect().width / canvas.offsetWidth;
+    const tail = document.getElementById('tail');
+    const message = document.getElementById('plugin-message');
+    const button = document.querySelector('.plugin-action');
+    return { scale: factor, text: message.getBoundingClientRect().height, button: button.getBoundingClientRect().height,
+      dots: ['::before', '::after'].map(part => parseFloat(getComputedStyle(tail, part).width) * factor) };
+  });
+  // 对照两种气泡的缩放和已打开的打卡状态，原临时配置在检查后恢复。
+  const initialScale = await application.evaluate(() => globalThis.__dragonGirlApp.companion.appearance.settings.bubbleScale);
+  await scaleBubble(1);
+  const baseSize = await pluginSizes();
+  for (const factor of [1.25, 1.5]) {
+    await scaleBubble(factor);
+    const scaled = await pluginSizes();
+    assert.equal(scaled.scale, factor);
+    assert.deepEqual(scaled.dots, [14 * factor, 8 * factor]);
+    assert.ok(Math.abs(scaled.button - baseSize.button * factor) < 1);
+    assert.ok(Math.abs(scaled.text - baseSize.text * factor) < 1);
+    assert.equal((await verticalTail()).aligned, true);
+  }
+  // 复现右下角小角色配大气泡，验证首次点击只提到前面，轮流置前不会换语录、收起或误打卡。
+  const systemBubble = application.windows().find(w => w.url().endsWith('/bubble.html'));
+  await application.evaluate(() => {
+    const pet = globalThis.__dragonGirlApp.companion;
+    pet.setScale(.5);
+    pet.resetPosition();
+  });
+  // 左右贴边和移回中央时，通过真实窗口与 SVG 坐标核对头顶中线，正文和打卡按钮须完整可见。
+  for (const fraction of [0, .5, 1]) {
+    const position = await application.evaluate((_, fraction) => {
+      const pet = globalThis.__dragonGirlApp.companion;
+      const area = pet.display.workArea;
+      pet.character.x = area.x + Math.round((area.width - pet.character.width) * fraction);
+      pet.applyCharacter();
+      return { x: pet.windows.get('plugin-bubble').getContentBounds().x, area,
+        center: pet.character.x + pet.character.width / 2, left: pet.pluginBubbleModel.clipLeft, right: pet.pluginBubbleModel.clipRight };
+    }, fraction);
+    await bubble.waitForFunction(({ left, right }) => {
+      const style = document.getElementById('plugin-card').style;
+      return parseFloat(style.getPropertyValue('--clip-left')) === left &&
+        parseFloat(style.getPropertyValue('--clip-right')) === right;
+    }, position);
+    const parts = await bubble.evaluate(() => {
+      // SVG 主体和思绪泡链分别取中心，避免只检查两颗小泡互相对齐。
+      const center = id => {
+        const rect = document.getElementById(id).getBoundingClientRect();
+        return rect.left + rect.width / 2;
+      };
+      const content = [...document.querySelectorAll('#plugin-message, .plugin-action')].map(node => {
+        const { left, right } = node.getBoundingClientRect();
+        return { left, right };
+      });
+      return { body: center('outline-path'), tail: center('tail'), content };
+    });
+    for (const x of [parts.body, parts.tail]) assert.ok(Math.abs(position.x + x - position.center) <= 1);
+    for (const { left, right } of parts.content) {
+      assert.ok(position.x + left >= position.area.x && position.x + right <= position.area.x + position.area.width);
+    }
+    assert.equal((await verticalTail()).aligned, true);
+  }
+  // 从两种气泡的真实可见区域点击，校验内容、层级和打卡记录。
+  const verifyFront = async (front) => {
+    const result = await application.evaluate(() => {
+      const { dashboard, companion: pet } = globalThis.__dragonGirlApp;
+      return [pet.frontBubble, pet.bubbleKind, pet.bubbleVisible, pet.pluginBubbleVisible,
+        pet.coveredBubble(pet.frontBubble === 'bubble' ? 'plugin-bubble' : 'bubble'),
+        dashboard.plugins.store.items.get('official.water').records.length];
+    });
+    assert.deepEqual(result, [front, 'usage', true, true, true, 0]);
+  };
+  await verifyFront('bubble');
+  await bubble.locator('#plugin-message').click({ position: { x: 130, y: 10 } });
+  await verifyFront('plugin-bubble');
+  await systemBubble.locator('#bubble').click({ position: { x: 60, y: 80 } });
+  await verifyFront('bubble');
   // 测试真正的按钮点击及延迟的旧编号，均只允许本轮成功一次。
   const original = await application.evaluate(() => globalThis.__dragonGirlApp.companion.pluginBubbleModel.plugin);
+  await bubble.locator('.plugin-action').click({ timeout: 4000 });
+  await verifyFront('plugin-bubble');
+  const beforeDrink = await application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('plugin-bubble').getBounds());
   await bubble.locator('.plugin-action').click({ timeout: 4000 });
   await bubble.waitForFunction(() => document.querySelector('#plugin-message').textContent.includes('1'), null, {
     timeout: 4000,
@@ -348,7 +601,17 @@ try {
   assert.equal(count, 1);
   assert.equal(await application.evaluate(() => globalThis.__dragonGirlApp.companion.bubbleVisible), true);
   const feedbackBounds = await application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('plugin-bubble').getBounds());
-  assert.deepEqual(feedbackBounds, layout.bounds, '打卡反馈不得改变气泡大小或位置');
+  assert.equal(feedbackBounds.width, Math.round(242 * 1.5));
+  assert.deepEqual(feedbackBounds, beforeDrink, '打卡反馈不得改变气泡大小或位置');
+  // 打卡后恢复原有比例，确认缩放只影响布局，且不会改写下一次提醒的设置。
+  await application.evaluate((_, previous) => {
+    const pet = globalThis.__dragonGirlApp.companion;
+    pet.setScale(1);
+    pet.setAppearance({ ...pet.appearance, settings: { ...pet.appearance.settings, bubbleScale: previous } });
+  }, initialScale);
+  await bubble.waitForFunction(() => Number(document.documentElement.style.getPropertyValue('--bubble-scale')) === 1);
+  assert.deepEqual(await application.evaluate(() => globalThis.__dragonGirlApp.companion.windows.get('plugin-bubble').getBounds()),
+    layout.bounds, '恢复默认后气泡位置或大小未还原');
   // 模拟第三方最长台词与两个长标题按钮，验证滚动和上下排列留在原版椭圆内。
   await application.evaluate(() => {
     const pet = globalThis.__dragonGirlApp.companion;
@@ -415,9 +678,14 @@ try {
     pet.showBubble('系统任务完成提示', 'notice');
   }, originalCharacter);
   await bubble.waitForFunction(() => document.querySelector('#canvas').dataset.side === 'above');
+  // 两个窗口独立排版。插件已移回上方时，系统气泡仍可能在等自己的首帧测量回执。
+  await systemBubble.waitForFunction(() => document.body.dataset.ready === 'true' &&
+    document.querySelector('#message').textContent === '系统任务完成提示', null, { timeout:5000 });
   assert.equal(await application.evaluate(() => {
     const pet = globalThis.__dragonGirlApp.companion;
-    return pet.bubbleVisible && pet.pluginBubbleVisible && pet.windows.get('bubble').isVisible() && pet.windows.get('plugin-bubble').isVisible();
+    return pet.frontBubble === 'plugin-bubble' && pet.bubbleVisible && pet.pluginBubbleVisible &&
+      pet.bubbleModel.measuredRevision === pet.bubbleModel.revision &&
+      pet.windows.get('bubble').isVisible() && pet.windows.get('plugin-bubble').isVisible();
   }), true);
   // 插件独立收起不会关闭系统任务气泡；宿主隐藏则同时关闭两个透明窗口。
   await bubble.locator('#plugin-message').click();
@@ -510,6 +778,7 @@ try {
   await page.locator(`[data-plugin="${WATER_ID}"] .plug-install`).waitFor();
   await match3();
   await community();
+  await verifyWaitInbox();
   assert.deepEqual(errors, []);
   console.log('插件桌面检查通过', executablePath ?? '源码');
 } catch (error) {

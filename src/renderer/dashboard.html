@@ -754,6 +754,25 @@
                       /><output id="volume-label" for="sound-volume">35%</output>
                     </div>
                   </div>
+                  <!-- 同一张卡的信封计数和提示音一起去重，等待提示音独立于任务完成音。 -->
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <label for="question-sound" data-i18n="ui.question-sound"></label>
+                      <p id="question-sound-hint" data-i18n="ui.question-sound-hint"></p>
+                    </div>
+                    <div class="setting-control">
+                      <input id="question-sound" name="questionSound" type="checkbox" class="switch" role="switch" aria-describedby="question-sound-hint" />
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <label for="approval-sound" data-i18n="ui.approval-sound"></label>
+                      <p id="approval-sound-hint" data-i18n="ui.approval-sound-hint"></p>
+                    </div>
+                    <div class="setting-control">
+                      <input id="approval-sound" name="approvalSound" type="checkbox" class="switch" role="switch" aria-describedby="approval-sound-hint" />
+                    </div>
+                  </div>
                 </article>
                 <article class="panel settings-panel">
                   <div class="panel-heading">
@@ -901,6 +920,21 @@
                     <div class="setting-control">
                       <input id="speech-enabled" name="speechEnabled" type="checkbox" class="switch"
                         role="switch" aria-describedby="speech-enabled-hint" />
+                    </div>
+                  </div>
+                  <!-- 两种气泡共用一个比例，固定档按标准尺寸计算，和角色大小分开保存。 -->
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <label for="bubble-scale" data-i18n="ui.bubble-size"></label>
+                      <p id="bubble-scale-hint" data-i18n="ui.bubble-size-description"></p>
+                    </div>
+                    <div class="setting-control">
+                      <select id="bubble-scale" name="bubbleScale" aria-describedby="bubble-scale-hint">
+                        <option value="auto" data-i18n="ui.bubble-follow-character"></option>
+                        <option value="1">100%</option>
+                        <option value="1.25">125%</option>
+                        <option value="1.5">150%</option>
+                      </select>
                     </div>
                   </div>
                   <div class="setting-row">

@@ -13,6 +13,7 @@ const message = document.getElementById('plugin-message');
 const buttons = document.getElementById('plugin-buttons');
 let revision = -1;
 let renderedToken;
+let lastButtonToken;
 let lastCursor;
 let interactive = false;
 
@@ -29,34 +30,45 @@ function routeCursor(point, refresh = false) {
 function render(model) {
   if (model.revision < revision || !model.plugin) return;
   document.body.dataset.side = model.side;
+  // 同一条提醒跟随窗口移动时也要更新可读范围，不能只在换内容时检查边缘。
+  card.style.setProperty('--clip-left', (model.clipLeft ?? 0) + 'px');
+  card.style.setProperty('--clip-right', (model.clipRight ?? 0) + 'px');
   if (model.revision !== revision) {
-    const scrollTop = renderedToken === model.plugin.token ? message.scrollTop : 0;
+    // 同一条提醒只变更比例时保留滚动位置和已聚焦的按钮，避免重排后重复打卡。
+    const sameReminder = renderedToken != null && renderedToken === model.plugin.token;
+    const scrollTop = sameReminder ? message.scrollTop : 0;
     renderedToken = model.plugin.token;
     revision = model.revision;
     document.body.dataset.ready = 'false';
     document.documentElement.style.setProperty('--bubble-scale', String(model.scale));
     message.textContent = model.text;
-    buttons.replaceChildren();
-    for (const { key, label } of model.plugin.buttons) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'plugin-action';
-      button.textContent = button.title = label;
-      // 动作只发送本轮编号，点击按钮不会冒泡关闭提醒。
-      button.onclick = (event) => {
-        event.stopPropagation();
-        if (event.detail <= 1) bridge.pluginAction({ id: model.plugin.id, token: model.plugin.token, key });
-      };
-      buttons.append(button);
+    if (!sameReminder) {
+      buttons.replaceChildren();
+      for (const { key, label } of model.plugin.buttons) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'plugin-action';
+        button.textContent = button.title = label;
+        // 动作只发送本轮编号，点击按钮不会冒泡关闭提醒。
+        button.onclick = (event) => {
+          event.stopPropagation();
+          // 下层首次点击只置顶，紧接的第二次仍可操作同一张卡。连点不能穿到下一张卡。
+          if (event.detail > 1 && lastButtonToken !== model.plugin.token) return;
+          lastButtonToken = model.plugin.token;
+          bridge.pluginAction({ id: model.plugin.id, token: model.plugin.token, key });
+        };
+        buttons.append(button);
+      }
     }
     buttons.hidden = !buttons.childElementCount;
     message.scrollTop = scrollTop;
-    const label = t('ui.click-to-dismiss');
-    card.setAttribute('aria-label', message.scrollHeight > message.clientHeight + 1
-      ? t('bubble.scroll-to-read-more', { 0: label }) : label);
     // 回传原版固定画布的尺寸，而非台词或按钮的实际内容尺寸。
     bridge.measureBubble({ revision, width: model.maxWidth, height: model.maxHeight });
   }
+  // 贴边后可用宽度变小，文字换行可能让原本无需滚动的气泡变得可滚动。
+  const label = t('ui.click-to-dismiss');
+  card.setAttribute('aria-label', message.scrollHeight > message.clientHeight + 1
+    ? t('bubble.scroll-to-read-more', { 0: label }) : label);
   drawBubbleOutline(canvas, outlinePath, tail, model);
   const ready = model.measuredRevision === revision;
   document.body.dataset.ready = String(ready);
@@ -90,8 +102,9 @@ async function start() {
   bridge.onInputState(value => { interactive = value; });
   window.addEventListener('pointermove', event => routeCursor({ x: event.clientX, y: event.clientY }));
   window.addEventListener('pointerleave', () => routeCursor({ x: -1, y: -1 }));
-  card.addEventListener('click', () => bridge.closeBubble());
-  outline.addEventListener('click', () => bridge.closeBubble());
+  // 点击正文和边框由主进程决定置前或关闭，Esc 始终直接关闭。
+  card.addEventListener('click', () => bridge.advanceBubble());
+  outline.addEventListener('click', () => bridge.advanceBubble());
   card.addEventListener('keydown', event => {
     if (scrollMessage(event)) return;
     if (event.key === 'Escape' || (event.target === card && ['Enter', ' '].includes(event.key))) {

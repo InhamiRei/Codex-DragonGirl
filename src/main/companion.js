@@ -18,6 +18,7 @@ import {
   characterSize,
   clamp,
   stageBounds,
+  STAGE_PADDING,
   constrainCharacter,
   snapCharacter,
   capturePlacement,
@@ -26,9 +27,11 @@ import {
   placeBubble,
   containsPoint,
   bubbleDimensions,
+  bubbleBodiesOverlap,
   placePluginBubble,
 } from '../shared/geometry.js';
 import { DragGesture } from '../shared/gesture.js';
+import { waitListBounds } from '../shared/wait-layout.js';
 import { StateStore } from './state-store.js';
 import { dialogueLine, prayerText } from '../shared/dialogue.js';
 import { EYE_ARTWORK, eyeTrackingEnabled } from '../shared/gaze.js';
@@ -99,6 +102,11 @@ export class Companion {
     this.suppressedByFollow = initiallySuppressed;
     this.bubbleVisible = false;
     this.pluginBubbleVisible = false;
+    // 信封画在角色窗口里，列表仅在用户首次点开时创建。
+    this.waits = [];
+    this.waitListOpen = false;
+    // 层级只属于当前桌宠的这一对气泡，不随加载顺序或其他实例改变。
+    this.frontBubble = null;
     this.pluginBubbleModel = { text: '', plugin: null, revision: 0, measuredRevision: -1 };
     this.dialogueCounts = new Map();
     this.bubbleKind = null;
@@ -242,10 +250,14 @@ export class Companion {
         this.hideWindow(view);
       }
       // 重新启动的气泡从关闭状态开始；角色的主动隐藏偏好由原来的用户操作决定。
-      if (view === 'plugin-bubble') this.hidePluginBubble();
+      if (view === 'wait-list') this.closeWaitList();
+      else if (view === 'plugin-bubble') this.hidePluginBubble();
       else {
         this.hideBubble();
-        if (view === 'character') this.hidePluginBubble();
+        if (view === 'character') {
+          this.hidePluginBubble();
+          this.closeWaitList();
+        }
       }
     });
     // 原生透明窗口的隐藏不总会触发页面可见性事件，显式同步显示状态以暂停视线动画。
@@ -266,7 +278,8 @@ export class Companion {
   closeOverlay(event, view) {
     if (this.stopping) return;
     event.preventDefault();
-    if (view === 'plugin-bubble') this.hidePluginBubble();
+    if (view === 'wait-list') this.closeWaitList();
+    else if (view === 'plugin-bubble') this.hidePluginBubble();
     else if (view === 'bubble') this.hideBubble();
     else if (!this.secondary) this.hide();
   }
@@ -296,10 +309,12 @@ export class Companion {
       if (b) return { ...b.bubbleModel, language: languageFor(locale) };
       const plugin = locate(event, 'plugin-bubble');
       if (plugin) return { ...plugin.pluginBubbleModel, language: languageFor(locale) };
+      const inbox = locate(event, 'wait-list');
+      if (inbox) return { language: languageFor(locale) };
       throw new Error(t('companion.invalid-window-source'));
     });
     ipcMain.on('dg:ready', (event) => {
-      for (const view of ['character', 'bubble', 'plugin-bubble']) {
+      for (const view of ['character', 'bubble', 'plugin-bubble', 'wait-list']) {
         const c = locate(event, view);
         if (!c) continue;
         c.ready.add(view);
@@ -309,6 +324,7 @@ export class Companion {
           c.sendCharacterLayout();
         }
         if (view === 'plugin-bubble') c.presentPluginBubble();
+        if (view === 'wait-list') c.positionWaitList(true);
         if (c.ready.has('character') && c.ready.has('bubble')) {
           clearTimeout(c.startupTimer);
           c.resolveReady?.();
@@ -317,11 +333,27 @@ export class Companion {
     });
     ipcMain.on('dg:interactive', (event, value) => {
       if (typeof value !== 'boolean') return;
-      for (const view of ['character', 'bubble', 'plugin-bubble']) locate(event, view)?.setInteractive(view, value);
+      for (const view of ['character', 'bubble', 'plugin-bubble', 'wait-list']) locate(event, view)?.setInteractive(view, value);
+    });
+    // 仅角色可以展开列表。移除时核对所属窗口和当前条目，拒绝迟到或跨实例的请求。
+    ipcMain.on('dg:toggle-waits', event => locate(event, 'character')?.toggleWaitList());
+    // 只接受当前角色窗口的测量值，限制在立绘的透明边距以内。
+    ipcMain.on('dg:wait-badge-measured', (event, overhang) => {
+      const pet = locate(event, 'character');
+      if (!pet?.waits.length || !Number.isInteger(overhang) || overhang < 0 || overhang > STAGE_PADDING) return;
+      pet.waitBadgeOverhang = overhang;
+      if (pet.waitListOpen) pet.positionWaitList();
+    });
+    ipcMain.on('dg:close-waits', event => locate(event, 'wait-list')?.closeWaitList());
+    ipcMain.on('dg:dismiss-wait', (event, id) => {
+      const pet = locate(event, 'wait-list');
+      if (pet?.canInteract('wait-list') && Number.isSafeInteger(id) && pet.waits.some(wait => wait.id === id))
+        pet.delegate?.dismissWait?.(id);
     });
     ipcMain.on('dg:gesture-start', (event, point) => {
       const c = locate(event, 'character');
       if (c?.validPoint(point) && !c.contextMenu && c.canInteract('character')) {
+        c.closeWaitList();
         c.gesture.begin(point, c.character);
         c.setInteractive('character', true);
       }
@@ -345,17 +377,19 @@ export class Companion {
       if (c?.delegate?.selectCharacter) c.showMenu(point, true);
     });
     // 只接受当前可见气泡发出的操作，不能用旧按钮触发新提醒。
-    ipcMain.on('dg:plugin-action',(event,choice)=>{
-      const pet = locate(event,'plugin-bubble');
-      if (pet?.canInteract('plugin-bubble') && typeof choice?.token==='string' && choice.token)
-        pet.delegate?.pluginAction?.(pet,choice);
+    ipcMain.on('dg:plugin-action', (event, choice) => {
+      if (typeof choice?.token === 'string' && choice.token) locate(event, 'plugin-bubble')?.clickPluginBubble(choice);
     });
     ipcMain.on('dg:close-bubble', (event) => {
       locate(event, 'bubble')?.hideBubble();
       locate(event, 'plugin-bubble')?.hidePluginBubble();
     });
     // 推进消息只路由到发送它的气泡实例，角色页或其他窗口不能跨实例触发对话。
-    ipcMain.on('dg:advance-bubble', (event) => void locate(event, 'bubble')?.clickBubble());
+    ipcMain.on('dg:advance-bubble', (event) => {
+      const pet = locate(event, 'bubble');
+      if (pet) void pet.clickBubble();
+      else locate(event, 'plugin-bubble')?.clickPluginBubble();
+    });
     // 只有所属气泡正常播完才释放震荡波，上一轮的完成消息无效。
     ipcMain.on('dg:prayer-typed', (event, typingId) => locate(event, 'bubble')?.finishPrayerTyping(typingId, true));
     ipcMain.on('dg:bubble-measured', (event, measurement) => {
@@ -410,7 +444,16 @@ export class Companion {
   characterModel() {
     const window = this.windows.get('character');
     const bounds = window && !window.isDestroyed() ? window.getBounds() : stageBounds(this.character);
+    const area = this.display.workArea;
+    const left = Math.max(area.x, bounds.x), top = Math.max(area.y, bounds.y);
     return {
+      // 角色页只拿计数与可用范围。原生窗口的透明边缘在贴屏时可能被系统裁掉。
+      mail: this.waits.length ? {
+        count: this.waits.length, open: this.waitListOpen,
+        visible: { x: left - bounds.x, y: top - bounds.y,
+          width: Math.min(bounds.x + bounds.width, area.x + area.width) - left,
+          height: Math.min(bounds.y + bounds.height, area.y + area.height) - top },
+      } : null,
       rect: {
         x: this.character.x - bounds.x,
         y: this.character.y - bounds.y,
@@ -448,6 +491,8 @@ export class Companion {
     this.sendCharacterLayout();
     if (this.bubbleVisible) this.positionBubble();
     if (this.pluginBubbleVisible) this.positionPluginBubble();
+    if (this.waitListOpen) this.positionWaitList();
+    this.syncCompletionFocusable();
     this.pollCursor(true);
   }
 
@@ -567,11 +612,12 @@ export class Companion {
     this.bubbleModel.noticeId = this.noticeBubble ? this.bubbleModel.revision : null;
     // 显示轮次独立于内容版本，后台额度更新与气泡内换句不能被当作重新打开。
     if (opening) this.bubbleModel.showId += 1;
+    this.frontBubble ??= 'bubble';
     this.bubbleVisible = true;
     // 每条完成通知有独立的点击状态，迟到的聚焦结果不能收起后来出现的气泡。
     this.completionClick = focusOnClick ? { instanceId: this.instanceId, pending: false } : null;
-    this.syncCompletionFocusable();
     this.positionBubble(true);
+    this.syncCompletionFocusable();
     this.scheduleBubbleHide(kind, !!content?.completion?.relay?.pending);
     return this.noticeBubble;
   }
@@ -702,6 +748,35 @@ export class Companion {
     else this.hideBubble();
   }
 
+  // 只在两扇窗口实际可见且椭圆主体相交时拦截点击，透明窗口的外接矩形不能代表遮挡。
+  coveredBubble(view) {
+    if (this.frontBubble === view || !this.bubbleVisible || !this.pluginBubbleVisible ||
+      !this.canInteract('bubble') || !this.canInteract('plugin-bubble')) return false;
+    return bubbleBodiesOverlap(
+      { bounds: this.windows.get('bubble').getBounds(), side: this.bubbleModel.side },
+      { bounds: this.windows.get('plugin-bubble').getBounds(), side: this.pluginBubbleModel.side },
+      this.bubbleModel.scale,
+    );
+  }
+
+  // 第一次点下层只交换顺序，保持内容和原有计时。跟随时由宿主排序，避免盖过其他应用。
+  raiseCoveredBubble(view) {
+    if (!this.coveredBubble(view)) return false;
+    this.frontBubble = view;
+    this.syncCompletionFocusable();
+    if (this.followMode) this.syncWindowStacking(true);
+    else this.restoreDesktopOrder(this.windows.get(view), true);
+    return true;
+  }
+
+  // 点下层按钮也要先置前，不能提前消耗打卡编号。前台按钮仍走插件自身的防重复检查。
+  clickPluginBubble(choice) {
+    if (!this.canInteract('plugin-bubble') || (choice && choice.token !== this.pluginBubbleModel.plugin?.token)) return;
+    if (this.raiseCoveredBubble('plugin-bubble')) return;
+    if (choice) this.delegate?.pluginAction?.(this, choice);
+    else this.hidePluginBubble();
+  }
+
   // 仅当 Windows 完成气泡仍属于当前跟随实例，且有可定位的宿主时，允许点击激活。
   canFocusCompletion() {
     const hostId = this.followTarget?.id;
@@ -715,7 +790,7 @@ export class Companion {
   syncCompletionFocusable() {
     if (process.platform !== 'win32') return;
     const window = this.windows.get('bubble');
-    const focusable = this.canFocusCompletion();
+    const focusable = this.canFocusCompletion() && !this.coveredBubble('bubble');
     if (!window || window.isDestroyed() || window.isFocusable() === focusable) return;
     window.setFocusable(focusable);
     // Electron 会随激活能力调用 AddTab，恢复跳过任务栏，同时保留构造时设置的工具窗样式。
@@ -724,6 +799,7 @@ export class Companion {
 
   // 点击完成气泡时把焦点交回宿主，同一条通知的重复点击合并为一次。
   async clickBubble() {
+    if (this.raiseCoveredBubble('bubble')) return;
     const completion = this.completionClick;
     if (completion?.pending) return;
     if (!this.canFocusCompletion()) {
@@ -744,9 +820,9 @@ export class Companion {
     }
   }
 
-  // 布局基于实际角色宽度和当前工作区，显示器切换或小屏自动缩小时也会更新比例。
+  // 系统与插件窗口共用画布比例，切换显示器或保存气泡大小时一起重排。
   bubbleLimits() {
-    const { width, height, scale } = bubbleDimensions(this.character?.width, this.display?.workArea);
+    const { width, height, scale } = bubbleDimensions(this.character?.width, this.display?.workArea, this.appearance.settings?.bubbleScale);
     return { maxWidth: width, maxHeight: height, scale };
   }
 
@@ -816,10 +892,107 @@ export class Companion {
   // AppKit 可在发出 show 事件后继续置前窗口，等原生调用返回再恢复相对宿主的层级。
   showWindowInactive(window) {
     window.showInactive();
+    this.syncCompletionFocusable();
     if (process.platform === 'darwin') this.syncWindowStacking(true);
-    // 独立桌面上系统气泡后出现时，仍让已显示的插件气泡保持在最前面。
-    const plugin = this.windows.get('plugin-bubble');
-    if (!this.followMode && plugin && plugin !== window && !plugin.isDestroyed() && plugin.isVisible()) plugin.moveTop();
+    if (!this.followMode) this.restoreDesktopOrder(window);
+  }
+
+  // 原生显示已把目标窗口置前，点下层则要连同目标一起移动。信封消失时两扇气泡都要恢复到角色上方。
+  restoreDesktopOrder(target, include = false) {
+    const layers = this.orderedWindows();
+    const start = target ? layers.indexOf(target) + (include ? 0 : 1) : 1;
+    for (const window of layers.slice(start)) {
+      if (!window.isDestroyed() && window.isVisible()) window.moveTop();
+    }
+  }
+
+  // Windows 有时会在 showInactive 返回后重新排列置顶窗。只在自家可见窗口确实错序时请求校正。
+  checkDesktopOrder(order) {
+    if (!order?.length || this.followMode || !this.visible || this.contextMenu || this.stopping ||
+        !(this.bubbleVisible || this.pluginBubbleVisible || this.waitListOpen)) return;
+    const ids = this.orderedWindows().filter(window => !window.isDestroyed() && window.isVisible())
+      .map(window => window.getMediaSourceId().split(':')[1]);
+    if (ids.length < 2) return;
+    // 系统枚举从前到后，桥接层按从后到前摆放。快照未包含新窗口时等下一次心跳。
+    const positions = ids.map(id => order.indexOf(Number(id)));
+    if (positions.includes(-1)) return;
+    if (positions.some((position, i) => i > 0 && position > positions[i - 1]))
+      this.delegate?.stackWindows?.(0, ids, []);
+  }
+
+  // 待办独立于气泡计时和角色外观。没有变化的后台快照不触发布局或滚动重置。
+  setWaits(waits) {
+    if (this.stopping || (waits.length === this.waits.length && waits.every((wait, i) =>
+      wait.id === this.waits[i].id && wait.instanceName === this.waits[i].instanceName))) return;
+    const visibilityChanged = Boolean(waits.length) !== Boolean(this.waits.length);
+    this.waits = waits;
+    if (!waits.length) this.releaseWaitList();
+    else if (this.waitListOpen) this.positionWaitList(true);
+    this.sendCharacterLayout();
+    // 空间不足时侧面的气泡可能延伸到信封处。首条到达和最后一条移除时同步调整顺序。
+    if (visibilityChanged && (this.bubbleVisible || this.pluginBubbleVisible)) {
+      if (this.followMode) this.syncWindowStacking(true);
+      else this.restoreDesktopOrder();
+    }
+    if (this.started) this.pollCursor(true);
+  }
+
+  // 打开列表不改变角色手势或气泡内容，也不激活正在后台执行的 Codex。
+  toggleWaitList() {
+    if (this.waitListOpen) return this.closeWaitList();
+    if (!this.waits.length || !this.canInteract('character') || this.gesture.active || this.contextMenu) return;
+    this.waitListOpen = true;
+    this.sendCharacterLayout();
+    if (this.windows.has('wait-list')) return this.positionWaitList(true);
+    const window = this.createWindow('wait-list', this.waitBounds());
+    void window.loadURL(`${ORIGIN}/src/renderer/wait-list.html`).catch(error => {
+      if (this.windows.get('wait-list') !== window || this.stopping) return;
+      console.error('待处理列表加载失败：', error.message);
+      this.releaseWaitList();
+      this.sendCharacterLayout();
+    });
+  }
+
+  // 多实例汇总时给实例名留出额外宽度，窄屏继续受工作区约束。
+  waitBounds() {
+    return waitListBounds(this.character, this.display.workArea, this.waits.length,
+      this.waits.some(wait => wait.instanceName), this.waitBadgeOverhang);
+  }
+
+  // 等待窗口使用独立层级。只有内容发生变化或重新展开时才传送列表。
+  positionWaitList(update = false) {
+    const window = this.windows.get('wait-list');
+    if (!this.waitListOpen || !this.ready.has('wait-list') || !window || window.isDestroyed()) return;
+    const bounds = this.waitBounds();
+    const current = window.getBounds();
+    if (RECT_KEYS.some(key => current[key] !== bounds[key])) window.setBounds(bounds, false);
+    if (update) window.webContents.send('dg:wait-list', this.waits);
+    if (!window.isVisible()) {
+      if (process.platform === 'darwin') this.syncWindowStacking();
+      this.showWindowInactive(window);
+    }
+    if (update) this.pollCursor(true);
+  }
+
+  // 处理完最后一条或加载失败时释放窗口和命中缓存，不在空闲时额外保留列表进程。
+  releaseWaitList() {
+    this.waitListOpen = false;
+    this.waitBadgeOverhang = undefined;
+    const window = this.windows.get('wait-list');
+    this.windows.delete('wait-list');
+    this.ready.delete('wait-list');
+    this.interactive.delete('wait-list');
+    this.cursorPositions.delete('wait-list');
+    if (window && !window.isDestroyed()) window.destroy();
+  }
+
+  // 收起只隐藏列表，不改变计数，也不影响已有的普通气泡或插件。
+  closeWaitList() {
+    if (!this.waitListOpen) return;
+    this.waitListOpen = false;
+    this.setInteractive('wait-list', false);
+    this.hideWindow('wait-list');
+    this.sendCharacterLayout();
   }
 
   // 首次使用插件时才创建独立透明窗口，系统气泡与其他实例均无需额外渲染进程。
@@ -828,6 +1001,7 @@ export class Companion {
     const limits = this.bubbleLimits();
     this.pluginBubbleModel = { ...this.pluginBubbleModel, ...content, ...limits,
       revision: this.pluginBubbleModel.revision + 1, measuredRevision: -1 };
+    this.frontBubble ??= 'plugin-bubble';
     this.pluginBubbleVisible = true;
     // 新提醒布局完成前先释放旧鼠标命中状态，外框尺寸由宿主固定。
     this.setInteractive('plugin-bubble', false);
@@ -869,8 +1043,11 @@ export class Companion {
       height: limits.maxHeight,
       scale: limits.scale,
     });
-    if (model.side !== layout.side || model.horizontal !== layout.horizontal || model.tailX !== layout.tailX) {
-      Object.assign(model, { side: layout.side, horizontal: layout.horizontal, tailX: layout.tailX });
+    // 跨屏或离开边缘时只重排插件正文，保留当前提醒、按钮编号和窗口层级。
+    const { side, horizontal, tailX, clipLeft = 0, clipRight = 0 } = layout;
+    if (model.side !== side || model.horizontal !== horizontal || model.tailX !== tailX ||
+        model.clipLeft !== clipLeft || model.clipRight !== clipRight) {
+      Object.assign(model, { side, horizontal, tailX, clipLeft, clipRight });
       notify = true;
     }
     const current = window.getBounds();
@@ -887,7 +1064,7 @@ export class Companion {
     this.presentPluginBubble();
   }
 
-  // 排版和预加载均完成后才显示，插件与系统气泡同时存在且插件位于上层。
+  // 排版和预加载均完成后才显示，重复测量和打卡反馈不改变现有层级。
   presentPluginBubble() {
     const model = this.pluginBubbleModel;
     const window = this.windows.get('plugin-bubble');
@@ -898,7 +1075,6 @@ export class Companion {
       if (process.platform === 'darwin') this.syncWindowStacking();
       this.showWindowInactive(window);
     }
-    else if (!this.followMode) window.moveTop();
     this.pollCursor(true);
   }
 
@@ -906,8 +1082,10 @@ export class Companion {
   hidePluginBubble() {
     clearTimeout(this.pluginBubbleTimer);
     this.pluginBubbleVisible = false;
+    this.frontBubble = this.bubbleVisible ? 'bubble' : null;
     this.setInteractive('plugin-bubble', false);
     this.hideWindow('plugin-bubble');
+    this.syncCompletionFocusable();
   }
 
   // 已收起的窗口不重复向系统发隐藏命令，避免 AppKit 释放另一扇角色窗口正在使用的鼠标捕获。
@@ -920,6 +1098,7 @@ export class Companion {
   hideBubble({ keepWave = false } = {}) {
     clearTimeout(this.bubbleTimer);
     this.bubbleVisible = false;
+    this.frontBubble = this.pluginBubbleVisible ? 'plugin-bubble' : null;
     this.noticeBubble = null;
     this.completionClick = null;
     this.setInteractive('bubble', false);
@@ -934,6 +1113,7 @@ export class Companion {
     const window = this.windows.get(view);
     return this.ready.has(view) && this.visible && !this.suppressedByFollow && !this.stopping && (view !== 'bubble' || this.bubbleVisible)
       && (view !== 'plugin-bubble' || this.pluginBubbleVisible)
+      && (view !== 'wait-list' || this.waitListOpen)
       && window && !window.isDestroyed() && window.isVisible();
   }
 
@@ -1152,6 +1332,7 @@ export class Companion {
     this.contextMenu?.closePopup(this.windows.get('character'));
     this.cancelGesture();
     this.visible = false;
+    this.closeWaitList();
     this.hideBubble();
     this.hidePluginBubble();
     this.setInteractive('character', false);
@@ -1200,6 +1381,18 @@ export class Companion {
     this.positionBubble(true);
   }
 
+  // 信封与角色同窗。存在待办时两者在气泡前，列表最前，透明区域仍穿透到下层按钮。
+  orderedWindows() {
+    const front = this.windows.get(this.frontBubble);
+    const list = this.windows.get('wait-list');
+    const character = this.waits?.length && this.windows.get('character');
+    const windows = [...this.windows.values()].filter(window => window !== front && window !== list && window !== character);
+    if (front) windows.push(front);
+    if (character) windows.push(character);
+    if (list) windows.push(list);
+    return windows;
+  }
+
   // 跟随模式交由宿主决定层级，独立桌面模式继续置顶；只在模式切换时重设默认窗口属性。
   setFollowMode(enabled) {
     if (this.followMode === enabled) return;
@@ -1207,10 +1400,12 @@ export class Companion {
     this.followMode = enabled;
     this.syncCompletionFocusable();
     this.contextMenu?.closePopup(this.windows.get('character'));
-    for (const window of this.windows.values()) window.setAlwaysOnTop(!enabled, 'floating');
+    const windows = this.orderedWindows();
+    for (const window of windows) window.setAlwaysOnTop(!enabled, 'floating');
+    if (!enabled && this.waits?.length) this.restoreDesktopOrder();
     // 同一管道中的桌面恢复命令会覆盖尚未执行的旧跟随请求，避免切换后被迟到请求降级。
     if (!enabled && process.platform === 'win32') this.delegate?.stackWindows?.(0,
-      [...this.windows.values()].filter((window) => !window.isDestroyed()).map((window) => window.getMediaSourceId().split(':')[1]), []);
+      windows.filter((window) => !window.isDestroyed()).map((window) => window.getMediaSourceId().split(':')[1]), []);
   }
 
   // 桌宠自己的透明窗口和临时震荡波都参与层级判断，不能把彼此当成其他应用的遮挡。
@@ -1228,7 +1423,7 @@ export class Companion {
     const owned = Companion.ownedWindowIds();
     const wave = this.prayerWave?.hostId === hostId ? this.prayerWave.window : null;
     const hasWave = wave && !wave.isDestroyed() && wave.isVisible();
-    const group = [...(hasWave ? [wave] : []), ...this.windows.values()].filter(window => !window.isDestroyed());
+    const group = [...(hasWave ? [wave] : []), ...this.orderedWindows()].filter(window => !window.isDestroyed());
     // Windows 由原生桥按实时句柄排序，避免 Electron 对普通宿主的相对排序隐式改变置顶组。
     if (process.platform === 'win32') {
       const overlays = group.map(window => window.getMediaSourceId().split(':')[1]);
@@ -1236,6 +1431,7 @@ export class Companion {
       return;
     }
     const regions = [this.character, ...(hasWave ? [this.followTarget] : []), ...(this.bubbleVisible ? [this.windows.get('bubble').getBounds()] : []),
+      ...(this.waitListOpen && this.windows.has('wait-list') ? [this.windows.get('wait-list').getBounds()] : []),
       ...(this.pluginBubbleVisible && this.windows.has('plugin-bubble') ? [this.windows.get('plugin-bubble').getBounds()] : [])];
     const floating = process.platform === 'darwin' && followWindowFloating(this.followNormalWindows, this.followTarget, owned, regions);
     let levelChanged = false;
@@ -1294,6 +1490,7 @@ export class Companion {
   // 宿主或所在屏幕不可见时先收起角色和气泡，保留用户主动隐藏的状态。
   hideForFollow() {
     this.suppressedByFollow = true;
+    this.closeWaitList();
     this.contextMenu?.closePopup(this.windows.get('character'));
     this.cancelGesture();
     this.hideBubble();
@@ -1361,7 +1558,8 @@ export class Companion {
 
   // 显示文本或本轮用量时，沿用通知的音效与点击聚焦行为。
   notify(event, content, { focusOnClick = false } = {}) {
-    this.windows.get('character')?.webContents.send('dg:sound', event);
+    // 信封提示只传声音事件，不占用正在显示的气泡。
+    if (event) this.windows.get('character')?.webContents.send('dg:sound', event);
     // 祷文与震荡波期间暂停显示任务通知，提示音仍然照常播放。
     if (content && this.state.speechEnabled && !this.prayerWave && !(this.bubbleVisible && this.bubbleKind === 'prayer'))
       return this.showBubble(content, 'notice', { focusOnClick });

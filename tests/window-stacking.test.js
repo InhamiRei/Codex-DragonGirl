@@ -96,6 +96,23 @@ test('macOS 气泡完成测量后在原生显示前后同步层级', (t) => {
   assert.deepEqual(calls, [['stack', false], ['show'], ['stack', true]]);
 });
 
+// 打开待办后保持用户选择的气泡层级，列表始终在两者之上。
+test('待办列表与两个气泡独立排序，关闭列表不影响信封或气泡', t => {
+  const { pet, calls } = fixture(t, [1]);
+  const bubble = pet.windows.get('bubble');
+  pet.windows.set('wait-list', { ...bubble, getMediaSourceId: () => 'window:5:0' });
+  pet.windows.set('plugin-bubble', { ...bubble, getMediaSourceId: () => 'window:4:0' });
+  Object.assign(pet, {
+    frontBubble:'bubble', waitListOpen:true, waits:[{ id:1 }], bubbleVisible:true, pluginBubbleVisible:true,
+    setInteractive() {}, hideWindow(view) { calls.push(view); }, sendCharacterLayout() {},
+  });
+  pet.syncWindowStacking();
+  assert.deepEqual(calls[0].overlays, ['4','3','2','5']);
+  pet.closeOverlay({ preventDefault() {} }, 'wait-list');
+  assert.deepEqual([calls[1], pet.waitListOpen, pet.waits.length, pet.bubbleVisible, pet.pluginBubbleVisible],
+    ['wait-list', false, 1, true, true]);
+});
+
 // 相同快照不是确认回执，原生桥重启或调用被系统拒绝后仍要继续纠正。
 test('Windows 同一静止快照会重试原生层级请求，不依赖 Electron 排序', (t) => {
   const { pet, calls } = fixture(t, [1, 2, 3]);
@@ -105,23 +122,87 @@ test('Windows 同一静止快照会重试原生层级请求，不依赖 Electron
   assert.deepEqual(calls, [request, request]);
 });
 
-// 插件窗口追加在系统气泡上方，Windows 原生排序保持其优先级。
-test('Windows 插件气泡在覆盖排序中高于系统气泡', (t) => {
+// 同一组窗口按当前选择排序，Windows 周期性原生快照不能把插件重新放回上层。
+test('Windows 气泡交换层级后，宿主、角色和所有权清单保持不变', (t) => {
   const { pet, calls } = fixture(t, [3, 4, 2, 1]);
   pet.windows.set('plugin-bubble', { ...pet.windows.get('bubble'), getMediaSourceId: () => 'window:4:0' });
+  pet.frontBubble = 'plugin-bubble';
   pet.syncWindowStacking(true);
-  assert.deepEqual(calls, [{ host: 1, overlays: ['2', '3', '4'], owned: ['2', '3', '4'] }]);
+  pet.frontBubble = 'bubble';
+  pet.syncWindowStacking();
+  assert.deepEqual(calls, [
+    { host: 1, overlays: ['2', '3', '4'], owned: ['2', '3', '4'] },
+    { host: 1, overlays: ['2', '4', '3'], owned: ['2', '3', '4'] },
+  ]);
 });
 
 // 独立桌面系统气泡晚于插件出现时仍主动恢复插件窗口的上层位置。
 test('系统气泡晚显示也不会盖住已有插件提醒', (t) => {
   const { pet, calls } = fixture(t, null);
   pet.followMode = false;
+  pet.frontBubble = 'plugin-bubble';
   const system = pet.windows.get('bubble');
   system.showInactive = () => calls.push('system-show');
   pet.windows.set('plugin-bubble', { ...system, isVisible: () => true, moveTop: () => calls.push('plugin-top') });
   pet.showWindowInactive(system);
   assert.deepEqual(calls, ['system-show', 'plugin-top']);
+});
+
+// 模拟三种桌面环境，检查重复切换、旧按钮、下层按钮和普通点击不会串到其他动作。
+for (const system of ['linux', 'darwin', 'win32']) {
+  test(`${system} 重叠气泡首次点击只置前，未遮挡的气泡不吞点击`, async (t) => {
+    const { pet, calls } = fixture(t, null, system);
+    const bubble = pet.windows.get('bubble');
+    const choice = { token: 'water', key: 'drink' };
+    const pluginBounds = { x: 150, y: 20 };
+    Object.assign(bubble, { getBounds: () => ({ x: 0, y: 0 }), isVisible: () => true, moveTop: () => calls.push('system') });
+    pet.windows.set('plugin-bubble', { ...bubble, getBounds: () => pluginBounds, moveTop: () => calls.push('plugin') });
+    Object.assign(pet, {
+      frontBubble: 'bubble', followMode: false, visible: true, bubbleVisible: true, pluginBubbleVisible: true,
+      ready: new Set(['bubble', 'plugin-bubble']), bubbleModel: { side: 'above', scale: 1.5 },
+      pluginBubbleModel: { side: 'above', plugin: choice },
+      advanceBubble: () => calls.push('advance'), hidePluginBubble: () => calls.push('hide'),
+    });
+    pet.delegate.pluginAction = (_, action) => calls.push(action.key);
+    pet.clickPluginBubble({ token: 'expired' });
+    pet.clickPluginBubble(choice);
+    assert.deepEqual(calls, ['plugin']);
+    pet.clickPluginBubble(choice);
+    await pet.clickBubble();
+    assert.deepEqual(calls, ['plugin', 'drink', 'system']);
+    await pet.clickBubble();
+    pet.clickPluginBubble();
+    pet.clickPluginBubble();
+    // 两扇透明窗口仍有交集，但椭圆已经分开。
+    pluginBounds.x = 350;
+    await pet.clickBubble();
+    assert.deepEqual(calls, ['plugin', 'drink', 'system', 'advance', 'plugin', 'hide', 'advance']);
+  });
+}
+
+// Windows 已经置顶的透明窗也可能乱序；只排序自己的可见窗口，不要求其它程序在全局顺序中让位。
+test('Windows 独立桌面校正信封和列表的错序，稳定或缺帧时不重复移动', t => {
+  const { pet, calls } = fixture(t, null);
+  const bubble = pet.windows.get('bubble');
+  pet.windows.set('plugin-bubble', { ...bubble, getMediaSourceId: () => 'window:4:0' });
+  pet.windows.set('wait-list', { ...bubble, getMediaSourceId: () => 'window:5:0' });
+  for (const win of pet.windows.values()) win.isVisible = () => true;
+  Object.assign(pet, {
+    visible:true, followMode:false, waitListOpen:true, waits:[{ id:1 }], frontBubble:'bubble',
+    bubbleVisible:true, pluginBubbleVisible:true,
+  });
+  pet.checkDesktopOrder([5, 2, 7, 3, 4]);
+  pet.checkDesktopOrder([2, 3, 4]);
+  assert.deepEqual(calls, []);
+  pet.checkDesktopOrder([2, 4, 5, 3]);
+  assert.deepEqual(calls, [{ host:0, overlays:['4','3','2','5'], owned:[] }]);
+  calls.length = 0;
+  pet.windows.get('wait-list').isVisible = () => false;
+  pet.frontBubble = 'plugin-bubble';
+  pet.checkDesktopOrder([2, 4, 3]);
+  pet.followMode = true;
+  pet.checkDesktopOrder([4, 2, 3]);
+  assert.deepEqual(calls, []);
 });
 
 // 桌面恢复必须排在旧跟随请求之后，不能被管道中尚未执行的旧请求降级。

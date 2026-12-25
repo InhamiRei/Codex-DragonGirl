@@ -36,6 +36,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   taskCheckSeconds: 2,
   subagentNotifications: false,
   soundEnabled: true,
+  // 等待提醒默认只显示信封，两类声音各自选择开启。
+  questionSound: false,
+  approvalSound: false,
   volume: 0.35,
   eventVolumes: {
     press: 1,
@@ -53,6 +56,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   costBudget: 0,
   quietStart: '',
   quietEnd: '',
+  bubbleScale: 'auto',
   bubbleSeconds: 10,
   pinnedBubble: false,
   showProFiveHourQuota: false,
@@ -105,6 +109,8 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
     'multiplePets',
     'snowEnabled',
     'soundEnabled',
+    'questionSound',
+    'approvalSound',
     'notifications',
     'subagentNotifications',
     'pinnedBubble',
@@ -140,6 +146,9 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
   ])
     d[key] = number(v[key], d[key], low, high);
   if (['desktop', 'follow'].includes(v.mode)) d.mode = v.mode;
+  // 表单选项传入字符串，保存的固定倍率统一用数值。旧设置和未知档位继续跟随角色。
+  const bubbleScale = typeof v.bubbleScale === 'string' ? Number(v.bubbleScale) : v.bubbleScale;
+  if ([1, 1.25, 1.5].includes(bubbleScale)) d.bubbleScale = bubbleScale;
   if (['auto', 'native', 'eco'].includes(v.dragonFrameRate)) d.dragonFrameRate = v.dragonFrameRate;
   // 新速度设置优先；旧版的小雪和大雪分别迁移到慢速和快速。
   if (['slow', 'normal', 'fast'].includes(v.snowSpeed)) d.snowSpeed = v.snowSpeed;

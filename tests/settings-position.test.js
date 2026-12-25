@@ -17,11 +17,12 @@ test('并发位置更新与旧表单保存不互相覆盖', async (t) => {
   await Promise.all([
     store.save((current) => ({ ...current, followOffsets: { ...current.followOffsets, [first]: { x: 0.2, y: 0.3 } } })),
     store.save((current) => ({ ...current, followOffsets: { ...current.followOffsets, [second]: { x: 0.7, y: 0.8 } } })),
-    store.save((current) => ({ ...draft, volume: 0.2, followOffsets: current.followOffsets })),
+    store.save((current) => ({ ...draft, volume: 0.2, bubbleScale: '1.25', followOffsets: current.followOffsets })),
   ]);
   const restored = await new SettingsStore(directory).load();
   assert.deepEqual(restored.followOffsets, { [first]: { x: 0.2, y: 0.3 }, [second]: { x: 0.7, y: 0.8 } });
   assert.equal(restored.volume, 0.2);
+  assert.equal(restored.bubbleScale, 1.25);
   // 显式替换仍可恢复备份中的位置，普通保存与导入意图区分开。
   await store.save({ ...restored, followOffsets: { [first]: { x: 0.1, y: 0.9 } } });
   assert.deepEqual((await new SettingsStore(directory).load()).followOffsets, { [first]: { x: 0.1, y: 0.9 } });
