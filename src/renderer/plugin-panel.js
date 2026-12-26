@@ -85,6 +85,8 @@ export class PluginPanel {
           row.action = this.button(row, 'start', '', 'primary');
           row.count = node('span', 'plug-meta');
           controls.append(row.action, this.button(row, 'reset', t('panel.reset')), row.count);
+          // 导入预览和运行面板同时告知用户，离开电脑是否仍计时。
+          controls.append(node('span', 'plug-meta', t(c.offline === 'continue' ? 'panel.keepTime' : 'panel.freeze')));
           box.append(controls);
         }
       }
@@ -194,8 +196,10 @@ export class PluginPanel {
       const values = this.item.panel.values;
       let timer = values[row.key];
       if (this.preview && timer) timer = values[row.key] = settleTimer(timer, now);
-      const duration = timer?.duration ?? timerDuration(row.c, this.item.settings);
-      const remaining = timer ? timeLeft(timer, now) : duration;
+      // 尚未开始的轮次即时反映新设置，进行中和暂停的轮次保留原时长。
+      const idle = !timer || timer.status === 'idle';
+      const duration = idle ? timerDuration(row.c, this.item.settings) : timer.duration;
+      const remaining = idle ? duration : timeLeft(timer, now);
       const action = timer?.status === 'running' ? 'pause' : timer?.status === 'paused' ? 'resume' : 'start';
       row.action.dataset.operation = action;
       row.action.textContent = t('panel.' + action);

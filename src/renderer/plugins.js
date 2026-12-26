@@ -332,12 +332,11 @@ export class PluginsView {
     line('events', labels(data.events));
     line('actions', labels(data.actions));
     line('menus', data.menus.join(' · '));
-    line(
-      'local',
-      data.actions.includes('record')
-        ? [t('plugins.time'), t('plugins.count'), data.manifest.unit].filter(Boolean).join(' · ')
-        : ''
-    );
+    // 导入前准确说明将保存的记录，纯待办和计时面板也必须列出。
+    const local = data.actions.includes('record') ? [t('plugins.time'), t('plugins.count'), data.manifest.unit] : [];
+    if (data.spec.panel?.some(c => c.type === 'timer')) local.push(t('panel.timerData'));
+    if (data.spec.panel?.some(c => c.type === 'list')) local.push(t('panel.listData'));
+    line('local', local.filter(Boolean).join(' · '));
     const status = el('p', 'plug-meta', t('plugins.checking')),
       controls = el('div', 'plug-controls');
     const cancel = button(t('plugins.cancel'), () => dialog.close());

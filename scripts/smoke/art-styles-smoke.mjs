@@ -10,7 +10,9 @@ import { MARO_OUTFITS } from '../../src/shared/maro-outfits.js';
 import { KANNA_OUTFITS } from '../../src/shared/kanna-outfits.js';
 import { t } from '../../src/shared/i18n.js';
 
-const root = path.resolve(import.meta.dirname, '..');
+// 从 smoke 子目录回到包含 Electron 入口的项目根目录。
+const root = path.resolve(import.meta.dirname, '../..');
+await fs.access(path.join(root, 'src/main/main.js'));
 const executablePath = process.env.DRAGONGIRL_TEST_EXECUTABLE;
 const captures = process.env.DRAGONGIRL_ART_CAPTURE;
 const writePreviews = process.argv.includes('--write-previews');

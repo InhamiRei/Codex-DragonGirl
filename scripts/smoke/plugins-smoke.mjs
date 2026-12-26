@@ -413,6 +413,8 @@ try {
   const focus = await readPluginFolder(path.join(kit, 'examples/plugins/focus'));
   await chooseZip(focus.files);
   const preview = page.locator('.plug-dialog .plugin-panel');
+  await preview.getByText('休眠或退出时暂停').waitFor();
+  assert.match(await page.locator('.plug-dialog .plug-info').innerText(), /倒计时与轮数.*待办内容与勾选状态/);
   await preview.locator('input.panel-input').fill('只在预览');
   await preview.locator('.panel-add button').click();
   await preview.getByText('只在预览').waitFor();
