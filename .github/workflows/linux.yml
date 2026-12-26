@@ -41,7 +41,7 @@ jobs:
       - name: 检查语法与统计
         run: |
           npm run check
-          node scripts/tools/fetch-reference-audio.mjs
+          node scripts/tools/fetch-reference-audio.mjs --offline
           npm test
       - name: 验证 X11 桌面互动与用量
         run: xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec npm run test:linux'
