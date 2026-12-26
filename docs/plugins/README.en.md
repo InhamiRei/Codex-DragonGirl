@@ -2,7 +2,7 @@
 
 [简体中文指南](README.md)
 
-DragonGirl supports rule-based plugins and interactive panels. Authors provide JSON and optional media, and users import a ZIP from the Plugins page. Rules run locally without an account, server, or compiler.
+DragonGirl supports rules, interactive panels and [character packs](characters.en.md). Authors provide JSON and optional media, and users import a ZIP from the Plugins page. Rules run locally without an account, server, or compiler.
 
 ## Try a working example
 
@@ -90,7 +90,7 @@ Use up to 16 `conditions`. `match` defaults to `all` and also supports `any`. Nu
 | `quota` | `value` is the remaining percentage, compared with `lte` by default. Missing or stale quota is excluded. |
 | `count`, `total` | `value` is today's entry count or same-unit total, compared with `gte` by default |
 | `chance` | `value` is a percentage from 0 to 100. Waiting reminders do not draw again. |
-| `character` | `value` is one of `dragon`, `maro`, `kokkoro`, `kanna` |
+| `character` | `value` is `dragon`, `maro`, `kokkoro`, `kanna` or the full ID of a character pack |
 
 Cooldown and daily limits without an explicit `op` always apply. An explicit operator makes them ordinary conditions. Conditions only read the context exposed by DragonGirl and the plugin's own records.
 

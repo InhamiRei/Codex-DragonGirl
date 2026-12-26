@@ -48,7 +48,16 @@ async function facing(flipped) {
   await until(async () => {
     const state = await drawing();
     return state.model.flipped === flipped && !state.animating && (flipped ? state.scaleX < -.99 : state.scaleX > .99);
-  }, `角色未稳定到${flipped ? '镜像' : '原始'}方向`);
+  }, `角色未稳定到${flipped ? '镜像' : '原始'}方向`).catch(async error => {
+    // 同时记录原生窗口坐标和实际绘制，便于区分拖动未落地和绘制未完成。
+    const { scaleX, animating, model } = await drawing();
+    const geometry = await application.evaluate(() => {
+      const c = globalThis.__dragonGirlTest;
+      return { area: c.display.workArea, character: c.character, dragging: c.dragging, left: c.facingLeft };
+    });
+    console.error({ scaleX, animating, flipped: model.flipped, geometry, errors });
+    throw error;
+  });
 }
 
 // 用屏幕上的同一鼠标落点换算移动后窗口坐标，真实经过拖拽、松手与取消 IPC。
@@ -65,11 +74,32 @@ async function dragTo(x, y, flippedDuringDrag, cancel = false) {
   await page.mouse.down();
   try {
     await until(() => application.evaluate(() => globalThis.__dragonGirlTest.gesture.active), '角色未接收真实按下事件');
-    await page.mouse.move(start.x + 1, start.y);
-    await page.mouse.move(target.x - before.windows.character.x, target.y - before.windows.character.y);
-    await until(() => application.evaluate(() => globalThis.__dragonGirlTest.dragging), '未进入真实拖拽状态');
+    // 鼠标始终在窗口捕获范围内分段移动。每步等原生位置和页面坐标同步后再换算下一步。
+    const steps = Math.ceil(Math.hypot(x - before.character.x, y - before.character.y) / 56);
+    let moved = before;
+    for (let step = 1; step <= steps; step++) {
+      const dx = (x - before.character.x) * step / steps;
+      const dy = (y - before.character.y) * step / steps;
+      const px = start.x + before.windows.character.x + dx;
+      const py = start.y + before.windows.character.y + dy;
+      moved = await until(async () => {
+        // 连续移动中合并的事件按当前坐标重发，直到宿主收到这一落点。
+        const origin = await page.evaluate(() => ({ x: window.screenX, y: window.screenY }));
+        await page.mouse.move(px - origin.x, py - origin.y);
+        const next = await application.evaluate(() => {
+          const c = globalThis.__dragonGirlTest;
+          return c.dragging && c.snapshot();
+        });
+        return next && Math.abs(next.character.x - before.character.x - dx) < 3 &&
+          Math.abs(next.character.y - before.character.y - dy) < 3 && next;
+      }, '角色未跟随真实拖拽 ' + step + '/' + steps).catch(async error => {
+        console.error({ px, py, before, actual: await application.evaluate(() => globalThis.__dragonGirlTest.snapshot()) });
+        throw error;
+      });
+      await until(() => page.evaluate(({ x, y }) => Math.abs(window.screenX - x) < 2 &&
+        Math.abs(window.screenY - y) < 2, moved.windows.character), '拖动后窗口坐标尚未同步');
+    }
     assert.equal((await drawing()).model.flipped, flippedDuringDrag, '拖动过程中提前切换了朝向');
-    const moved = await application.evaluate(() => globalThis.__dragonGirlTest.snapshot());
     await page.mouse.move(target.x - moved.windows.character.x, target.y - moved.windows.character.y);
     if (cancel) await page.evaluate(() => window.dragonGirl.cancelGesture());
   } finally {
@@ -116,8 +146,9 @@ try {
     requestAnimationFrame(record);
   });
   const y = area.y + Math.round(area.height * .45);
-  const left = area.x + 18;
-  const right = area.x + area.width - 180;
+  // 在左右半屏内部测试朝向，避免屏幕边缘的系统手势取消指针捕获。
+  const left = area.x + Math.round(area.width * .22);
+  const right = area.x + Math.round(area.width * .72);
   await dragTo(left, y, false);
   await facing(true);
   const frames = await page.evaluate(() => { window.__recordFlip = false; return window.__flipFrames; });

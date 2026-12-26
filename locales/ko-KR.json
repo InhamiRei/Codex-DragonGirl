@@ -113,6 +113,14 @@
     "plugins.installed": "설치됨",
     "plugins.enable": "활성화",
     "plugins.install": "설치 후 활성화",
+    "plugins.badSignature": "공식 플러그인 서명이 올바르지 않습니다",
+    "plugins.badPackage": "플러그인이 손상되었거나 호환되지 않습니다",
+    "plugins.offline": "목록에 연결할 수 없습니다. 설치한 플러그인은 계속 사용할 수 있습니다.",
+    "plugins.autoUpdate": "설치한 공식 플러그인은 자동으로 업데이트됩니다",
+    "plugins.checkUpdates": "업데이트 확인",
+    "plugins.retryDownload": "다시 다운로드",
+    "plugins.openView": "플러그인 열기",
+    "plugins.useCharacter": "캐릭터 사용",
     "plugins.detail": "상세 정보",
     "plugins.author": "작성자",
     "plugins.settings": "설정",
@@ -1185,6 +1193,10 @@
     "ui.tokens": "토큰"
   },
   "releases": {
+    "1.10.6": [
+      "공식 플러그인을 개별 업데이트합니다. 게임, 물 마시기 알림과 추가 캐릭터는 필요할 때 내려받고 설정과 저장 기록을 유지합니다.",
+      "커뮤니티 캐릭터 ZIP을 가져오면 동반자 설정에서 캐릭터와 의상, 그림체를 바꿀 수 있습니다."
+    ],
     "1.10.5": [
       "말풍선 크기 및 백그라운드 요청 알림",
       "시스템 설정 → 말풍선에서 캐릭터 크기에 맞추거나 100%, 125%, 150%로 고정할 수 있습니다. 글자, 작은 방울, 플러그인 버튼도 함께 조절됩니다.",

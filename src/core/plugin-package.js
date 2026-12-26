@@ -6,10 +6,14 @@ import { isDragonFace } from '../shared/expression.js';
 import { STABLE_VERSION } from '../shared/releases.js';
 import { t } from '../shared/i18n.js';
 import { pluginSettings } from '../shared/plugins.js';
+import { isPackId } from '../shared/character-packs.js';
+import { parseCharacterPack } from './character-pack.js';
 import { OFFICIAL_PLUGINS } from './official-plugins.js';
 export { OFFICIAL_PLUGINS, WATER_ID } from './official-plugins.js';
 
 const MB = 1024 * 1024;
+// 大型角色仅放宽总量，单张图片和普通规则包的限制保持原样。
+const PACK_LIMIT = 64 * MB, PACK_ENTRIES = 384;
 const MAX_PACKAGE = 12 * MB,
   MAX_TOTAL = 24 * MB,
   MAX_ENTRIES = 96;
@@ -39,14 +43,14 @@ function safeName(name) {
 }
 
 // 不把 ZIP 条目直接解压到磁盘。先逐项核验目录、类型、实际大小和 CRC。
-export async function archiveFiles(buffer) {
-  check(buffer.length <= MAX_PACKAGE, 'ZIP ≤ 12 MiB');
+export async function archiveFiles(buffer, verified = false) {
+  check(buffer.length <= PACK_LIMIT, 'ZIP ≤ 64 MiB');
   const zip = await fromBufferPromise(buffer, { strictFileNames: true, validateEntrySizes: true });
   const files = new Map(),
     seen = new Set();
   let total = 0;
   try {
-    check(zip.entryCount <= MAX_ENTRIES, 'ZIP ≤ 96');
+    check(zip.entryCount <= PACK_ENTRIES, 'ZIP ≤ 384');
     for await (const entry of zip.eachEntry()) {
       const name = entry.fileName.normalize('NFC');
       const directory = name.endsWith('/');
@@ -61,13 +65,13 @@ export async function archiveFiles(buffer) {
       );
       seen.add(key);
       if (directory || name.startsWith('__MACOSX/') || /(^|\/)\.DS_Store$/.test(name)) continue;
-      check(entry.uncompressedSize <= 5 * MB && entry.uncompressedSize + total <= MAX_TOTAL, name);
+      check(entry.uncompressedSize <= 5 * MB && entry.uncompressedSize + total <= PACK_LIMIT, name);
       const chunks = [];
       let bytes = 0;
       for await (const chunk of await zip.openReadStreamPromise(entry)) {
         bytes += chunk.length;
         total += chunk.length;
-        check(bytes <= entry.uncompressedSize && total <= MAX_TOTAL, name);
+        check(bytes <= entry.uncompressedSize && total <= PACK_LIMIT, name);
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks);
@@ -79,6 +83,8 @@ export async function archiveFiles(buffer) {
   }
   const roots = [...files.keys()].filter((n) => /^(?:[^/]+\/)?manifest\.json$/.test(n));
   check(roots.length === 1, 'manifest.json');
+  if (!verified && (buffer.length > MAX_PACKAGE || total > MAX_TOTAL || seen.size > MAX_ENTRIES))
+    check(json(files, roots[0]).schemaVersion === 3, 'ZIP ≤ 12 MiB / 96 / 24 MiB');
   const root = roots[0].slice(0, -'manifest.json'.length);
   check(
     [...files.keys()].every((n) => n.startsWith(root)),
@@ -92,7 +98,7 @@ export async function readPluginZip(file) {
   const handle = await fs.open(file, 'r');
   try {
     const stat = await handle.stat();
-    check(stat.isFile() && stat.size > 0 && stat.size <= MAX_PACKAGE, 'ZIP ≤ 12 MiB');
+    check(stat.isFile() && stat.size > 0 && stat.size <= PACK_LIMIT, 'ZIP ≤ 64 MiB');
     const buffer = Buffer.alloc(stat.size);
     const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
     check(bytesRead === stat.size, 'ZIP');
@@ -118,15 +124,16 @@ export async function readPluginFolder(root, officialId, installed = false) {
       const file = path.join(root, item);
       const stat = await fs.lstat(file);
       total += stat.size;
-      check(files.size < MAX_ENTRIES && stat.isFile() && stat.size <= 5 * MB && total <= MAX_TOTAL, item);
+      check(files.size < PACK_ENTRIES && stat.isFile() && stat.size <= 5 * MB && total <= PACK_LIMIT, item);
       files.set(item, await fs.readFile(file));
     }
   }
+  if (files.size > MAX_ENTRIES || total > MAX_TOTAL) check(json(files, 'manifest.json').schemaVersion === 3, 'assets');
   return parsePlugin(files, officialId, installed);
 }
 
 // 在交给图像解码器之前检查静态图的像素上限，拒绝动画容器。
-function validateMedia(name, b) {
+export function validateMedia(name, b) {
   check(b.length >= 12 && b.length <= 5 * MB, name);
   if (sound.test(name)) {
     check(
@@ -161,6 +168,7 @@ function validateMedia(name, b) {
     }
   }
   check(w > 0 && h > 0 && w <= 2048 && h <= 2048, name);
+  return { width: w, height: h };
 }
 
 // 只接收普通 JSON 数据，拒绝不受支持的功能和原型保留键。
@@ -315,20 +323,22 @@ function templateWarnings(spec, settings) {
 }
 
 // 共享清单与规则解析器只生成数据模型；新导入的插件只能使用纯文本气泡。
-export function parsePlugin(files, officialId, installed = false) {
-  const manifest = json(files, 'manifest.json'),
-    spec = json(files, 'rules.json');
-  fields(manifest, 'schemaVersion id name author version description icon unit settings', 'manifest.json');
+export function parsePlugin(files, officialId, installed = false, verified = false) {
+  const manifest = json(files, 'manifest.json');
+  const role = manifest.schemaVersion === 3;
+  // 单图角色只需清单和图片，不引入后台规则、管理面板或可执行代码。
+  if (role) check(!files.has('rules.json'), 'rules.json');
+  const spec = role ? { rules: [] } : json(files, 'rules.json');
+  fields(manifest, role ? 'schemaVersion id name author version description icon character'
+    : 'schemaVersion id name author version description icon unit settings', 'manifest.json');
   const { id, name, author, version, description, unit, settings = {} } = manifest;
   const interactive = manifest.schemaVersion === 2;
-  check(manifest.schemaVersion === 1 || interactive, 'manifest.json.schemaVersion');
+  check(manifest.schemaVersion === 1 || interactive || role, 'manifest.json.schemaVersion');
   // ZIP 解析不传官方标识，整个 official.* 命名空间保留给宿主。
   const official = officialId !== undefined;
   check(
-    typeof id === 'string' &&
-      /^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/.test(id) &&
-      id.length <= 80 &&
-      (official ? Object.hasOwn(OFFICIAL_PLUGINS, officialId) && id === officialId : !id.startsWith('official.')),
+    isPackId(id) &&
+      (official ? (Object.hasOwn(OFFICIAL_PLUGINS, officialId) || (verified && id.startsWith('official.'))) && id === officialId : !id.startsWith('official.')),
     'id'
   );
   check(typeof version === 'string' && STABLE_VERSION.test(version) && version.length <= 30, 'version');
@@ -352,6 +362,8 @@ export function parsePlugin(files, officialId, installed = false) {
     assets.add(file);
   }
   if (manifest.icon !== undefined) asset(manifest.icon, image, 'icon');
+  const aligned = role && parseCharacterPack(manifest.character, { fields, asset, check, validText, keyName, image });
+  if (role) manifest.icon ??= manifest.character.portrait.idle;
   fields(spec, interactive ? 'rules commands menu panel' : 'rules commands menu', 'rules.json');
   const { rules, commands = {}, menu = [] } = spec;
   check(
@@ -463,7 +475,7 @@ export function parsePlugin(files, officialId, installed = false) {
           : c.type === 'days'
             ? ref(c.days, ['days'], (d) => Array.isArray(d) && d.every((n) => Number.isInteger(n) && n >= 0 && n < 7))
             : c.type === 'character'
-              ? ['dragon', 'maro', 'kokkoro', 'kanna'].includes(c.value)
+              ? ['dragon', 'maro', 'kokkoro', 'kanna'].includes(c.value) || isPackId(c.value)
               : ['quota', 'chance'].includes(c.type)
                 ? num(c.value, 0, 100)
                 : ['cooldown', 'daily', 'count', 'total'].includes(c.type) && num(c.value);
@@ -471,11 +483,21 @@ export function parsePlugin(files, officialId, installed = false) {
     }
     checkActions(r.actions, loc, false);
   }
+  let size, pixels = 0;
   for (const [key, data] of files) {
     if (['manifest.json', 'rules.json'].includes(key)) continue;
     check(assets.has(key), key);
-    validateMedia(key, data);
+    const dimensions = validateMedia(key, data);
+    if (role) {
+      pixels += dimensions.width * dimensions.height;
+      check(pixels <= 256 * 1024 * 1024, 'character.pixels');
+      if (aligned.has(key)) {
+        size ??= dimensions;
+        check(size.width === dimensions.width && size.height === dimensions.height, key);
+      }
+    }
   }
+  if (role) return { manifest, spec, files, size, warnings: [], assets: [...assets], defaults: {}, official };
   if (installed) removeLegacyBubbleMedia(manifest, spec, assets);
   return { manifest, spec, files, warnings: templateWarnings(spec, settings), assets: [...assets], defaults: pluginSettings(manifest), official };
 }

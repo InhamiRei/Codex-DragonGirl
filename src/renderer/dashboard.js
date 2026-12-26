@@ -721,16 +721,30 @@ function action(id, callback) {
       .catch(() => {}),
   );
 }
+// 内置名称跟随本地语言，插件只传已安装的角色描述。
+function availableCharacters(items) {
+  return (items ?? CHARACTERS).map(item => {
+    const original = CHARACTERS.find(role => role.id === item.id);
+    return original && !item.revision ? original : item;
+  });
+}
+
+// 列表变化只刷新角色下拉框，保留仍有效的草稿选择。
+function renderCharacterOptions() {
+  const field = $('#character-id');
+  const selection = field.value || state.settings.characterId;
+  const items = availableCharacters(state.characters);
+  field.replaceChildren(...items.map(({ id, name }) => new Option(name, id)));
+  field.value = items.some(item => item.id === selection) ? selection : 'dragon';
+}
+
 // 静态文字与自定义下拉框在同一轮切换，其他设置保持现有草稿。
 function renderLanguage() {
   applyFormats();
   translateDocument();
   updateSystemZone();
   $('#price-date').textContent = t('dashboard.built-in-rates-verified-on', { 0: PRICE_DATE });
-  const field = $('#character-id');
-  const selection = field.value;
-  field.replaceChildren(...CHARACTERS.map(({ id, name }) => new Option(name, id)));
-  if (selection) field.value = selection;
+  renderCharacterOptions();
   if (state.startupSupported && !state.nativeDesktop)
     $('#startup-description').textContent = t('dashboard.after-login-dragongirl-waits-for-codex-cli');
   renderPageHeader();
@@ -812,7 +826,17 @@ async function start() {
       plugins.changed(id);
     }
   };
-  bridge.onPlugins(({ openId, sessions }) => openId ? void openPlugins() : plugins.changed(null, sessions));
+  bridge.onPlugins(({ openId, sessions, characters }) => {
+    if (characters) {
+      state.characters = characters;
+      renderCharacterOptions();
+      syncSelects();
+      companionConfig?.setCharacters(availableCharacters(characters));
+      return;
+    }
+    if (openId) void openPlugins();
+    else plugins.changed(null, sessions);
+  });
   void openPlugins();
   changelog = new ChangelogView($('#changelog'), state.appVersion, bridge.command);
   resetTracker = new ResetTrackerView($('#reset-tracker'), call, reportingZone(), state.resetReminders);
@@ -822,6 +846,7 @@ async function start() {
     change: () => { if (draft && activeTab === 'settings' && activeSettingsTab === 'sound') renderSoundSettings(); } });
   accountTests = new AccountTestsView({ call, toast, getState: () => state });
   companionConfig = new CompanionConfigView($('#dragon-config'), {
+    characters: availableCharacters(state.characters),
     // 角色切换只同步偏好草稿中未修改的角色字段。
     selectCharacter: async (id) => {
       const settings = await call('select-character', id);

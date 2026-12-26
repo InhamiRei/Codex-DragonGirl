@@ -1,4 +1,5 @@
 import { PluginManager } from './plugins.js';
+import { PluginViews, validatePortrait } from './plugin-views.js';
 import { applyLanguage, languageFor, languageOptions } from '../core/locales.js';
 import { locale, t } from '../shared/i18n.js';
 import { dayKey } from '../shared/time.js';
@@ -19,7 +20,6 @@ import { clamp } from '../shared/geometry.js';
 import { recoverWindowRenderer } from './window-recovery.js';
 import { AccountTests } from '../core/account-tests.js';
 import { extractTestHtml } from '../shared/account-tests.js';
-import { CHARACTERS } from '../shared/characters.js';
 import { ART_STYLE_KEYS } from '../shared/art-styles.js';
 import { DRAGON_GEAR, parseDragonEyeColor } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
@@ -96,7 +96,7 @@ function codexWindowFrame(codexProcess) {
 // 总览窗口统一管理 N 个采集源，桌宠窗口只负责各自展示和交互。
 export class Dashboard {
   // 绑定主角色、采集器和经过来源校验的界面命令。
-  constructor(monitor, primary, startup = null, updates = null, releaseHistory = null, systemLocale, resets = null) {
+  constructor(monitor, primary, startup = null, updates = null, releaseHistory = null, systemLocale, resets = null, channel = null) {
     this.monitor = monitor;
     this.primary = primary;
     this.startup = startup;
@@ -117,7 +117,8 @@ export class Dashboard {
     });
     // 插件独立于管理窗口实例，整个进程只创建一份。
     // 官方目录下的包由插件管理器按固定白名单加载。
-    this.plugins = new PluginManager(this, path.join(ROOT, 'plugins'));
+    this.plugins = new PluginManager(this, path.join(ROOT, 'plugins'), channel);
+    if (channel) this.moduleHost = new PluginViews(this);
     this.pendingFollowOffsets = new Map();
     this.assetDirectory = path.join(monitor.directory, 'assets');
     this.bundledAudioDirectory = path.join(ROOT, 'assets/audio');
@@ -151,6 +152,7 @@ export class Dashboard {
       focusCompletedHost: (pid, host, bubble) => monitor.focusCompletedHost(pid, host, bubble),
       prayerWaveTarget: (c) => this.prayerWaveTarget(c),
       selectCharacter: (id) => this.selectCharacter(id),
+      characters: () => this.plugins.characters,
     };
     primary.delegate = this.delegate;
     // 普通命令与分块导入都只接受管理窗口的主文档。
@@ -184,6 +186,7 @@ export class Dashboard {
       if (language.locale === previous) return;
       if (this.window && !this.window.isDestroyed()) this.window.webContents.send('dg:locale', language);
       this.resets?.setLocale(language.locale);
+      this.plugins.syncCharacters();
       for (const pet of [this.primary, ...this.pets.values()]) pet.updateLanguage(language);
       this.composerOverlay.layout();
     });
@@ -344,6 +347,7 @@ export class Dashboard {
       show: false,
       webPreferences: {
         preload: path.join(ROOT, 'src/main/preload.cjs'),
+        additionalArguments: this.plugins.updater ? [] : ['--dg-bundled-plugins'],
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -357,6 +361,7 @@ export class Dashboard {
       const visible = window.isVisible() && !window.isMinimized();
       if (!window.webContents.isDestroyed()) window.webContents.send('dg:dashboard-visibility', visible);
       this.resets?.setVisible(visible && !!this.viewingResets);
+      this.moduleHost?.sync();
     };
     for (const event of ['show', 'hide', 'minimize', 'restore']) window.on(event, publishVisibility);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -401,6 +406,7 @@ export class Dashboard {
       screen.removeListener('display-metrics-changed', fit);
       nativeTheme.removeListener('updated', publishSystemTheme);
       if (this.window === window) {
+        this.moduleHost?.close();
         this.plugins.discard();
         this.window = null;
         this.opening = null;
@@ -553,7 +559,7 @@ export class Dashboard {
           secondary: true,
           initiallySuppressed: true,
           delegate: this.delegate,
-          appearance: settings.characterAsset ? undefined : companionAppearance(settings, this.assetDirectory, i.taskState),
+          appearance: settings.characterAsset ? undefined : companionAppearance(settings, this.assetDirectory, i.taskState, this.plugins?.characters),
         });
         pet.instanceId = i.id;
         pet.instanceName = instanceLabel(i, settings);
@@ -568,7 +574,8 @@ export class Dashboard {
     for (const pet of [this.primary, ...this.pets.values()]) {
       const i = this.latest?.instances.find((i) => i.id === pet.instanceId);
       pet.instanceName = i ? instanceLabel(i, settings) : undefined;
-      const appearance = companionAppearance(settings, this.assetDirectory, i?.taskState || 'idle');
+      // 启动和独立窗口测试可能先于插件目录就绪，仍可使用内置角色。
+      const appearance = companionAppearance(settings, this.assetDirectory, i?.taskState || 'idle', this.plugins?.characters);
       const key = JSON.stringify(appearance);
       if (key !== pet.appearanceKey) {
         pet.appearanceKey = key;
@@ -580,9 +587,14 @@ export class Dashboard {
     this.syncWaitLists();
     this.follow();
   }
+  // 主进程完成格式校验后，再在独立沙箱内确认包中立绘可显示。
+  validatePlugin(pkg) {
+    return validatePortrait(pkg);
+  }
+
   // 菜单和陪伴配置使用相同的角色设置，切换时保留位置和其他偏好。
   async selectCharacter(id) {
-    if (!CHARACTERS.some((character) => character.id === id)) return false;
+    if (!this.plugins.characters.some((character) => character.id === id)) return false;
     await this.monitor.saveSettings((current) => ({ ...current, characterId: id, characterAsset: '' }), { refreshUsage: false });
     await this.updatePets();
     return true;
@@ -590,6 +602,8 @@ export class Dashboard {
 
   // 只允许装备清单中的选项；固定部件无需写入设置。
   async selectDragonGear({ slotId, itemId, color, characterId = 'dragon' } = {}) {
+    if (this.plugins.characters.some(item => item.id === characterId && item.pack))
+      return this.plugins.equip({ characterId, slotId, itemId });
     const slot = DRAGON_GEAR.find(({ id }) => id === slotId);
     const item = slot?.choices.find(({ id }) => id === itemId);
     // 画风与其它装备共用提交顺序，旧版不带角色编号的画风请求只作用于龙娘。
@@ -818,6 +832,7 @@ export class Dashboard {
     // 界面版本来自当前运行的应用元数据，发行升级后无需再手动修改页面文案。
     if (command === 'snapshot') return {
       ...this.monitor.snapshot(),
+      characters: this.plugins.characters,
       composerStatus: this.composerOverlay.status,
       appearance: this.primary.state,
       appVersion: app.getVersion(),

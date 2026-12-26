@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "official.maro",
+  "name": {
+    "zh-CN": "麻吕",
+    "en-US": "Maro",
+    "zh-TW": "麻呂",
+    "zh-HK": "麻呂",
+    "ja": "まろ",
+    "ko": "마로"
+  },
+  "author": "Codex DragonGirl",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "安装后在「陪伴配置」中切换，保留原有表情、动作和画风。",
+    "en-US": "Select this companion in Companion settings to use the original expressions, motions and art styles."
+  }
+}

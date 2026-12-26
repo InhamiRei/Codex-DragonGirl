@@ -113,6 +113,14 @@
     "plugins.installed": "Installed",
     "plugins.enable": "Enable",
     "plugins.install": "Install and enable",
+    "plugins.badSignature": "Invalid official plugin signature",
+    "plugins.badPackage": "Incomplete or incompatible plugin",
+    "plugins.offline": "The catalog is unavailable. Installed plugins still work.",
+    "plugins.autoUpdate": "Installed official plugins update automatically",
+    "plugins.checkUpdates": "Check for updates",
+    "plugins.retryDownload": "Retry download",
+    "plugins.openView": "Open plugin",
+    "plugins.useCharacter": "Use character",
     "plugins.detail": "Details",
     "plugins.author": "Author",
     "plugins.settings": "Settings",
@@ -1185,6 +1193,10 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.10.6": [
+      "Official plugins install and update separately. Match 3, water reminders and optional companions download on demand and retain saves and settings.",
+      "Import community character ZIP files from Plugins and switch companions, outfits and art styles in Companion settings."
+    ],
     "1.10.5": [
       "Bubble size and background requests",
       "Under System Settings → Bubble, match the companion’s size or pick 100%, 125%, or 150%. Text, thought dots, and plugin buttons scale together.",

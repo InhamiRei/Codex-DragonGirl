@@ -1,3 +1,4 @@
+.plug-character-preview { display: block; object-fit: contain; width: 152px; height: 152px; margin: 0 auto; }
 .companion-chooser {
   display: flex;
   flex-wrap: wrap;

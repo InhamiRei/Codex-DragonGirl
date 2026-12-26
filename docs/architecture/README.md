@@ -20,13 +20,13 @@
 ## 一个目录维护一个官方插件
 
 - [喝水提醒](../../plugins/water/package)只需清单、规则和本地素材，使用通用提醒与记录功能。
-- [消消乐](../../plugins/match3)的 `package/` 放清单、配置和封面。主进程入口和存档模块放在 `main/`，棋盘界面、样式和特效放在 `renderer/`，规则与资源清单放在 `shared/`，专属图音放在 `assets/`。应用还会复用公共角色素材和语言目录。
-- 在 [官方注册表](../../src/core/official-plugins.js)登记新的 ID 和目录。需要交互代码时，分别登记[主进程入口](../../src/main/official-hosts.js)、[页面入口](../../src/renderer/plugins.js)和资源清单。命名音效通道在 [official-audio.js](../../src/shared/official-audio.js) 中注册。
-- [资源协议](../../src/main/resources.js)只公开注册的界面资源。打包和验收复用[发包清单](../../scripts/release/release-payload.mjs)，另外加入主进程代码与素材来源。安装到用户目录时只复制通过校验的 `package/` 内容。
+- [消消乐](../../plugins/match3)的 `view/` 提供独立页面，通过受限接口读取偏好、迁移和保存棋局。`renderer/`、`shared/` 和 `assets/` 随插件更新。旧版 `main/` 只用于源码兼容测试。
+- 麻吕、可可萝、康娜各有独立清单。资源由构建器收集，仍沿用原来的角色编号、图层标定和用户偏好。
+- [官方插件构建与分发](official-plugins.md)说明签名、目录更新、回退和无私钥构建。应用只带公钥、目录、通用宿主和龙娘。已签名的交互页面在临时会话内运行，无法调用管理页接口或加载外部网络资源。
 
 ## 社区插件和本机数据
 
-[插件开发指南](../plugins/README.md)说明两种 ZIP 格式。旧规则继续由 PluginClock 和 PluginManager 调度。新版面板由 PluginPanel 绘制，PluginPanels 与预览共用控件状态转换。预览只使用内存。正式命令由主进程排队，写入成功后再显示反馈。
+[插件开发指南](../plugins/README.md)说明规则、交互面板和角色三种 ZIP 格式。旧规则继续由 PluginClock 和 PluginManager 调度。新版面板由 PluginPanel 绘制，PluginPanels 与预览共用控件状态转换。预览只使用内存。正式命令由主进程排队，写入成功后再显示反馈。
 
 例子：番茄钟运行时切换页面，页面停止绘制，主进程仍等待最近的截止时间。休眠和退出默认保存剩余时长，持续模式保存截止时间。手动暂停、停用和保留卸载都冻结计时。每轮只结算一次，完成轮数与手动打卡分开。
 
@@ -36,6 +36,6 @@
 | `usage.sqlite` | 账本统计数据 |
 | `plugins/<UUID>/state.json` | 当前版本指针、开关、设置、频次和按控件标识保存的面板数据 |
 | `plugins/<UUID>/<版本 UUID>/` | 已校验的包副本。替换旧版本时可回收 |
-| `plugins/<UUID>/YYYY-MM.json`、`match3.json` | 打卡记录和棋局，独立于版本目录 |
+| `plugins/<UUID>/YYYY-MM.json`、`match3.json` | 打卡记录和旧版棋局。新版棋局在 state.json 的 save 字段，与版本指针一起提交 |
 
 升级保留安装实例和插件标识。保留数据卸载后目录带 `.retained` 后缀，同一标识的相同或更高版本可以恢复。永久删除先移入 `.deleting`，下次启动可以完成中断的清理。不要把源码根目录的 `plugins/` 覆盖到用户目录。

@@ -6,6 +6,8 @@ import { OFFICIAL_PLUGINS, readPluginFolder } from './plugin-package.js';
 import { compareVersions } from '../shared/releases.js';
 import { pluginSettings } from '../shared/plugins.js';
 import { t } from '../shared/i18n.js';
+import { listing, portraitOwner } from './official-channel.js';
+import { CHARACTERS } from '../shared/characters.js';
 
 const UUID = /^[a-f0-9-]{36}$/;
 const RETAINED_SUFFIX = '.retained';
@@ -26,7 +28,8 @@ function retainedEntry({ folder, pkg }) {
 // 安装实例使用随机编号，作者标识只用于查找，不参与磁盘寻址。
 export class PluginStore {
   // 插件包、偏好和统计与账号及通用设置彼此独立。
-  constructor(directory, bundled) {
+  constructor(directory, bundled, channel) {
+    this.channel = channel;
     this.root = path.join(directory, 'plugins');
     this.bundled = bundled;
     this.official = new Map();
@@ -48,10 +51,22 @@ export class PluginStore {
     const state = JSON.parse(await fs.readFile(path.join(folder, 'state.json'), 'utf8'));
     if (!UUID.test(state.release)) throw Error('release');
     const officialId = Object.hasOwn(OFFICIAL_PLUGINS, state.id) ? state.id : undefined;
-    const pkg = await readPluginFolder(path.join(folder, state.release), officialId, true);
+    // 保留卸载仅凭元数据识别旧版本，绝不把保留的清单当作可执行插件。
+    let pkg;
+    if (state.removed) {
+      if (!folder.endsWith(RETAINED_SUFFIX) || state.removed.id !== state.id) throw Error('removed');
+      pkg = { manifest: state.removed, official: state.id.startsWith('official.'), spec: { rules: [] } };
+    } else if (state.signed) {
+      if (!this.channel) throw Error(t('plugins.badSignature'));
+      pkg = await this.channel.installed(path.join(folder, state.release));
+      // 解包后仅保留实际运行使用的字节，不在内存中再常驻整份 ZIP。
+      pkg.archive = undefined;
+    } else {
+      pkg = await readPluginFolder(path.join(folder, state.release), officialId, true);
+    }
     if (pkg.manifest.id !== state.id) throw Error('id');
     if (retained) return retainedEntry({ folder, pkg });
-    const config = this.config(pkg, state);
+    const config = state.removed ? {} : this.config(pkg, state);
     const records = [];
     const recordMonths = new Map();
     for (const file of await fs.readdir(folder)) {
@@ -65,7 +80,7 @@ export class PluginStore {
         }
       }
       // 回收未被正式状态引用的发布副本，保留棋局、配置和月度记录。
-      if (UUID.test(file) && file !== state.release)
+      if (UUID.test(file) && (state.removed || file !== state.release))
         await fs.rm(path.join(folder, file), { recursive: true, force: true }).catch(() => {});
     }
     return { folder, pkg, records: records.sort((a, b) => a.time - b.time), recordMonths, state: { ...state, ...config } };
@@ -73,7 +88,11 @@ export class PluginStore {
 
   // 启动只激活已安装的版本，已卸载但保留的数据进入独立目录索引。
   async load() {
-    for (const [id, folder] of Object.entries(OFFICIAL_PLUGINS)) {
+    if (this.loaded) return;
+    if (this.channel) {
+      await this.channel.restore();
+      this.updateListings();
+    } else for (const [id, folder] of Object.entries(OFFICIAL_PLUGINS)) {
       try {
         this.official.set(id, await readPluginFolder(path.join(this.bundled, folder, 'package'), id));
       } catch (error) {
@@ -102,6 +121,9 @@ export class PluginStore {
         this.warnings.push(t('plugins.loadError') + ' ' + dir.name.slice(0, 8) + ' · ' + error.message);
       }
     }
+    // 联网更新由管理器在队列外完成下载，避免占用本地操作队列。
+    this.loaded = true;
+    if (this.channel) return;
     // 只升级已安装的官方包，并保留安装目录和用户数据。
     for (const [id, pkg] of this.official) {
       const installed = this.items.get(id);
@@ -112,6 +134,31 @@ export class PluginStore {
         this.warnings.push(error.message);
       }
     }
+  }
+
+  // 目录条目只用于展示，安装前仍需下载并校验完整包。
+  updateListings() {
+    this.official = new Map([...this.channel.entries].map(([id, entry]) => [id, listing(entry)]));
+  }
+
+  // 旧角色沿用原图编号，只有启用且验签通过的包才能提供对应资源。
+  portraitResource(file) {
+    const id = portraitOwner(file);
+    if (!id) return undefined;
+    const item = this.items.get('official.' + id);
+    return item?.state.enabled && item.pkg.role?.id === id ? item.pkg.artwork.get(file) ?? null : null;
+  }
+
+  // 启动画面、原生菜单和设置页共同读取可用角色，避免已安装用户短暂看到龙娘。
+  originalCharacters() {
+    if (!this.channel) return CHARACTERS;
+    return CHARACTERS.flatMap(role => {
+      if (role.id === 'dragon') return [role];
+      const item = this.items.get('official.' + role.id);
+      if (!item?.state.enabled || item.pkg.role?.id !== role.id) return [];
+      const { width, height } = item.pkg.role;
+      return [{ ...role, size: { width, height }, revision: item.state.release }];
+    });
   }
 
   // 全局限制由宿主检查，包的默认值不能擅自打开声音或系统通知。
@@ -126,7 +173,8 @@ export class PluginStore {
   }
 
   // 更新沿用在用实例，重装可恢复已保留的数据。发布副本写完后才提交新版本指针。
-  async install(pkg, enabled) {
+  async install(pkg, enabled, migratedSave) {
+    if (pkg.entry && !pkg.archive) throw Error(t('plugins.badPackage'));
     const id = pkg.manifest.id,
       old = this.items.get(id),
       entry = old ? null : this.retained.get(id),
@@ -137,7 +185,8 @@ export class PluginStore {
         saved.pkg.manifest.author !== entry.pkg.manifest.author)) throw Error(t('plugins.importError'));
     if (
       previous &&
-      (previous.pkg.official !== pkg.official || compareVersions(pkg.manifest.version, previous.pkg.manifest.version) < (old ? 1 : 0))
+      (previous.pkg.official !== pkg.official || compareVersions(pkg.manifest.version, previous.pkg.manifest.version) <
+        (old && !(pkg.archive && !old.state.signed) ? 1 : 0))
     )
       throw Error(t('plugins.versionError'));
     const folder = previous?.folder ?? path.join(this.root, randomUUID());
@@ -156,17 +205,26 @@ export class PluginStore {
     // 控件数据与版本目录分开，重装或升级沿用原安装实例，旧包没有此字段。
     const panel = previous?.state.panel;
     const state = { id, release, ...config, changes, frequency, ...(panel && { panel }) };
+    const save = migratedSave ?? previous?.state.save;
+    if (save !== undefined) state.save = save;
+    if (pkg.archive) state.signed = true;
     try {
-      await fs.mkdir(path.join(target, 'assets'), { recursive: true, mode: 0o700 });
-      for (const [name, data] of pkg.files)
-        await fs.writeFile(path.join(target, name), data, { mode: 0o600, flag: 'wx' });
+      await fs.mkdir(target, { recursive: true, mode: 0o700 });
+      if (pkg.archive) {
+        await fs.writeFile(path.join(target, 'package.zip'), pkg.archive, { mode: 0o600, flag: 'wx' });
+        await commit(path.join(target, 'signature.json'), pkg.entry.envelope);
+      } else {
+        await fs.mkdir(path.join(target, 'assets'), { mode: 0o700 });
+        for (const [name, data] of pkg.files)
+          await fs.writeFile(path.join(target, name), data, { mode: 0o600, flag: 'wx' });
+      }
       await commit(path.join(folder, 'state.json'), state);
     } catch (error) {
       await fs.rm(previous ? target : folder, { recursive: true, force: true }).catch(() => {});
       throw error;
     }
     // 安装实例有自己的素材地址，目录和预览的地址不能代替它。
-    const item = { folder, pkg: { ...pkg, token: undefined }, state,
+    const item = { folder, pkg: { ...pkg, token: undefined, archive: undefined }, state,
       records: previous?.records ?? [], recordMonths: previous?.recordMonths ?? new Map() };
     if (saved) {
       // 移回安装目录失败时恢复原版本和设置，避免一次失败的升级使原包无法重装。
@@ -190,6 +248,15 @@ export class PluginStore {
     this.items.set(id, item);
     if (previous) await fs.rm(path.join(item.folder, previous.state.release), { recursive: true, force: true }).catch(() => {});
     return item;
+  }
+
+  // 沙箱只能更新本插件的有限 JSON 存档，写盘成功才替换当前版本的数据。
+  async saveView(item, save) {
+    if (!item.pkg.view || this.items.get(item.state.id) !== item || !item.state.enabled)
+      throw Error(t('plugins.invalid', { field: 'session' }));
+    const state = { ...item.state, save };
+    await commit(path.join(item.folder, 'state.json'), state);
+    item.state = state;
   }
 
   // 规则频率与当前配置一同提交，不把运行数据下发给界面。
@@ -255,6 +322,12 @@ export class PluginStore {
     if (keepData) {
       item.folder = trash;
       this.retained.set(id, retainedEntry(item));
+      // 只留编号、配置、记录和存档。重装时重新验签或重新导入社区资源。
+      if (item.pkg.entry || item.pkg.manifest.character) {
+        const { version, author } = item.pkg.manifest;
+        await commit(path.join(trash, 'state.json'), { ...item.state, removed: { id, version, author } });
+        await fs.rm(path.join(trash, item.state.release), { recursive: true, force: true });
+      }
       return;
     }
     // 移出后卸载已生效，无法立即清理的目录由下次启动继续删除。

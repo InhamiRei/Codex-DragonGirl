@@ -25,6 +25,7 @@ import { maroOutfit } from '../shared/maro-outfits.js';
 import { loadCompanionPortrait } from './companion-art.js';
 import { loadMaroArt } from './maro-art.js';
 import { createPrayerPortrait } from './white-blink.js';
+import { packPortrait, PackMotion } from './pack-portrait.js';
 
 // 将短过渡计入原来的祈祷时长，中间停留在定稿姿势。
 const PRAYER_DURATION = 2400;
@@ -93,6 +94,7 @@ const sprites = new CharacterSprites(character, portraitSlot, (next) => {
 });
 // 局部表情沿用底图的透明命中区域，同时只保留当前角色的控制器。
 let portraitFace;
+const packMotion = new PackMotion();
 
 // 从原图读取一次透明度，不按白色抠图，因此白发、衣服和眼睛高光都能正常响应。
 function buildAlphaMask(image) {
@@ -157,6 +159,10 @@ function updateInteractive() {
 // 只有真实鼠标消息改变目标，原生输入状态仍只在命中变化时切换。
 function routeCursor(point) {
   lastCursor = point;
+  // 鼠标坐标先还原缩放和镜像，再交给可选的瞳孔图层。
+  if (portraitArtwork?.look && layout)
+    portraitArtwork.look(point && layout.appearance.settings.eyeTracking !== false
+      ? imagePoint(point, layout.rect, renderedPose) : { x: 0.5, y: 0.5 });
   if (point) {
     eyes.follow(point);
     sprites.follow(point);
@@ -320,6 +326,7 @@ function configureEyes() {
   if (!layout || !decodedPortrait) return;
   // 先清理旧角色的图层和计时器，正在解码的旧表情也不能接管新的立绘。
   const changingCharacter = paintedAsset !== layout.asset;
+  packMotion.configure(changingCharacter ? null : portraitArtwork, changingCharacter ? {} : layout, activePointer !== null);
   const artwork = changingCharacter ? undefined : PORTRAIT_ARTWORK.get(layout.asset);
   // 切换材质时一起换掉眼睑和表情缓存，迟到的旧贴图不能覆盖新脸。
   const material = decodedPortrait.dataset.artStyle || 'original';
@@ -350,6 +357,8 @@ function configureEyes() {
 
 // 原画地址决定发型，服饰决定轮廓，瞳色决定虹膜。启动和热切换使用同一个绘制标识。
 function portraitRequest(model) {
+  const pack = model.appearance?.pack;
+  if (pack) return { pack, key: JSON.stringify([model.asset, pack.layers, pack.portrait]), tone: null };
   const settings = model.appearance?.settings;
   const outfit = isDragonAsset(model.asset) ? dragonOutfit(settings?.dragonOutfitId) : null;
   const kanna = model.asset === KANNA_ASSET ? kannaOutfit(settings?.kannaOutfitId) : null;
@@ -358,11 +367,12 @@ function portraitRequest(model) {
   // 原版麻吕沿用逐帧衣服，新增画风把穿搭纳入异步解码的请求标识。
   const maro = model.asset === MARO_ASSET && material !== 'original' ? maroOutfit(settings?.maroOutfitId) : null;
   const garment = (outfit ?? kanna ?? maro)?.id ?? '';
-  return { outfit, kanna, maro, tone, material, key: `${model.asset}|${garment}|${tone ?? ''}|${material}` };
+  return { outfit, kanna, maro, tone, material, key: `${model.asset}|${garment}|${tone ?? ''}|${material}|${model.appearance?.revision ?? ''}` };
 }
 
 // 龙娘按发型合成衣帽，其他角色按各自的画风和服饰读取立绘。
-async function preparePortrait(asset, { outfit, kanna, maro, material, tone }) {
+async function preparePortrait(asset, { outfit, kanna, maro, material, tone, pack }) {
+  if (pack) return { raw: await packPortrait(pack) };
   if (outfit) {
     // 只有选择原版或画风加载失败时才需要原版动作。
     if (material === 'original') originalActions ??= loadOriginalActions();
@@ -739,6 +749,7 @@ async function showExpression(message, fromIdleCycle = false) {
     return;
   }
   const name = typeof message === 'string' ? message : message?.name;
+  if (layout.appearance?.pack) return packMotion.play(name);
   // 半身立绘由同一个控制器播放和排队，表情素材取自当前角色。
   if (portraitFace) {
     portraitFace.play(name);

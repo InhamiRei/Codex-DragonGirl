@@ -30,7 +30,7 @@ const archiveChecks = [
 function verifyDesktop(exe) {
   const env = { ...process.env, DRAGONGIRL_TEST_EXECUTABLE: exe };
   for (const script of [
-    'plugins-smoke.mjs', 'match3-smoke.mjs', 'app-smoke.mjs', 'account-activity-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
+    'official-channel-smoke.mjs', 'character-pack-smoke.mjs', 'plugins-smoke.mjs', 'app-smoke.mjs', 'account-activity-smoke.mjs', 'theme-smoke.mjs', 'startup-smoke.mjs', 'startup-open-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
     'update-smoke.mjs', 'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs',
     'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs', 'account-tests-smoke.mjs',
     'performance-smoke.mjs', 'audio-library-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs',

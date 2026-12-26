@@ -1,5 +1,7 @@
 import { localizedFields, t } from '../shared/i18n.js';
-import { CHARACTERS, characterById } from '../shared/characters.js';
+import { CHARACTERS } from '../shared/characters.js';
+import { packOutfit } from '../shared/character-packs.js';
+import { packPortrait } from './pack-portrait.js';
 import { DRAGON_GEAR, dragonEyeTone, dragonHairstyle, dragonOutfit } from '../shared/dragon-gear.js';
 import { artPreviewSheet, artStyleFor, artStyleSlot } from '../shared/art-styles.js';
 import { KANNA_OUTFITS, kannaOutfit } from '../shared/kanna-outfits.js';
@@ -89,7 +91,7 @@ function addGearLink(tile) {
 // 共用两侧部件布局，选择内置角色后同步桌宠和对应的立绘。
 export class CompanionConfigView {
   // 先创建角色按钮，打开配置页时才载入头像、立绘和部件缩略图。
-  constructor(root, { selectCharacter, saveGear, toast }) {
+  constructor(root, { selectCharacter, saveGear, toast, characters = CHARACTERS }) {
     this.root = root;
     this.selectCharacter = selectCharacter;
     this.saveGear = saveGear;
@@ -110,7 +112,16 @@ export class CompanionConfigView {
     this.portrait = root.querySelector('#dragon-config-portrait');
     this.slots = new Map();
     this.characterButtons = new Map();
-    for (const { id, name, avatar } of CHARACTERS) {
+    this.setCharacters(characters);
+    new ResizeObserver(() => this.updateGearLinks()).observe(this.wardrobe);
+  }
+
+  // 角色包安装、停用和卸载后替换头像列表，丢弃已经失效的预览。
+  setCharacters(characters) {
+    this.characters = characters;
+    this.characterButtons.clear();
+    this.chooser.replaceChildren();
+    for (const { id, name, avatar } of characters) {
       const button = document.createElement('button');
       button.type = 'button';
       // 头像使用专用的小图，按钮直接用角色名字作为可访问名称。
@@ -130,7 +141,7 @@ export class CompanionConfigView {
       this.characterButtons.set(id, button);
       this.chooser.append(button);
     }
-    new ResizeObserver(() => this.updateGearLinks()).observe(this.wardrobe);
+    if (this.settings) this.update(this.settings);
   }
 
   // 打开页面时呈现已选角色，并收起上次展开的部件。
@@ -148,7 +159,7 @@ export class CompanionConfigView {
     this.slots.clear();
     for (const column of this.columns) column.replaceChildren();
     const original = ORIGINAL_GEAR[character.id];
-    const { width, height } = original ? companionSize(character) : EYE_ARTWORK;
+    const { width, height } = character.pack ? character : original ? companionSize(character) : EYE_ARTWORK;
     this.portrait.width = width;
     this.portrait.height = height;
     this.portrait.parentElement.style.aspectRatio = width + ' / ' + height;
@@ -162,7 +173,7 @@ export class CompanionConfigView {
     this.preview = null;
 
     // 固定部件沿用原版图，可切换的服饰从内置清单读取。
-    const gear = original ? original.parts.map((part) => ({
+    const gear = character.pack ? this.packSelection.slots : original ? original.parts.map((part) => ({
       ...part,
       choices: part.choices ?? [{ name: t('companion-config.original-part', { part: part.label }), icon: `assets/characters/${character.id}/gear/${part.id}.webp` }],
     })) : DRAGON_GEAR;
@@ -191,7 +202,9 @@ export class CompanionConfigView {
       // 右列保留发型、发饰与服饰的原有位置。
       const left = index < Math.ceil(gear.length / 2);
       this.columns[left ? 0 : 1].append(tile);
-      this.slots.set(slot.id, { tile, image, ...addGearLink(tile), left, target: slot.target ?? GEAR_TARGETS[slot.id] });
+      const target = character.pack ? [width * (left ? 0.25 : 0.75), height * (index + 1) / (gear.length + 1)]
+        : slot.target ?? GEAR_TARGETS[slot.id];
+      this.slots.set(slot.id, { tile, image, ...addGearLink(tile), left, target });
     }
     this.updateGearLinks();
   }
@@ -352,7 +365,7 @@ export class CompanionConfigView {
 
   // 原画和部件数据不随语言变化，头像标签和当前部件卡重新取用译文。
   translate() {
-    for (const { id, name } of CHARACTERS) {
+    for (const { id, name } of this.characters) {
       const button = this.characterButtons.get(id);
       button.querySelector('span').textContent = name;
     }
@@ -363,8 +376,14 @@ export class CompanionConfigView {
   // 角色设置的推送同步选中状态，额度推送不重建部件控件。
   update(settings) {
     this.settings = settings;
-    const character = characterById(settings.characterId);
-    if (this.character !== character) this.renderCharacter(character);
+    const character = this.characters.find(item => item.id === settings.characterId) ?? this.characters[0];
+    const gear = settings.packGear?.[character.id];
+    const key = character.pack ? JSON.stringify(gear ?? {}) : null;
+    if (this.character !== character || this.packKey !== key) {
+      this.packKey = key;
+      this.packSelection = character.pack ? packOutfit(character, gear) : null;
+      this.renderCharacter(character);
+    }
     for (const [id, button] of this.characterButtons) {
       const pressed = String(id === character.id && !settings.characterAsset);
       if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
@@ -375,6 +394,12 @@ export class CompanionConfigView {
   // 同步当前角色的画风选择、款式缩略图和立绘。
   updateGear() {
     const { id, image } = this.character;
+    if (this.character.pack) {
+      const { slots, selected, portrait, layers } = this.packSelection;
+      for (const slot of slots) this.updateChoice(slot.id, slot.choices.find(item => item.id === selected[slot.id]));
+      this.queuePreview({ image: portrait.idle, pack: { portrait, layers }, artStyle: this.packKey });
+      return;
+    }
     const artStyle = artStyleFor(this.settings, id);
     const artTile = this.slots.get('white-art').tile;
     // 仅内置角色支持换画风。导入自定义图时关闭正在展开的画风卡。
@@ -480,7 +505,13 @@ export class CompanionConfigView {
     const { image, hairstyle, outfit, tone, artStyle } = preview;
     const asset = ASSET_ORIGIN + image;
     try {
-      if (hairstyle) {
+      if (preview.pack) {
+        const picture = await packPortrait(preview.pack);
+        if (this.preview !== preview) return;
+        const context = this.portrait.getContext('2d');
+        context.clearRect(0, 0, this.portrait.width, this.portrait.height);
+        context.drawImage(picture, 0, 0);
+      } else if (hairstyle) {
         const portrait = await loadDragonPortrait(asset, outfit, artStyle, { preview: true, tone });
         if (this.preview !== preview) return;
         paintDragonPortrait(this.portrait, portrait, tone);

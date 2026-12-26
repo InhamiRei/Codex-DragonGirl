@@ -1,7 +1,7 @@
-import { MATCH3_AUDIO_FILES, MATCH3_AUDIO_GAINS } from '../../plugins/match3/shared/match3-audio.js';
-
-// 只为随包模块登记命名音效通道。社区包继续走独立的素材令牌和音量限制。
-export const effectBanks = new Map([
-  ['match3', { files: MATCH3_AUDIO_FILES, gains: MATCH3_AUDIO_GAINS }],
-]);
+// 独立插件在自己的隔离窗口播放音效，只有原版源码页面使用旧通道。
+export const effectBanks = new Map();
+if (typeof window === 'undefined' || window.dragonGirl?.bundledPlugins) {
+  const { MATCH3_AUDIO_FILES, MATCH3_AUDIO_GAINS } = await import('../../plugins/match3/shared/match3-audio.js');
+  effectBanks.set('match3', { files: MATCH3_AUDIO_FILES, gains: MATCH3_AUDIO_GAINS });
+}
 export const effectFiles = Object.freeze(Object.assign({}, ...Array.from(effectBanks.values(), bank => bank.files)));

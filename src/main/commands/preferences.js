@@ -15,6 +15,7 @@ export async function preferencesCommand(dashboard, command, value) {
           // 添加目录单独即时保存，普通表单的旧草稿不能撤销它。导入和重置仍可整体替换。
           manualHomes: current.manualHomes,
           followOffsets: current.followOffsets,
+          packGear: current.packGear,
           kannaOutfitId: current.kannaOutfitId,
           maroOutfitId: current.maroOutfitId,
           dragonHairstyleId: current.dragonHairstyleId,

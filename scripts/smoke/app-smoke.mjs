@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -744,6 +745,7 @@ async function verifyApiUsageSources() {
 }
 
 try {
+  await installRoleFixtures(env);
   application = await electron.launch({
     ...(process.env.DRAGONGIRL_TEST_EXECUTABLE
       ? { executablePath: process.env.DRAGONGIRL_TEST_EXECUTABLE, args: [] }

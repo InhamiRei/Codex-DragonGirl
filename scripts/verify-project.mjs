@@ -26,6 +26,9 @@ else suite.push(
 
 // 在隔离用户目录验收插件安装和预览，以及消消乐的输入、迁移和续玩。
 suite.push(['plugins', ['scripts/smoke/plugins-smoke.mjs']], ['match3', ['scripts/smoke/match3-smoke.mjs']]);
+// 同时运行独立目录、单图角色及隔离页面的跨版本替换测试。
+suite.push(['build-plugins', ['scripts/release/plugin-dist.mjs']], ['official-channel', ['scripts/smoke/official-channel-smoke.mjs']],
+  ['character-pack', ['scripts/smoke/character-pack-smoke.mjs']], ['plugin-update', ['scripts/smoke/plugin-update-smoke.mjs']]);
 // 五种 API 来源都在测试目录使用模拟数据，涵盖 Linux 和 Windows 的管理窗口。
 suite.push(['api-usage', ['scripts/smoke/app-smoke.mjs', '--api-sources-only']]);
 // 官方账户活动使用隔离账户和日记录，核对日期缺口、零值、自动补缺和两种图表。

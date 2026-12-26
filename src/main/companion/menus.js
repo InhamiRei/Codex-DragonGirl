@@ -2,6 +2,7 @@ import { locale, t } from '../../shared/i18n.js';
 import { Menu, screen, app } from 'electron';
 import { CHARACTERS, characterByAsset } from '../../shared/characters.js';
 import { DRAGON_FACE_EXPRESSIONS } from '../../shared/expression.js';
+import { pluginText } from '../../shared/plugins.js';
 // 动作菜单根据角色已有的表情与动作素材提供预览。
 const TASK_ACTIONS = [['companion.complete', 'happy'], ['companion.failure', 'sad']];
 const CHARACTER_ACTIONS = {
@@ -46,10 +47,10 @@ export function withMenus(Base) {
 
     // 角色入口同时用于发饰下拉框、右键和托盘，选中状态依据实际展示的内置素材。
     characterMenuItems() {
-      return CHARACTERS.map((character) => ({
+      return (this.delegate?.characters?.() ?? CHARACTERS).map((character) => ({
         label: character.name,
         type: 'radio',
-        checked: characterByAsset(this.appearance.asset)?.id === character.id,
+        checked: (this.appearance.pack?.id ?? characterByAsset(this.appearance.asset)?.id) === character.id,
         enabled: !!this.delegate?.selectCharacter,
         click: () => void this.delegate?.selectCharacter?.(character.id)
           ?.catch((error) => console.error('切换角色失败：', error.message)),
@@ -59,7 +60,11 @@ export function withMenus(Base) {
     // 原生菜单让透明挂件不必常驻额外按钮，角色本体和设置入口保持分离。
     buildMenu() {
       const characterId = characterByAsset(this.appearance.asset)?.id;
-      const actions = CHARACTER_ACTIONS[characterId] ?? [];
+      const portrait = this.appearance.pack?.portrait;
+      const actions = portrait ? [
+        ...TASK_ACTIONS.filter(([, name]) => portrait[name]),
+        ...(portrait.motions ?? []).map(action => [pluginText(action.name), 'pack.' + action.id]),
+      ] : CHARACTER_ACTIONS[characterId] ?? [];
       return Menu.buildFromTemplate([
         { label: this.instanceName || t('ui.dragongirl'), enabled: false },
         ...(this.delegate
@@ -86,8 +91,8 @@ export function withMenus(Base) {
           label: t('companion.actions'),
           enabled: actions.length > 0 && this.appearance.settings?.expressionsEnabled !== false,
           submenu: actions.map(([label, name]) => ({
-            label: t(label),
-            enabled: name !== 'hair' || this.appearance.settings?.motion !== false,
+            label: name.startsWith('pack.') ? label : t(label),
+            enabled: (name !== 'hair' && !name.startsWith('pack.')) || this.appearance.settings?.motion !== false,
             click: () => {
               this.show();
               this.showExpression(name, { preview: true });
@@ -129,7 +134,7 @@ export function withMenus(Base) {
     updateMenu() {
       if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
       // 麻吕的捋头发动作随动态效果开关同步启用。
-      const key = JSON.stringify([locale, this.delegate?.pluginMenuKey?.(), this.instanceName, !!this.delegate, this.visible, this.state.scale,
+      const key = JSON.stringify([locale, this.delegate?.characters?.().map(role => role.id), this.delegate?.pluginMenuKey?.(), this.instanceName, !!this.delegate, this.visible, this.state.scale,
         this.shortcutRegistered, this.appearance.asset, this.appearance.settings?.expressionsEnabled, this.appearance.settings?.motion]);
       if (key === this.menuKey) return;
       this.tray.setContextMenu(this.buildMenu());

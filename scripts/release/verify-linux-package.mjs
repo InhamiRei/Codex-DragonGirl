@@ -47,7 +47,9 @@ try {
     // 两种成品均验证插件包加载、离线导出和交互面板。
     ['plugins-smoke.mjs', []],
     ['plugins-smoke.mjs', [], path.join(imageApp, manifest.executable)],
-    ['match3-smoke.mjs', []],
+    ['official-channel-smoke.mjs', []],
+    ['official-channel-smoke.mjs', [], path.join(imageApp, manifest.executable)],
+    ['character-pack-smoke.mjs', []],
     ['theme-smoke.mjs', []],
     ['app-smoke.mjs', ['--reset-tracker-only']],
     // 中转站用真实桌面界面和隔离查询夹具验证会话结束时的自动结算。

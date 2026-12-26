@@ -113,6 +113,14 @@
     "plugins.installed": "已安装",
     "plugins.enable": "启用",
     "plugins.install": "安装并启用",
+    "plugins.badSignature": "官方插件签名无效",
+    "plugins.badPackage": "插件不完整或与当前版本不兼容",
+    "plugins.offline": "官方目录暂不可用，已安装的插件可继续使用。",
+    "plugins.autoUpdate": "已安装的官方插件会自动更新",
+    "plugins.checkUpdates": "检查更新",
+    "plugins.retryDownload": "重试下载",
+    "plugins.openView": "打开插件",
+    "plugins.useCharacter": "使用角色",
     "plugins.detail": "详情",
     "plugins.author": "作者",
     "plugins.settings": "插件设置",
@@ -1185,6 +1193,10 @@
     "ui.tokens": "Tokens"
   },
   "releases": {
+    "1.10.6": [
+      "官方插件可单独安装和更新。消消乐、喝水提醒及可选角色按需下载，更新保留存档和设置。",
+      "在插件页导入第三方角色 ZIP，就能在陪伴配置中切换角色、装扮和画风。"
+    ],
     "1.10.5": [
       "气泡大小与后台等待提醒",
       "在「系统设置 → 气泡」里可让气泡跟随角色，或固定为 100%、125%、150%。文字、小泡和插件按钮一起缩放。",

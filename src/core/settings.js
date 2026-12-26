@@ -5,6 +5,7 @@ import { DEFAULT_EVENT_SOUNDS, eventAudioId } from '../shared/audio-library.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { characterById } from '../shared/characters.js';
+import { isPackId, normalizePackGear } from '../shared/character-packs.js';
 import { DEFAULT_DRAGON_EYE_COLOR, dragonHairstyle, dragonOutfit, parseDragonEyeColor } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { ART_STYLE_KEYS, normalizeArtStyle } from '../shared/art-styles.js';
@@ -182,7 +183,10 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
     ),
   ];
   if (d.characterAsset && !/^[a-f0-9]{32}\.(png|webp)$/.test(d.characterAsset)) d.characterAsset = '';
-  d.characterId = characterById(v.characterId).id;
+  // 保留待加载的角色编号，真正使用时只从已验证的安装列表中解析。
+  d.characterId = isPackId(v.characterId) ? v.characterId : characterById(v.characterId).id;
+  const gear = normalizePackGear(v.packGear);
+  if (Object.keys(gear).length) d.packGear = gear;
   // 缺少康娜服饰的旧偏好自动使用原版，导入值只接受内置款式编号。
   d.kannaOutfitId = kannaOutfit(v.kannaOutfitId).id;
   // 保留旧配置中对应的麻吕重绘款，缺少款式或编号失效时使用原版服饰。

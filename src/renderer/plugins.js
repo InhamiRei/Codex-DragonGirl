@@ -4,10 +4,12 @@ import { t, locale } from '../shared/i18n.js';
 import { pluginText, pluginMessage } from '../shared/plugins.js';
 import { BUBBLE_FRAME, BUBBLE_SIZE } from '../shared/geometry.js';
 import { drawBubbleOutline } from './bubble-outline.js';
-import { match3Page } from '../../plugins/match3/renderer/entry.js';
-
-// 只挂载应用静态注册的模板，社区插件走受控面板。
-const officialPages = new Map([[match3Page.id, match3Page]]);
+// 旧版源码联调保留原页面。签名包在宿主的独立沙箱内运行。
+const officialPages = new Map();
+if (window.dragonGirl.bundledPlugins) {
+  const { match3Page } = await import('../../plugins/match3/renderer/entry.js');
+  officialPages.set(match3Page.id, match3Page);
+}
 for (const page of officialPages.values()) page.mount();
 
 // 所有第三方名称、选项和提示都写到纯文本节点。
@@ -131,6 +133,7 @@ export class PluginsView {
 
   // 离开插件页时停止预览和回放，再次进入时读取最新列表。
   activate(active) {
+    if (!active && this.online) void this.call('close-view');
     this.preview?.close();
     this.panel?.close();
     this.panel = null;
@@ -219,7 +222,19 @@ export class PluginsView {
         if (!response.ok) throw Error();
         if (/\.(png|webp)$/i.test(name)) {
           const image = await createImageBitmap(await response.blob());
-          const valid = image.width <= 2048 && image.height <= 2048;
+          let valid = image.width <= 2048 && image.height <= 2048;
+          // 对待机图做实际透明度检查，避免导入后变成不可见窗口或实心矩形。
+          if (valid && name === data.manifest.character?.portrait.idle) {
+            const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
+            ctx.drawImage(image, 0, 0);
+            const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+            let opaque = false, clear = false;
+            for (let i = 3; i < pixels.length && !(opaque && clear); i += 4) {
+              opaque ||= pixels[i] > 24;
+              clear ||= pixels[i] === 0;
+            }
+            valid = opaque && clear;
+          }
           image.close();
           if (!valid) throw Error();
         } else {
@@ -363,6 +378,13 @@ export class PluginsView {
         dialog.insertBefore(panel.root, status);
       }
       const stage = this.example(data);
+      // 预览使用主进程校验过的临时图片地址。
+      if (data.manifest.character) {
+        const portrait = el('img', 'plug-character-preview');
+        portrait.alt = pluginText(data.manifest.name);
+        portrait.src = data.assets[data.manifest.character.portrait.idle];
+        stage.append(portrait);
+      }
       const tracks = Object.values(data.assets).filter((url) => /\.(wav|mp3)$/.test(url));
       if (tracks.length) {
         let index = 0;
@@ -435,10 +457,11 @@ export class PluginsView {
   }
 
   // 显示来源和当前状态，已安装的项目集中在上方。
-  render({ items, warnings }) {
+  render({ items, warnings, online, checking, offline }) {
     this.panel?.close();
     this.panel = null;
     this.root.replaceChildren();
+    this.online = online;
     // 模板和两份制作指南直接随包提供，离线也能复制。
     const kit = button(
       t('plugins.authorKit'),
@@ -448,6 +471,14 @@ export class PluginsView {
       'plug-kit'
     );
     for (const warning of warnings) this.root.append(el('div', 'index-state', warning));
+    if (online) {
+      const tools = el('div', 'plug-bar plug-catalog');
+      tools.append(el('span', 'plug-meta', t(offline ? 'plugins.offline' : 'plugins.autoUpdate')));
+      const retry = button(t(checking ? 'plugins.checking' : 'plugins.checkUpdates'), () => this.call('check'), 'plug-refresh');
+      retry.disabled = checking;
+      tools.append(retry);
+      this.root.append(tools);
+    }
     for (const installed of [true, false]) {
       const group = items.filter((item) => item.installed === installed);
       if (!group.length) continue;
@@ -484,6 +515,16 @@ export class PluginsView {
     );
     if (item.retained) title.append(el('span', 'plug-badge', t('plugins.retained')));
     copy.append(title, el('p', '', pluginText(m.description)));
+    if (item.downloadSize && !item.installed)
+      copy.append(el('small', 'plug-meta', (item.downloadSize / 1048576).toFixed(1) + ' MiB'));
+    if (item.progress !== undefined) {
+      const progress = el('progress', 'plug-transfer');
+      progress.max = 100;
+      progress.value = item.progress;
+      progress.setAttribute('aria-label', pluginText(m.name));
+      copy.append(progress);
+    }
+    if (item.downloadError) copy.append(el('div', 'plug-error', item.downloadError));
     header.append(icon, copy);
     return header;
   }
@@ -498,7 +539,10 @@ export class PluginsView {
     const actions = el('div', 'plug-list-actions');
     card.append(actions);
     if (!item.installed) {
-      actions.append(button(t(item.retained ? 'plugins.restoreInstall' : 'plugins.install'), () => this.call('install', { id }), 'primary plug-install'));
+      const install = button(t(item.downloadError ? 'plugins.retryDownload' : item.retained ? 'plugins.restoreInstall' : 'plugins.install'),
+        () => this.call('install', { id }), 'primary plug-install');
+      install.disabled = item.progress !== undefined;
+      actions.append(install);
       return card;
     }
     const enabled = toggle(item.enabled, t('plugins.enable') + ' ' + pluginText(item.manifest.name));
@@ -514,12 +558,20 @@ export class PluginsView {
     };
     const enable = el('label', 'plug-enable');
     enable.append(el('span', '', t('plugins.enable')), enabled);
+    if (item.downloadError) actions.append(button(t('plugins.retryDownload'), () => this.call('retry', { id }), 'plug-retry'));
     const page = item.official && officialPages.get(id);
     const action = page && page.entry(item);
-    const entry = action
+    // 独立页面仅提交标识和可用区域，加载脚本和决定访问范围均由主进程负责。
+    const entry = item.view ? button(t(id === 'official.match3' ? item.hasSave ? 'match3.continue' : 'match3.start' : 'plugins.openView'),
+      () => {
+        const { x, y } = document.querySelector('.page-header').getBoundingClientRect();
+        return this.call('open-view', { id, bounds: { x, y } });
+      }, 'primary plug-play') : item.roleId ? button(t('plugins.useCharacter'),
+      () => this.command('select-character', item.roleId), 'primary plug-use') : action
       ? button(t(action.label), () => this.showPage(page, action.session), 'primary plug-play')
       : button(t('plugins.detail'), () => this.detail(item), 'plug-detail');
     if (action) entry.disabled = !action.session;
+    if (item.view || item.roleId) entry.disabled = !item.enabled;
     actions.append(
       enable,
       entry,
@@ -817,7 +869,7 @@ export class PluginsView {
       button(t('plugins.removeKeep'), () => remove(true), 'primary plug-keep-data'),
       button(t('plugins.removeDelete'), () => remove(false), 'plug-remove plug-delete-data confirm')
     );
-    const message = (item.official && officialPages.get(item.manifest.id)?.removal) || 'plugins.confirm';
+    const message = item.official && item.manifest.id === 'official.match3' ? 'match3.remove' : 'plugins.confirm';
     dialog.append(
       el('h2', '', t('plugins.remove')),
       el('p', '', t(message, { name: pluginText(item.manifest.name) })),

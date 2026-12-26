@@ -12,19 +12,29 @@ import { StateStore } from './state-store.js';
 import { EYE_ARTWORK } from '../shared/gaze.js';
 import { shouldFaceLeft } from '../shared/facing.js';
 import { CHARACTERS, characterByAsset, characterById, isDragonAsset } from '../shared/characters.js';
+import { packOutfit } from '../shared/character-packs.js';
 import { dragonHairstyle } from '../shared/dragon-gear.js';
 import { isDragonFace } from '../shared/expression.js';
 
 const SHORTCUT = 'CommandOrControl+Shift+Alt+D';
 // 启动、切换角色和多实例共用素材规则，所选发型用于内置龙娘，自定义图片优先。
-export function companionAppearance(settings, assetDirectory, status = 'idle') {
-  const character = characterById(settings.characterId);
+export function companionAppearance(settings, assetDirectory, status = 'idle', characters = CHARACTERS) {
+  const character = characters.find(item => item.id === settings.characterId) ?? characterById('dragon');
+  // 插件图片只经内部协议读取，不把用户填写的标识拼成磁盘路径。
+  if (character.pack && !settings.characterAsset) {
+    const { portrait, layers } = packOutfit(character, settings.packGear?.[character.id]);
+    const { width, height, id, name, dialogue } = character;
+    return { settings, status, asset: ORIGIN + '/' + portrait.idle,
+      pack: { id, name, dialogue, width, height, portrait, layers } };
+  }
   const image = character.id === 'dragon' ? dragonHairstyle(settings.dragonHairstyleId).image : character.image;
   const custom = settings.characterAsset;
   return {
     settings,
+    // 按需安装的官方角色使用包内原图尺寸，磁盘上不需要存在内置副本。
+    ...(character.size && !custom ? { size: character.size, revision: character.revision } : {}),
     asset: custom ? ORIGIN + '/user-assets/' + custom : ORIGIN + '/' + image,
-    assetPath: custom ? path.join(assetDirectory, custom) : path.join(ROOT, image),
+    assetPath: custom ? path.join(assetDirectory, custom) : character.size ? null : path.join(ROOT, image),
     status,
   };
 }
@@ -95,7 +105,7 @@ export class Companion extends CompanionBase {
     const image = nativeImage.createFromPath(isDragonAsset(this.appearance.asset) ? defaultImage : this.appearance.assetPath || defaultImage);
     if (image.isEmpty())
       throw new Error(t('companion.dragongirl-artwork-could-not-be-read-check'));
-    const dimensions = image.getSize();
+    const dimensions = this.appearance.pack ?? this.appearance.size ?? image.getSize();
     this.imageRatio = dimensions.height / dimensions.width;
     this.restore();
     this.registerIpc();
@@ -306,7 +316,7 @@ export class Companion extends CompanionBase {
       this.hideBubble();
     const dragon = assetChanged && isDragonAsset(appearance.asset);
     const image = assetChanged && !dragon && appearance.assetPath ? nativeImage.createFromPath(appearance.assetPath) : null;
-    const dimensions = dragon ? EYE_ARTWORK : image && !image.isEmpty() ? image.getSize() : null;
+    const dimensions = appearance.pack ?? appearance.size ?? (dragon ? EYE_ARTWORK : image && !image.isEmpty() ? image.getSize() : null);
     const ratio = dimensions ? dimensions.height / dimensions.width : this.imageRatio;
     if (ratio !== this.imageRatio) {
       this.imageRatio = ratio;
@@ -332,6 +342,7 @@ export class Companion extends CompanionBase {
     const characterId = characterByAsset(this.appearance.asset)?.id;
     // 新的五官贴图只适用于龙娘原画，仍由右键和托盘使用同一预览通道。
     const supported = ['happy', 'sad'].includes(name)
+      || this.appearance.pack?.portrait.motions?.some(motion => 'pack.' + motion.id === name)
       || (name === 'hair' && characterId === 'maro')
       || (characterId === 'dragon' && (name === 'prayer' || isDragonFace(name)));
     if (!supported || this.stopping || this.gesture.active || this.appearance.settings?.expressionsEnabled === false

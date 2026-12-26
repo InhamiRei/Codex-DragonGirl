@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -241,6 +242,7 @@ async function verifyPortrait(sample) {
     delete env.ELECTRON_RUN_AS_NODE;
     const launch = { ...(executablePath ? { executablePath } : {}),
       args: executablePath ? [] : [root], env, timeout: 30000 };
+    await installRoleFixtures(env);
     application = await electron.launch(launch);
     // 单独记录测试窗口的正常关闭与渲染器异常，便于区分素材断言失败和桌面窗口被关闭。
     application.on('console', message => {

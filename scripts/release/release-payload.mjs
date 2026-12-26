@@ -8,7 +8,6 @@ import { DRAGON_CROWN_MASK, DRAGON_FOREGROUND, DRAGON_GEAR, DRAGON_HAIRSTYLES, D
 import { KANNA_OUTFITS, KANNA_OUTFIT_REGION } from '../../src/shared/kanna-outfits.js';
 import { MARO_OUTFITS, MARO_OUTFIT_OFFSETS, maroOutfitLayer } from '../../src/shared/maro-outfits.js';
 import { fileDigest } from '../../src/core/file-digest.js';
-import { officialFiles } from '../../src/core/official-plugins.js';
 
 // 发布包只收录运行模块、内置角色、原声和出处。README 海报与开发验收文件留在仓库。
 const runtimeFolders = [
@@ -17,6 +16,7 @@ const runtimeFolders = [
   ['docs/plugins', /\.md$/],
   ['examples/plugins/eye-break', /\.json$/],
   ['examples/plugins/focus', /\.json$/],
+  ['examples/plugins/character', /\.(?:json|webp)$/],
   ['assets/characters', /\.(?:png|webp)$/],
 ];
 const audioFiles = [...AUDIO_FILES.map((file) => file.localFile), 'original-audio-sources.json'];
@@ -126,11 +126,10 @@ export function* dragonStyleLayers() {
 
 // 构建和验收共用收录规则。独立桌面版不打包其他系统的原生组件。
 async function releaseFiles(root, nativeExtension) {
-  // 汇总任务只读版本和摘要，不安装依赖。仅在打包或核对应用内容时加载插件解析器及其 ZIP 库。
-  const { OFFICIAL_PLUGINS, readPluginFolder } = await import('../../src/core/plugin-package.js');
-  // 只收录官方插件目录，第三方插件始终保存在用户目录。
-  const pluginFolders = Object.values(OFFICIAL_PLUGINS).map(folder => ['plugins/' + folder + '/package', /\.(?:json|png|webp|wav|mp3)$/]);
-  const files = (await Promise.all([...runtimeFolders, ...pluginFolders].map(([folder, pattern]) => listFiles(root, folder, pattern)))).flat();
+  // 汇总六个安装包时无需加载 ZIP 依赖。
+  const { portraitOwner } = await import('../../src/core/official-channel.js');
+  // 源码目录仍核对全部角色，正式分发在完成校验后移除可选素材。
+  const files = (await Promise.all(runtimeFolders.map(([folder, pattern]) => listFiles(root, folder, pattern)))).flat();
   // 安装包必须包含完整立绘、角色头像、分层发型素材以及配置页使用的部件缩略图。
   const gearArtwork = new Set([
     ...CHARACTERS.flatMap(({ image, avatar }) => [image, avatar]),
@@ -155,18 +154,8 @@ async function releaseFiles(root, nativeExtension) {
   const included = new Set(files);
   const missing = [...gearArtwork].filter(file => !included.has(path.normalize(file)));
   if (missing.length) throw new Error('发布包缺少角色素材：' + missing.join(', '));
-  // 逐一核对随包注册的官方清单与封面，并检查宿主代码和棋盘所需的每张素材。
-  for (const [id, folder] of Object.entries(OFFICIAL_PLUGINS)) {
-    const pkg = await readPluginFolder(path.join(root, 'plugins', folder, 'package'), id);
-    if (!pkg.manifest.icon) throw new Error('官方插件缺少封面：' + id);
-  }
-  // 插件代码和媒体均按注册表收录，额外的开发文件不会进入成品。
-  for (const file of officialFiles) {
-    if (!(await fs.lstat(path.join(root, file))).isFile()) throw Error('无效插件文件：' + file);
-    files.push(path.normalize(file));
-  }
   return [
-    ...files,
+    ...files.filter(file => !portraitOwner(file.split(path.sep).join('/'))),
     // 运行期离线读取 ZIP 需要解析库、其依赖和各自许可证，避免依赖源码目录。
     ...['yauzl','pend'].flatMap(pkg => ['package.json','index.js','LICENSE',
       ...(pkg === 'yauzl' ? ['crc32.js','fd-slicer.js'] : [])].map(file => path.join('node_modules',pkg,file))),
@@ -191,6 +180,9 @@ async function releaseReadme(root, name) {
 
 // 用文件清单构建应用目录，避免整个目录复制把本机临时文件带进安装包。
 export async function copyReleasePayload(root, application, nativeExtension = '') {
+  // 先生成和验签全部独立包，发行壳只携带公钥和目录快照。
+  const { buildDistribution } = await import('./plugin-dist.mjs');
+  const config = await buildDistribution();
   // 发行壳自带的 Electron 示例网页只供开发启动器使用，正式产品有自己的 app/package.json。
   await fs.rm(path.join(path.dirname(application), 'default_app.asar'), { force: true });
   for (const file of await releaseFiles(root, nativeExtension)) {
@@ -199,6 +191,7 @@ export async function copyReleasePayload(root, application, nativeExtension = ''
     await fs.copyFile(path.join(root, file), target);
   }
   const { scripts, devDependencies, ...metadata } = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
+  await fs.writeFile(path.join(application, 'plugin-channel.json'), JSON.stringify(config, null, 2));
   await fs.writeFile(path.join(application, 'package.json'), JSON.stringify(metadata, null, 2));
   for (const name of readmeFiles)
     await fs.writeFile(path.join(application, name), await releaseReadme(root, name));
@@ -210,7 +203,10 @@ export async function verifyReleasePayload(root, application, version, nativeExt
   if ((await fs.readdir(path.dirname(application))).includes('default_app.asar'))
     throw new Error('发行包仍包含 Electron 的示例应用');
   const files = await releaseFiles(root, nativeExtension);
-  const expected = new Set([...files, 'package.json', ...readmeFiles]);
+  const expected = new Set([...files, 'package.json', 'plugin-channel.json', ...readmeFiles]);
+  const channel = await fs.readFile(path.join(application, 'plugin-channel.json'));
+  if (!channel.equals(await fs.readFile(path.join(root, '.artifacts/plugin-dist/plugin-channel.json'))))
+    throw Error('插件信任配置与本次构建不一致');
   const actual = new Set(await listFiles(application, ''));
   const missing = [...expected].filter((file) => !actual.has(file));
   const extra = [...actual].filter((file) => !expected.has(file));

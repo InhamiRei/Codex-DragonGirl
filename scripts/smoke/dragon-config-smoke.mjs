@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -80,6 +81,7 @@ async function boot() {
   // 像素验收固定使用软件 2D 画布，避免不同窗口的 GPU 与 CPU 透明合成有舍入差异。
   const args = ['--disable-accelerated-2d-canvas'];
   if (!executablePath) args.push(root);
+  await installRoleFixtures(env);
   application = await electron.launch({ ...(executablePath ? { executablePath } : {}),
     args, env, timeout: 30000 });
   const [dashboard, pet] = await Promise.all(['dashboard.html', 'character.html'].map(waitForWindow));

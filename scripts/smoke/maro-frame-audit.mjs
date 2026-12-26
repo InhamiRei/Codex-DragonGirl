@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import { _electron as electron } from 'playwright';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -16,6 +17,7 @@ try {
   const env = { ...process.env, DRAGONGIRL_TEST: '1', DRAGONGIRL_DATA_DIR: data };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.DRAGONGIRL_MONITOR_TEST;
+  await installRoleFixtures(env);
   application = await electron.launch({ ...(executablePath ? { executablePath } : {}),
     args: executablePath ? [] : [root], env, timeout: 30000 });
   let page;

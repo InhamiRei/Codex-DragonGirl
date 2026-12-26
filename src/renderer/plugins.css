@@ -370,6 +370,9 @@
 .plug-error {
   color: var(--error-text);
 }
+.plug-catalog { padding: 8px 0; gap: 12px; }
+.plug-catalog .plug-meta { flex: 1; }
+.plug-transfer { width: min(16rem,100%); display:block; margin-top:6px; accent-color:var(--accent); }
 .plug-preview {
   width: min(580px, 92%);
   max-height: 90%;

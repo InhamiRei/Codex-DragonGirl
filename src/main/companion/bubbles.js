@@ -1,6 +1,7 @@
 import { locale, t } from '../../shared/i18n.js';
 import { placeBubble, bubbleDimensions, bubbleBodiesOverlap, placePluginBubble } from '../../shared/geometry.js';
 import { dialogueLine, prayerText } from '../../shared/dialogue.js';
+import { pluginText } from '../../shared/plugins.js';
 import { characterByAsset } from '../../shared/characters.js';
 import { PRAYER_PALM } from '../../shared/prayer-wave.js';
 import { PrayerWave } from '../prayer-wave.js';
@@ -85,7 +86,7 @@ export function withBubbles(Base) {
 
     // 台词按当前画面上的角色选择，自定义图片使用默认文案。
     get dialogueCharacterId() {
-      return characterByAsset(this.appearance.asset)?.id ?? 'dragon';
+      return this.appearance.pack?.id ?? characterByAsset(this.appearance.asset)?.id ?? 'dragon';
     }
 
     // 各角色的日常、完成、取消和失败分别轮换，切回来从原来的顺序接着说。
@@ -94,6 +95,8 @@ export function withBubbles(Base) {
       const key = `${characterId}:${kind}`;
       const index = this.dialogueCounts.get(key) ?? 0;
       this.dialogueCounts.set(key, index + 1);
+      const lines = this.appearance.pack?.dialogue?.[kind];
+      if (lines?.length) return pluginText(lines[index % lines.length]);
       return dialogueLine(kind, index, characterId);
     }
 

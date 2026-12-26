@@ -113,6 +113,14 @@
     "plugins.installed": "インストール済み",
     "plugins.enable": "有効にする",
     "plugins.install": "インストールして有効化",
+    "plugins.badSignature": "公式プラグインの署名が無効です",
+    "plugins.badPackage": "プラグインが破損しているか、互換性がありません",
+    "plugins.offline": "カタログに接続できません。インストール済みのプラグインは使用できます。",
+    "plugins.autoUpdate": "インストール済みの公式プラグインは自動更新されます",
+    "plugins.checkUpdates": "更新を確認",
+    "plugins.retryDownload": "再ダウンロード",
+    "plugins.openView": "開く",
+    "plugins.useCharacter": "このキャラを使う",
     "plugins.detail": "詳細",
     "plugins.author": "作者",
     "plugins.settings": "設定",
@@ -1185,6 +1193,10 @@
     "ui.tokens": "トークン"
   },
   "releases": {
+    "1.10.6": [
+      "公式プラグインを個別に更新できます。パズルや水分補給、追加キャラは必要に応じてダウンロードし、保存データと設定を引き継ぎます。",
+      "外部キャラの ZIP を読み込み、キャラ設定で衣装や画風を変更できます。"
+    ],
     "1.10.5": [
       "吹き出しのサイズと確認待ちの通知",
       "「システム設定 → 吹き出し」でキャラクターに合わせるか、100%、125%、150% に固定できます。文字、小さな泡、プラグインのボタンも一緒に拡大・縮小します。",

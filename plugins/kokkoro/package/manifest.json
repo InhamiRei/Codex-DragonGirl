@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "official.kokkoro",
+  "name": {
+    "zh-CN": "可可萝",
+    "en-US": "Kokkoro",
+    "zh-TW": "可可蘿",
+    "zh-HK": "可可蘿",
+    "ja": "コッコロ",
+    "ko": "콧코로"
+  },
+  "author": "Codex DragonGirl",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "安装后在「陪伴配置」中切换，保留原有表情、动作和画风。",
+    "en-US": "Select this companion in Companion settings to use the original expressions, motions and art styles."
+  }
+}

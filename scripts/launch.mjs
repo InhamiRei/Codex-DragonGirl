@@ -2,9 +2,13 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import path from 'node:path';
+import { buildDistribution, out } from './release/plugin-dist.mjs';
 
 // 清理父进程的运行时标记，确保桌面程序以正常窗口模式启动。
 const environment = { ...process.env };
+// 源码启动复用签名插件路径，独立目录留在本地构建产物中。
+await buildDistribution();
+environment.DG_PLUGIN_DEV_DIRECTORY = out;
 delete environment.ELECTRON_RUN_AS_NODE;
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const child = spawn(electron, [root, ...process.argv.slice(2)], { cwd: root, env: environment, stdio: 'inherit' });

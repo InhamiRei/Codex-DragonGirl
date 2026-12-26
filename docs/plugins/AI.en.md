@@ -2,6 +2,8 @@
 
 [简体中文指南](AI.md)
 
+For a desktop character, give your assistant the [character guide](characters.en.md) and [single-image manifest](../../examples/plugins/character/manifest.json). Use schema 3 and omit interactions that lack artwork. The following examples apply to rules and panels.
+
 Give your coding assistant the [plugin specification](README.en.md), the [Look away example](../../examples/plugins/eye-break), and a request like the following. Share the example folder only.
 
 > Adapt the Look away example into a standing reminder and deliver a ZIP that DragonGirl can import. Use schema version 1 and a unique community plugin ID. On weekdays from 09:00 to 18:00, remind me to stand up every 50 minutes. Make the interval configurable on the plugin page and choose between two reminder messages. A “Done” button should log a break, reset the timer, show today's break count, and trigger a happy expression. Add shortcuts for logging and viewing history in the companion menu. Use the documented rules and local media. Check the JSON, field types, references, and file paths before packaging.

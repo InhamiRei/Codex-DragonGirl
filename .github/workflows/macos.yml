@@ -47,6 +47,15 @@ jobs:
       # 完整的原生输入、窗口跟随等桌面场景仍可在本机执行 npm run verify:package。
       - name: 校验两个安装包的版本、内容与签名
         run: npm run verify:package -- --archives-only
+      # 运行解包应用，验证实际签名目录、角色插件和旧存档在成品内可用。
+      - name: 验证成品的官方与第三方角色
+        env:
+          DRAGONGIRL_TEST_EXECUTABLE: ${{ github.workspace }}/output/Codex 龙娘.app/Contents/MacOS/CodexDragonGirl
+        run: |
+          node scripts/smoke/official-channel-smoke.mjs
+          npm run test:character-pack
+      - name: 验证功能插件试运行、独立更新与回退
+        run: npm run test:plugin-update
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-arm64

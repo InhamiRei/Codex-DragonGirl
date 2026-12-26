@@ -10,6 +10,10 @@ import { isQuiet } from '../core/settings.js';
 import { pluginText, pluginMessage, parameter } from '../shared/plugins.js';
 import { t } from '../shared/i18n.js';
 import { createOfficialHosts } from './official-hosts.js';
+import { CHARACTERS } from '../shared/characters.js';
+import { packOutfit } from '../shared/character-packs.js';
+import { PluginUpdater } from './plugin-updater.js';
+import { ART_STYLE_KEYS } from '../shared/art-styles.js';
 
 // 对外仅使用随机资源地址。ZIP 中的文件名、账号信息和真实路径不会拼进 URL。
 function media(pkg, name) {
@@ -25,14 +29,25 @@ function media(pkg, name) {
   );
 }
 
+// 只把已核验的图像引用替换为当前安装实例的内部地址，台词等纯文本保持原样。
+function characterEntry(pkg) {
+  const { id, name, character, icon } = pkg.manifest;
+  const art = new Set(['idle', 'happy', 'sad', 'blink', 'pupils', 'image', 'icon', 'layer']);
+  const definition = JSON.parse(JSON.stringify(character, (key, value) =>
+    art.has(key) && typeof value === 'string' && pkg.assets.includes(value)
+      ? media(pkg, value).slice('dragon://app/'.length) : value));
+  return { ...definition, ...pkg.size, id, name: pluginText(name), pack: true,
+    image: definition.portrait.idle, avatar: media(pkg, icon).slice('dragon://app/'.length) };
+}
+
 // 全局管理器由应用生命周期持有，关闭管理窗口不影响定时提醒。
 export class PluginManager {
   // 窗口服务仅通过宿主回调访问，规则本身不能取得窗口或 IPC 对象。
-  constructor(host, bundled) {
+  constructor(host, bundled, channel) {
     this.host = host;
-    this.store = new PluginStore(host.monitor.directory, bundled);
+    this.store = channel?.store ?? new PluginStore(host.monitor.directory, bundled, channel);
     this.panels = new PluginPanels(this);
-    this.hosts = createOfficialHosts(this.store, host.monitor.directory);
+    this.hosts = new Map();
     this.clock = new PluginClock(
       () => this.store.items.values(),
       () => host.monitor.settings,
@@ -41,6 +56,8 @@ export class PluginManager {
     );
     this.pending = new Map();
     this.quotas = new Map();
+    this.characters = channel ? [CHARACTERS[0]] : CHARACTERS;
+    this.updater = channel ? new PluginUpdater(this) : null;
   }
 
   // 初次加载失败也不阻塞原有统计和桌宠功能。
@@ -48,16 +65,47 @@ export class PluginManager {
     try {
       await this.store.run(async () => {
         await this.store.load();
+        this.hosts = await createOfficialHosts(this.store, this.host.monitor.directory);
+        this.syncCharacters();
         this.syncHosts();
         await this.panels.sweep('restore');
       });
       if (this.stopping) return;
       this.ready = true;
+      await this.updater?.initialize();
       this.clock.schedule();
       this.refresh();
     } catch (error) {
       this.store.warnings.push(error.message);
     }
+  }
+
+  // 插件目录变动时才重建角色列表，防止每次统计推送都重置衣柜。
+  syncCharacters() {
+    const packs = [...this.store.items.values()].filter(item => item.state.enabled && item.pkg.manifest.character);
+    const originals = this.store.originalCharacters();
+    const key = JSON.stringify([...originals.map(role => [role.id, this.store.items.get('official.' + role.id)?.state.release]),
+      ...packs.map(item => [item.state.id, item.state.release, pluginText(item.pkg.manifest.name)])]);
+    if (key === this.characterKey) return;
+    this.characterKey = key;
+    this.characters = [...originals, ...packs.map(item => characterEntry(item.pkg))];
+    const win = this.host.window;
+    if (win && !win.isDestroyed()) win.webContents.send('dg:plugins', { characters: this.characters });
+    void this.host.updatePets?.().catch(error => console.error('刷新插件角色失败：', error.message));
+  }
+
+  // 换装命令仅接受当前角色已提供的部件和选项，不从界面读取素材地址。
+  async equip({ characterId, slotId, itemId }) {
+    const role = this.characters.find(item => item.pack && item.id === characterId);
+    if (!role) throw Error(t('dashboard.built-in-companion-not-found'));
+    return this.host.monitor.saveSettings(current => {
+      const saved = current.packGear?.[role.id];
+      const group = packOutfit(role, saved).slots.find(slot => slot.id === slotId);
+      if (!this.characters.includes(role) || current.characterId !== role.id || current.characterAsset ||
+        !group?.choices.some(item => item.id === itemId)) throw Error(t('plugins.invalid', { field: 'choice' }));
+      const { selected } = packOutfit(role, { ...saved, [slotId]: itemId });
+      return { ...current, packGear: { ...current.packGear, [role.id]: selected } };
+    }, { refreshUsage: false });
   }
 
   // 提供受限的当前版本素材，卸载或更新后旧地址自然失效。
@@ -92,6 +140,12 @@ export class PluginManager {
     // 游戏状态由固定宿主提供，清单中的任何字段都不会生成交互入口。
     const host = official && this.hosts.get(manifest.id);
     return {
+      downloadSize: this.store.channel?.entries.get(manifest.id)?.size,
+      progress: this.updater?.jobs.get(manifest.id)?.progress,
+      downloadError: this.updater?.errors.get(manifest.id),
+      view: !!pkg.view,
+      hasSave: !!state?.save,
+      roleId: pkg.role?.id ?? (manifest.character ? manifest.id : undefined),
       next: Number.isFinite(next) ? next : null,
       zone: resolveTimeZone(this.host.monitor.settings.timezone),
       records,
@@ -132,7 +186,8 @@ export class PluginManager {
       ...this.available().map((pkg) => this.describe(pkg)),
       ...Array.from(this.store.items.values(), (item) => this.describe(item.pkg, item)),
     ];
-    return { items, warnings: this.store.warnings };
+    return { items, warnings: this.store.warnings, online: !!this.updater, checking: !!this.updater?.checking,
+      offline: !!this.updater?.directoryError };
   }
 
   // 每项统计只汇总自己的单位，容量变更不回写旧记录。
@@ -167,6 +222,7 @@ export class PluginManager {
   // 预览只保留内存中的已核验副本。安装直接使用这一份，避免文件被替换。
   async previewZip(file) {
     const pkg = await readPluginZip(file);
+    await this.host.validatePlugin?.(pkg);
     const item = this.store.items.get(pkg.manifest.id);
     const saved = item ? undefined : this.store.retained.get(pkg.manifest.id);
     const { rules, commands = {}, menu = [] } = pkg.spec;
@@ -218,6 +274,12 @@ export class PluginManager {
       return request;
     }
     if (action === 'list') return this.list();
+    // 外部操作不能传下载地址或运行入口，只能按已签名目录里的编号查找。
+    if (this.updater && action === 'check') return this.updater.check();
+    if (this.updater && (action === 'install' || action === 'retry')) return this.updater.obtain(value.id);
+    if (this.updater && action === 'open-view') return this.host.moduleHost.open(value.id, value.bounds);
+    if (this.updater && action === 'close-view') return this.host.moduleHost.close();
+    if (action === 'remove' || action === 'toggle') this.updater?.cancel(value.id);
     if (action === 'discard') return this.discard(value.token);
     if (action === 'command') return this.invoke(this.store.items.get(value.id), value.key, this.target({}));
     return this.store.run(async () => {
@@ -254,11 +316,25 @@ export class PluginManager {
       } else if (action === 'install' && !item && this.store.official.has(id)) {
         await this.store.install(this.store.official.get(id), true);
       } else if (item && ['toggle', 'settings', 'remove'].includes(action)) {
+        if (this.host.moduleHost?.active?.id === id) this.host.moduleHost.close();
         if (action === 'remove') {
           if (value.keepData !== undefined && typeof value.keepData !== 'boolean')
             throw Error(t('plugins.invalid', { field: 'keepData' }));
           if (value.keepData) await this.panels.settle(item, Date.now(), 'disable');
           await this.store.remove(item, value.keepData === true);
+          // 永久删除才清理对应角色的装备记录，保留数据重装时仍能恢复原穿搭。
+          if (!value.keepData && (item.pkg.role || item.pkg.manifest.character)) {
+            await this.host.monitor.saveSettings?.(current => {
+              const settings = { ...current, packGear: { ...current.packGear } };
+              delete settings.packGear[id];
+              const role = item.pkg.role?.id;
+              if (role) {
+                delete settings[ART_STYLE_KEYS[role]];
+                if (role === 'kanna' || role === 'maro') delete settings[role + 'OutfitId'];
+              }
+              return settings;
+            }, { refreshUsage: false });
+          }
         }
         else {
           if (action === 'toggle' && value.enabled !== true) await this.panels.settle(item, Date.now(), 'disable');
@@ -272,6 +348,12 @@ export class PluginManager {
         this.cancel(item);
       } else throw Error(t('plugins.invalid', { field: action }));
       this.syncHosts();
+      this.syncCharacters();
+      // 手动停用或卸载正在显示的角色后改用龙娘；后台下载无权抢回选择。
+      const roleId = item?.pkg.role?.id ?? (item?.pkg.manifest.character ? id : null);
+      if (roleId && !this.characters.some(character => character.id === roleId) &&
+          this.host.monitor.settings.characterId === roleId && !this.host.monitor.settings.characterAsset)
+        await this.host.selectCharacter('dragon');
       this.panels.schedule();
       this.clock.schedule();
       this.refresh();
@@ -583,6 +665,8 @@ export class PluginManager {
 
   // 只有时间偏好改变时才重新安排时钟，避免监控刷新不断延后提醒。
   sync(settings) {
+    this.updater?.syncChoice(settings);
+    this.host.moduleHost?.sync();
     const key = JSON.stringify([settings.timezone, settings.quietStart, settings.quietEnd]);
     if (this.ready && this.timeKey !== key) {
       this.clock.schedule(true);
@@ -602,6 +686,7 @@ export class PluginManager {
   // 休眠恢复后重新计算周期。
   resume() {
     if (!this.ready || this.stopping) return;
+    if (this.updater && !this.store.channel.manual) void this.updater.check();
     this.clock.suspended = false;
     void this.panels.resume();
     this.clock.schedule(true);
@@ -610,6 +695,8 @@ export class PluginManager {
   // 应用退出前停止调度并等待已开始的写入完成。
   async stop() {
     this.stopping = true;
+    this.host.moduleHost?.close();
+    await this.updater?.stop();
     this.discard();
     this.pause();
     await this.store.queue;

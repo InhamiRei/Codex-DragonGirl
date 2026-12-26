@@ -34,6 +34,8 @@ function importAudioClip(label, nextChunk) {
 contextBridge.exposeInMainWorld(
   'dragonGirl',
   Object.freeze({
+    // 只有源码联调窗口才允许载入仓库自带的旧版交互页面。
+    bundledPlugins: process.argv.includes('--dg-bundled-plugins'),
     command: (command, value) => ipcRenderer.invoke('dg:command', command, value),
     importAudioClip,
     // 语言变更只传递已随应用分发的界面词条。

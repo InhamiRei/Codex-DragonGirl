@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import { _electron as electron } from 'playwright';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -35,6 +36,7 @@ async function launch(scale) {
   await fs.writeFile(path.join(env.DRAGONGIRL_DATA_DIR, 'settings.json'), JSON.stringify({ locale: 'zh-CN' }));
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.DRAGONGIRL_MONITOR_TEST;
+  await installRoleFixtures(env);
   application = await electron.launch({
     ...(executablePath ? { executablePath } : {}),
     args: [...(executablePath ? [] : [root]), `--force-device-scale-factor=${scale}`, '--disable-features=OverlayScrollbar'],

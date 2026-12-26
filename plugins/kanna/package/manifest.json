@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "official.kanna",
+  "name": {
+    "zh-CN": "康娜",
+    "en-US": "Kanna",
+    "zh-TW": "康娜",
+    "zh-HK": "康娜",
+    "ja": "カンナ",
+    "ko": "칸나"
+  },
+  "author": "Codex DragonGirl",
+  "version": "1.0.0",
+  "description": {
+    "zh-CN": "安装后在「陪伴配置」中切换，保留原有表情、动作和画风。",
+    "en-US": "Select this companion in Companion settings to use the original expressions, motions and art styles."
+  }
+}

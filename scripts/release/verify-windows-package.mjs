@@ -48,7 +48,7 @@ try {
   // 桌面用例串行运行同一个解压包，避免测试窗口互抢焦点并保留每项诊断。
   const env = { ...process.env, DRAGONGIRL_TEST_EXECUTABLE: executable };
   const scripts = [
-    'plugins-smoke.mjs', 'match3-smoke.mjs', 'windows-smoke.mjs', 'theme-smoke.mjs', 'audio-library-smoke.mjs', 'update-smoke.mjs', 'app-smoke.mjs', 'startup-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
+    'official-channel-smoke.mjs', 'character-pack-smoke.mjs', 'plugins-smoke.mjs', 'windows-smoke.mjs', 'theme-smoke.mjs', 'audio-library-smoke.mjs', 'update-smoke.mjs', 'app-smoke.mjs', 'startup-smoke.mjs', 'position-smoke.mjs', 'bubble-smoke.mjs',
     'follow-smoke.mjs', 'bubble-refresh-smoke.mjs', 'facing-smoke.mjs', 'menu-smoke.mjs',
     'eyes-smoke.mjs', 'blink-smoke.mjs', 'expression-smoke.mjs', 'sad-smoke.mjs',
     'account-tests-smoke.mjs', 'performance-smoke.mjs', 'character-smoke.mjs', 'dragon-config-smoke.mjs',

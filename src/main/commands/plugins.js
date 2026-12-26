@@ -14,10 +14,10 @@ export async function pluginsCommand(dashboard, command, value) {
     const result = await dialog.showOpenDialog(dashboard.window, { properties: ['openDirectory', 'createDirectory'] });
     if (result.canceled || dashboard.stopping) return false;
     const folder = await fs.mkdtemp(path.join(result.filePaths[0], 'DragonGirl-Plugins-'));
-    for (const relative of ['docs/plugins', 'plugins/water/package'])
+    for (const relative of ['docs/plugins', ...(dashboard.plugins.updater ? [] : ['plugins/water/package'])])
       await fs.cp(path.join(ROOT, relative), path.join(folder, relative), { recursive: true });
-    // 两套模板各自生成新标识，用户可并行导入多次导出的示例。
-    for (const name of ['eye-break', 'focus']) {
+    // 每套模板各自生成新标识，用户可并行导入多次导出的示例。
+    for (const name of ['eye-break', 'focus', 'character']) {
       const relative = path.join('examples/plugins', name);
       await fs.cp(path.join(ROOT, relative), path.join(folder, relative), { recursive: true });
       const sample = path.join(folder, relative, 'manifest.json');

@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import { pluginZip, communityFiles } from '../../tests/fixtures/plugin-zip.js';
 import { WATER_ID, readPluginFolder } from '../../src/core/plugin-package.js';
 import { MATCH3_ID } from '../../src/shared/plugins.js';
@@ -28,6 +29,7 @@ let application, page;
 
 // 使用空白账号与隔离配置，源码和安装后的测试共用同一组真实窗口操作。
 async function launch() {
+  await installRoleFixtures(env);
   application = await electron.launch({
     ...(executablePath ? { executablePath, args: [] } : { args: [root] }),
     env,
@@ -67,6 +69,41 @@ async function match3() {
   const source = path.join(data, 'match3.json');
   const saved = { ...newGame(), score: 730 };
   await fs.writeFile(source, JSON.stringify(saved));
+  // 独立版的棋盘只存在于沙箱，必须在实际隔离视图中读取并验证续玩和卸载。
+  if (await page.locator('.plug-refresh').count()) {
+    const openScore = async expected => {
+      await card.locator('.plug-play').click();
+      await page.waitForFunction(async value => (await window.dragonGirl.command('plugins', { action: 'list' }))
+        .items.some(item => item.manifest.id === value && item.hasSave), MATCH3_ID);
+      await assert.doesNotReject(async () => {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const score = await application.evaluate(async () => {
+            const active = globalThis.__dragonGirlApp.dashboard.moduleHost.active;
+            return active?.wc.executeJavaScript("document.querySelector('#match3-board[aria-busy=false]') && document.querySelector('#match3-score').textContent");
+          });
+          if (score === String(expected)) return;
+          await new Promise(resolve => setTimeout(resolve, 75));
+        }
+        assert.fail('隔离棋局分数不匹配');
+      });
+      await application.evaluate(() => globalThis.__dragonGirlApp.dashboard.moduleHost.close());
+    };
+    await card.locator('.plug-install').click();
+    await openScore(730);
+    await assert.rejects(fs.access(source), { code: 'ENOENT' });
+    await card.locator('.switch').uncheck();
+    await card.locator('.plug-play:disabled').waitFor();
+    await card.locator('.switch').check();
+    await openScore(730);
+    await card.locator('.plug-remove').click();
+    await page.locator('.plug-delete-data').click();
+    await card.locator('.plug-install').click();
+    await openScore(0);
+    await card.locator('.plug-remove').click();
+    await page.locator('.plug-delete-data').click();
+    await card.locator('.plug-install').waitFor();
+    return;
+  }
   await card.locator('.plug-icon img').evaluate((image) => image.decode());
   assert.equal(await card.locator('.plug-title h2').textContent(), '龙娘消消乐');
   assert.equal(await card.locator('.plug-play').count(), 0);
@@ -803,9 +840,10 @@ try {
   await page.waitForFunction(() => document.querySelector('.plug-summary strong')?.textContent === '0');
   assert.equal(await page.locator('.plug-log').count(), 0);
   await page.locator('.plug-back').click();
-  await page.locator('#plugins .plug-enable .switch').uncheck();
-  await page.waitForFunction(() => document.querySelector('#plugins .plug-enable .switch')?.checked === false);
-  await page.locator('.plug-remove').click();
+  const restoredWater = page.locator('[data-plugin="official.water"]');
+  await restoredWater.locator('.plug-enable .switch').uncheck();
+  await restoredWater.locator('.plug-enable .switch:not(:checked)').waitFor({ state: 'attached' });
+  await restoredWater.locator('.plug-remove').click();
   await page.locator('.plug-dialog .confirm').click();
   // 应用已重启，使用新管理窗口里的喝水插件卡片。
   await page.locator(`[data-plugin="${WATER_ID}"] .plug-install`).waitFor();

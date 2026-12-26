@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -29,6 +30,7 @@ async function boot() {
   delete env.ELECTRON_RUN_AS_NODE;
   const args = ['--disable-accelerated-2d-canvas'];
   if (!executablePath) args.push(root);
+  await installRoleFixtures(env);
   app = await electron.launch({ ...(executablePath ? { executablePath } : {}), args, env });
   // 兼容握手之前已创建和稍后创建的窗口。
   async function findPage(name) {

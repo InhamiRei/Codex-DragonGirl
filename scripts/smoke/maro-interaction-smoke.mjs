@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -70,6 +71,7 @@ try {
   await fs.mkdir(artifacts, { recursive: true });
   const env = { ...process.env, DRAGONGIRL_TEST: '1', DRAGONGIRL_DATA_DIR: data };
   delete env.ELECTRON_RUN_AS_NODE;
+  await installRoleFixtures(env);
   application = await electron.launch({ ...(executablePath ? { executablePath } : {}), args: executablePath ? [] : [root], env, timeout: 30000 });
   await until(() => application.evaluate(() => globalThis.__dragonGirlTest?.ready.size === 2), '角色没有启动');
   page = application.windows().find((item) => item.url().endsWith('/character.html'));

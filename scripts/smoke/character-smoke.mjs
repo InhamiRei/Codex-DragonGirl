@@ -1,3 +1,4 @@
+import { installRoleFixtures } from './installed-roles.mjs';
 import { _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -49,6 +50,7 @@ try {
   await fs.writeFile(path.join(data, 'settings.json'), JSON.stringify({ locale: 'zh-CN' }));
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.DRAGONGIRL_MONITOR_TEST;
+  await installRoleFixtures(env);
   application = await electron.launch({ ...(executablePath ? { executablePath } : {}),
     args: executablePath ? [] : [root], env, timeout: 30000 });
   await until(() => application.evaluate(() => globalThis.__dragonGirlTest?.started === true), '角色未就绪');
