@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="bubble-outline.css" />
     <link rel="stylesheet" href="plugin-bubble.css" />
     <link rel="stylesheet" href="plugins.css" />
-    <link rel="stylesheet" href="match3.css" />
+    <link rel="stylesheet" href="plugin-panel.css" />
     <link rel="stylesheet" href="changelog.css" />
     <link rel="stylesheet" href="reset-tracker.css" />
   </head>
@@ -90,19 +90,9 @@
     <main class="workspace">
       <header class="page-header">
         <div class="page-heading">
-          <!-- 动态龙娘在游戏标题左侧，使用固定的图片槽位并随窗口宽度缩放。 -->
-          <picture id="match3-dance" aria-hidden="true" hidden>
-            <source media="(prefers-reduced-motion: reduce)" srcset="../../assets/characters/match3/dragon-dance-still.webp" />
-            <img src="../../assets/characters/match3/dragon-dance.webp" alt="" />
-          </picture>
           <h1 id="title" data-i18n="ui.account-overview"></h1>
           <p id="subtitle">
             <span id="subtitle-copy" data-i18n="ui.view-quota-and-usage-for-each-instance"></span>
-            <!-- 累计得分紧跟游戏副标题，与左侧标题使用同一行文字布局。 -->
-            <span id="match3-header-total" class="match3-total" hidden>
-              <span data-i18n="match3.score"></span>
-              <strong id="match3-score" aria-live="polite">0</strong>
-            </span>
           </p>
         </div>
         <div class="header-actions">
@@ -126,15 +116,6 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
           <span data-i18n="plugins.import"></span>
         </button>
-        <!-- 游戏页头只提供防老板开关和返回入口。 -->
-        <div id="match3-actions" hidden>
-          <label class="match3-boss-toggle">
-            <input id="match3-boss-mode" type="checkbox" class="switch" role="switch" checked disabled />
-            <span data-i18n="match3.bossMode"></span>
-            <kbd>Esc</kbd>
-          </label>
-          <button id="match3-back" type="button" data-i18n="plugins.back"></button>
-        </div>
         <div class="changelog-actions" id="changelog-actions" hidden>
           <button id="changelog-github" type="button">
             <span data-i18n="changelog.github"></span>
@@ -1296,64 +1277,6 @@
           </section>
           <section id="plugins" class="view" aria-labelledby="title" hidden>
             <div id="plugin-list"></div>
-            <!-- 棋盘和计分区随管理窗口缩放，分数和存档不依赖账户面板。 -->
-            <section id="match3" aria-labelledby="title" hidden>
-              <!-- 空提示时仍保留一行，状态区域始终可向辅助技术宣读新内容。 -->
-              <div class="match3-notice">
-                <div id="match3-status" role="status"></div>
-                <div id="match3-feedback" role="status" aria-live="polite" aria-atomic="true"><span></span></div>
-              </div>
-              <div class="match3-frame">
-                <span class="match3-horn" aria-hidden="true"></span>
-                <span class="match3-horn" aria-hidden="true"></span>
-                <div id="match3-board" role="group" inert data-i18n-aria-label="match3.controls">
-                  <div id="match3-effects" aria-hidden="true"></div>
-                </div>
-              </div>
-              <div class="match3-info">
-                <!-- 右侧卡片只展示当前关卡的目标和本关进度。 -->
-                <div class="match3-card match3-stats">
-                  <h2 id="match3-level"></h2>
-                  <div class="match3-target">
-                    <div class="match3-target-row">
-                      <label for="match3-progress" data-i18n="match3.progress"></label>
-                      <strong id="match3-points"></strong>
-                    </div>
-                    <progress id="match3-progress" value="0" max="2500"></progress>
-                  </div>
-                </div>
-                <div class="match3-card match3-guide">
-                  <h2 data-i18n="match3.special"></h2>
-                  <div>
-                    <span class="match3-guide-icon"><img src="../../assets/characters/match3/dragon-dash.webp" alt="" /></span>
-                    <div><strong data-i18n="match3.dragon-dash"></strong><p data-i18n="match3.line"></p></div>
-                  </div>
-                  <div>
-                    <span class="match3-guide-icon match3-guide-blessing"><img src="../../assets/characters/match3/dragon-girl.webp" alt="" /></span>
-                    <div><strong data-i18n="match3.dragon-girl"></strong><p data-i18n="match3.same"></p></div>
-                  </div>
-                  <div>
-                    <span class="match3-guide-icon match3-guide-flame"><img src="../../assets/characters/match3/sun-seal.webp" alt="" /></span>
-                    <div><strong data-i18n="match3.sun-seal"></strong><p data-i18n="match3.area"></p></div>
-                  </div>
-                </div>
-                <button id="match3-restart" class="primary" disabled>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg>
-                  <span data-i18n="match3.restart"></span>
-                </button>
-              </div>
-              <dialog id="match3-confirm" aria-labelledby="match3-question">
-                <form method="dialog">
-                  <h2 id="match3-question" data-i18n="match3.restart"></h2>
-                  <p data-i18n="match3.confirm"></p>
-                  <!-- 重玩操作靠右排列，默认聚焦取消，防止误清本关进度。 -->
-                  <div class="button-group">
-                    <button value="cancel" data-i18n="ui.cancel" autofocus></button>
-                    <button value="restart" class="primary" data-i18n="match3.restart"></button>
-                  </div>
-                </form>
-              </dialog>
-            </section>
           </section>
           <section id="changelog" class="view" aria-labelledby="title" hidden>
             <ol class="release-timeline" id="release-timeline" role="list"></ol>
@@ -1552,14 +1475,6 @@
         </article>
       </li>
     </template>
-    <!-- 顶层遮罩覆盖侧栏与游戏区，进度仅在页面内模拟。 -->
-    <dialog id="match3-boss-cover" aria-labelledby="match3-boss-title">
-      <div class="match3-boss-panel">
-        <h2 id="match3-boss-title" data-i18n="match3.updating"></h2>
-        <progress id="match3-boss-progress" value="0" max="100" aria-labelledby="match3-boss-title"></progress>
-        <span id="match3-boss-percent">0%</span>
-      </div>
-    </dialog>
     <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
     <script type="module" src="dashboard.js"></script>
   </body>

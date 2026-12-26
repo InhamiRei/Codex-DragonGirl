@@ -1,0 +1,73 @@
+.plugin-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin-block: 18px;
+  overflow-wrap: anywhere;
+}
+.plugin-panel section {
+  min-width: 0;
+}
+.panel-timer, .panel-progress, .panel-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.panel-timer .plug-controls, .panel-meter, .panel-add, .panel-tasks, .panel-list strong {
+  grid-column: 1 / -1;
+}
+.panel-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--accent);
+}
+.panel-timer .panel-value {
+  font-size: 28px;
+  letter-spacing: .02em;
+}
+.panel-meter {
+  appearance: none;
+  width: 100%;
+  height: 7px;
+}
+.panel-meter::-webkit-progress-bar, .panel-meter::-webkit-progress-value {
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.panel-meter::-webkit-progress-value { background: var(--accent); }
+.panel-add, .panel-tasks li, .panel-tasks label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.panel-input, .panel-tasks label {
+  flex: 1;
+  min-width: 0;
+}
+.panel-tasks {
+  margin: 0;
+  list-style: none;
+  padding: 0;
+}
+.panel-tasks li {
+  padding-block: 6px;
+  border-top: 1px solid var(--border);
+}
+.panel-tasks input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.panel-tasks input:checked + span {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+.plugin-panel > p:empty, .panel-tasks:empty { display: none; }
+.plugin-panel button { white-space: normal; }
+.plugin-panel[aria-busy="true"] button { pointer-events: none; }

@@ -1,6 +1,18 @@
 {
   "name": "English",
   "messages": {
+    "plugins.panel": "Panel",
+    "panel.start": "Start",
+    "panel.pause": "Pause",
+    "panel.resume": "Resume",
+    "panel.reset": "Reset",
+    "panel.completed": "Completed rounds · {count}",
+    "panel.finished": "{label} is up",
+    "panel.placeholder": "Add a task",
+    "panel.add": "Add",
+    "panel.remove": "Delete",
+    "panel.full": "A list can hold up to 100 tasks",
+    "panel.warning": "Check the setting names",
     "match3.title": "DragonGirl Match 3",
     "match3.subtitle": "Dragon Girl’s Treasure · Match 3",
     "match3.score": "Total score",

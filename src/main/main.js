@@ -245,7 +245,7 @@ if (process.platform === 'linux' && process.argv.includes(LINUX_STARTUP_WATCH)) 
         process.argv.includes('--native-preview') &&
         path.isAbsolute(process.env.DRAGONGIRL_NATIVE_REPORT || '')
       ) {
-        const { startNativeHarness } = await import('../../scripts/native-harness.mjs');
+        const { startNativeHarness } = await import('../../scripts/smoke/native-harness.mjs');
         await startNativeHarness(companion, process.env.DRAGONGIRL_NATIVE_REPORT);
       }
     })

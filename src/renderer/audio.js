@@ -2,7 +2,7 @@ import { t } from '../shared/i18n.js';
 import {
   AUDIO_FILES, AUDIO_GROUPS, audioUrl, eventAudioId, isCustomAudioId, RELEASE_LEAD_SECONDS,
 } from '../shared/audio-library.js';
-import { MATCH3_AUDIO_FILES, MATCH3_AUDIO_GAINS } from '../shared/match3-audio.js';
+import { effectBanks, effectFiles } from '../shared/official-audio.js';
 
 // 内置清单固定，布局更新时复用编号数组。
 const originalIds = AUDIO_FILES.map((file) => file.id);
@@ -52,7 +52,7 @@ export class SoundEngine {
     this.sequence = 0;
     this.played = 0;
     this.interaction = null;
-    this.match3Pending = new Set();
+    this.pendingEffects = new Map();
     this.lastError = null;
   }
 
@@ -81,7 +81,7 @@ export class SoundEngine {
       const now = voice.device.ctx.currentTime;
       const volume = this.volume(voice.event) * voice.scale;
       // 游戏还未起播的连锁音直接更新排期音量，已经在播的声音平滑衔接。
-      if (voice.channel === 'match3' && voice.startsAt > now) voice.gain.gain.setValueAtTime(volume, voice.startsAt);
+      if (effectBanks.has(voice.channel) && voice.startsAt > now) voice.gain.gain.setValueAtTime(volume, voice.startsAt);
       else voice.gain.gain.setTargetAtTime(volume, now, 0.008);
     }
     return this.warm();
@@ -91,7 +91,7 @@ export class SoundEngine {
   load(id, device) {
     if (this.buffers.has(id)) return Promise.resolve(this.buffers.get(id));
     if (this.pending.has(id)) return this.pending.get(id);
-    const url = Object.hasOwn(MATCH3_AUDIO_FILES, id) ? 'dragon://app/' + MATCH3_AUDIO_FILES[id] : audioUrl(id);
+    const url = Object.hasOwn(effectFiles, id) ? 'dragon://app/' + effectFiles[id] : audioUrl(id);
     if (!url) return Promise.reject(new Error(t('audio.audio-file-is-outside-the-sound-library')));
     try { device ??= this.audioDevice(); } catch (error) { return Promise.reject(error); }
     const loading = this.decode(url, device).then((buffer) => {
@@ -418,33 +418,37 @@ export class SoundEngine {
       (buffer, device) => this.startBuffer(device, url, buffer, 'plugin', device.ctx.currentTime, 'notice', volume));
   }
 
-  // 进入棋盘时提前解码；退出后只保留短音缓存，不会安排播放。
-  warmMatch3() {
-    if (!this.settings.soundEnabled || !this.volume('match3')) return;
-    void Promise.allSettled(Object.keys(MATCH3_AUDIO_FILES).map(id => this.load(id)));
+  // 进入官方插件页时只预热该模块的短音。
+  warmEffects(channel) {
+    const bank = effectBanks.get(channel);
+    if (!bank || !this.settings.soundEnabled || !this.volume(channel)) return;
+    void Promise.allSettled(Object.keys(bank.files).map(id => this.load(id)));
   }
 
-  // 同一种短音只保留一个待播请求和一个播放节点，连续触发时短淡出后重新起音。
-  playMatch3(cue, delay = 0) {
-    const id = 'match3-' + cue;
-    const pending = this.match3Pending;
-    if (!Object.hasOwn(MATCH3_AUDIO_FILES, id) || pending.has(id)) return Promise.resolve(false);
+  // 短音按通道独立去重，延迟到达的设备回调不能干扰下一次进入页面。
+  playEffect(channel, cue, delay = 0) {
+    const bank = effectBanks.get(channel);
+    const id = channel + '-' + cue;
+    if (!bank || !Object.hasOwn(bank.files, id)) return Promise.resolve(false);
+    if (!this.pendingEffects.has(channel)) this.pendingEffects.set(channel, new Set());
+    const pending = this.pendingEffects.get(channel);
     const requestedAt = this.now();
-    const valid = () => this.match3Pending === pending && this.settings.soundEnabled &&
-      this.volume('match3') > 0 && this.now() - requestedAt <= 250;
-    if (!valid()) return Promise.resolve(false);
+    const valid = () => this.pendingEffects.get(channel) === pending && this.settings.soundEnabled &&
+      this.volume(channel) > 0 && this.now() - requestedAt <= 250;
+    if (pending.has(id) || !valid()) return Promise.resolve(false);
     pending.add(id);
     return this.readyBuffer(id, requestedAt, valid, (buffer, device) => {
-      this.stopChannel('match3', id);
-      return this.startBuffer(device, id, buffer, 'match3', device.ctx.currentTime + delay / 1000,
-        'match3', MATCH3_AUDIO_GAINS[cue]);
+      this.stopChannel(channel, id);
+      return this.startBuffer(device, id, buffer, channel, device.ctx.currentTime + delay / 1000,
+        channel, bank.gains[cue]);
     }).finally(() => pending.delete(id));
   }
 
-  // 退出游戏时只撤销游戏通道，其他试听和提示可继续播放。
-  stopMatch3() {
-    this.match3Pending = new Set();
-    this.stopChannel('match3');
+  // 退出当前页面不影响其他通道或试听。
+  stopEffects(channel) {
+    if (!effectBanks.has(channel)) return;
+    this.pendingEffects.delete(channel);
+    this.stopChannel(channel);
   }
 
   // 裁剪器使用同一个试听设备，只排期所选采样区间。
@@ -525,7 +529,7 @@ export class SoundEngine {
   stop() {
     this.generation++;
     this.interaction = null;
-    this.stopMatch3();
+    for (const channel of effectBanks.keys()) this.stopEffects(channel);
     for (const channel of ['interaction', 'notice', 'preview']) this.stopChannel(channel);
   }
 }

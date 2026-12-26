@@ -23,6 +23,20 @@ jobs:
         run: |
           npm ci
           npm run check
+          node --test tests/plugins/*.test.js
+      - name: 读取固定版本的升级夹具
+        uses: actions/checkout@v4
+        with:
+          ref: 72356f5700d0e6b0de96fc41a9eb1b7caad197d8
+          path: .artifacts/refactor/v1.10.5
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            assets/plugins
+            locales
+            examples/plugins
+      - name: 验证旧设置、账本、社区包、打卡和棋局跨版本保留
+        run: npm run test:upgrade
       - name: 编译窗口桥和启动助手
         run: |
           export DEVELOPER_DIR="$(xcode-select -p)"

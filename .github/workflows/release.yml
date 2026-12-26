@@ -34,7 +34,7 @@ jobs:
         env:
           ARTIFACTS_DIR: ${{ runner.temp }}/release-artifacts
           RELEASE_DIR: ${{ runner.temp }}/release-files
-        run: node scripts/assemble-release.mjs "$ARTIFACTS_DIR" "$RELEASE_DIR"
+        run: node scripts/release/assemble-release.mjs "$ARTIFACTS_DIR" "$RELEASE_DIR"
       - uses: actions/upload-artifact@v4
         with:
           name: Release

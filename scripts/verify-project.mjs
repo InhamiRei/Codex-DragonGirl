@@ -6,36 +6,35 @@ import { spawn } from 'node:child_process';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const artifacts = path.join(root, '.artifacts/project-audit');
 await fs.mkdir(artifacts, { recursive: true });
-const tests = (await fs.readdir(path.join(root, 'tests'))).filter((file) => file.endsWith('.test.js')).sort();
 const suite = [
   ['syntax', ['scripts/check.mjs']],
-  ['unit', ['--test', ...tests.map((file) => `tests/${file}`)]],
+  ['unit', ['scripts/test.mjs']],
 ];
 // Linux 独立桌面在 X11 下做窗口与统计联动验收，使用系统原生桥的平台继续跑完整桌面套件。
-if (process.platform === 'linux') suite.push(['linux', ['scripts/linux-smoke.mjs']]);
+if (process.platform === 'linux') suite.push(['linux', ['scripts/smoke/linux-smoke.mjs']]);
 else suite.push(
-  ...(process.platform === 'win32' ? [['windows', ['scripts/windows-smoke.mjs']]] : [
-    ['desktop', ['scripts/desktop-smoke.mjs']], ['app', ['scripts/app-smoke.mjs']],
+  ...(process.platform === 'win32' ? [['windows', ['scripts/smoke/windows-smoke.mjs']]] : [
+    ['desktop', ['scripts/smoke/desktop-smoke.mjs']], ['app', ['scripts/smoke/app-smoke.mjs']],
   ]),
   ...['update', 'startup', 'position', 'follow', 'bubble', 'bubble-refresh', 'facing', 'eyes', 'blink', 'expression', 'menu', 'sad', 'account-tests', 'performance', 'audio-library']
-    .map((name) => [name, [`scripts/${name}-smoke.mjs`]]),
+    .map((name) => [name, [`scripts/smoke/${name}-smoke.mjs`]]),
   // 新角色从默认选择、逐帧几何与配色到眼部像素都进入正式发布验收。
   ...['character-smoke', 'dragon-config-smoke', 'maro-frame-audit', 'maro-interaction-smoke', 'maro-gaze-audit',
     'portrait-interaction-smoke']
-    .map((name) => [name, [`scripts/${name}.mjs`]]),
+    .map((name) => [name, [`scripts/smoke/${name}.mjs`]]),
 );
 
 // 在隔离用户目录验收插件安装和预览，以及消消乐的输入、迁移和续玩。
-suite.push(['plugins', ['scripts/plugins-smoke.mjs']], ['match3', ['scripts/match3-smoke.mjs']]);
+suite.push(['plugins', ['scripts/smoke/plugins-smoke.mjs']], ['match3', ['scripts/smoke/match3-smoke.mjs']]);
 // 五种 API 来源都在测试目录使用模拟数据，涵盖 Linux 和 Windows 的管理窗口。
-suite.push(['api-usage', ['scripts/app-smoke.mjs', '--api-sources-only']]);
+suite.push(['api-usage', ['scripts/smoke/app-smoke.mjs', '--api-sources-only']]);
 // 官方账户活动使用隔离账户和日记录，核对日期缺口、零值、自动补缺和两种图表。
-suite.push(['account-activity', ['scripts/account-activity-smoke.mjs']]);
+suite.push(['account-activity', ['scripts/smoke/account-activity-smoke.mjs']]);
 // 四角色画风也适用于 Linux 独立桌面，不依赖原生跟随桥。
-suite.push(['art-styles', ['scripts/art-styles-smoke.mjs']]);
+suite.push(['art-styles', ['scripts/smoke/art-styles-smoke.mjs']]);
 // 各平台验收主题切换、六语运行和长文本排版，原生隐藏和最小化另由飘雪专项覆盖。
-suite.push(['theme', ['scripts/theme-smoke.mjs']], ['i18n', ['scripts/i18n-smoke.mjs']], ['layout', ['scripts/layout-smoke.mjs']]);
-if (process.platform === 'darwin') suite.push(['sidebar-snow', ['scripts/sidebar-snow-smoke.mjs']]);
+suite.push(['theme', ['scripts/smoke/theme-smoke.mjs']], ['i18n', ['scripts/smoke/i18n-smoke.mjs']], ['layout', ['scripts/smoke/layout-smoke.mjs']]);
+if (process.platform === 'darwin') suite.push(['sidebar-snow', ['scripts/smoke/sidebar-snow-smoke.mjs']]);
 
 // 桌面检查串行运行，避免测试窗口互抢焦点；独立检查失败后仍继续收集其他结果。
 async function verify(name, args) {

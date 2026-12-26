@@ -1,4 +1,4 @@
-import { t } from '../shared/i18n.js';
+import { t } from './i18n.js';
 
 // 只把跟随意图保存在设置中，计算、显示和导出使用本轮实际生效的时区。
 export const SYSTEM_TIMEZONE = 'system';

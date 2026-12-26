@@ -1,0 +1,16 @@
+{
+  "rules": [],
+  "panel": [
+    { "type": "text", "id": "summary", "text": { "zh-CN": "今天已打卡 {count} 次", "en-US": "{count} sessions logged today" } },
+    { "type": "progress", "id": "progress", "label": { "zh-CN": "今日目标", "en-US": "Daily goal" }, "metric": "count", "target": "$goal" },
+    { "type": "timer", "id": "focus", "label": { "zh-CN": "专注时间", "en-US": "Focus" }, "minutes": "$minutes" },
+    { "type": "button", "id": "log", "command": "finish" },
+    { "type": "list", "id": "tasks", "label": { "zh-CN": "待办清单", "en-US": "Tasks" } }
+  ],
+  "commands": {
+    "finish": {
+      "label": { "zh-CN": "完成一次专注", "en-US": "Log a session" },
+      "actions": [{ "type": "record" }]
+    }
+  }
+}

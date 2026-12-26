@@ -75,7 +75,7 @@ export class PluginStore {
   async load() {
     for (const [id, folder] of Object.entries(OFFICIAL_PLUGINS)) {
       try {
-        this.official.set(id, await readPluginFolder(path.join(this.bundled, folder), id));
+        this.official.set(id, await readPluginFolder(path.join(this.bundled, folder, 'package'), id));
       } catch (error) {
         this.warnings.push(t('plugins.loadError') + ' ' + id + ' · ' + error.message);
       }
@@ -153,7 +153,9 @@ export class PluginStore {
     const frequency = Object.fromEntries(
       pkg.spec.rules.filter((r) => previous?.state.frequency?.[r.id]).map((r) => [r.id, previous.state.frequency[r.id]])
     );
-    const state = { id, release, ...config, changes, frequency };
+    // 控件数据与版本目录分开，重装或升级沿用原安装实例，旧包没有此字段。
+    const panel = previous?.state.panel;
+    const state = { id, release, ...config, changes, frequency, ...(panel && { panel }) };
     try {
       await fs.mkdir(path.join(target, 'assets'), { recursive: true, mode: 0o700 });
       for (const [name, data] of pkg.files)
@@ -198,6 +200,13 @@ export class PluginStore {
   // 只保存允许修改的字段，发布版本和插件编号由主进程维护。
   async save(item, options) {
     const state = { ...item.state, ...this.config(item.pkg, { ...item.state, ...options }), changes: [] };
+    await commit(path.join(item.folder, 'state.json'), state);
+    item.state = state;
+  }
+
+  // 与配置共用原子提交和写入队列，写入失败不更新内存中的计时或清单。
+  async savePanel(item, panel) {
+    const state = { ...item.state, panel };
     await commit(path.join(item.folder, 'state.json'), state);
     item.state = state;
   }

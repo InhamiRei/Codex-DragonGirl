@@ -1,11 +1,9 @@
 import { PluginManager } from './plugins.js';
 import { applyLanguage, languageFor, languageOptions } from '../core/locales.js';
-import { releaseUrl } from '../shared/releases.js';
 import { locale, t } from '../shared/i18n.js';
 import { dayKey } from '../shared/time.js';
-import { verifyAudioLibrary, downloadAudioLibrary } from '../core/audio-library-store.js';
 import { BrowserWindow, ipcMain, dialog, app, Notification, nativeImage, nativeTheme, screen, powerMonitor, shell } from 'electron';
-import { importAudioClip, listAudioClips, renameAudioClip, resolveClipFolder } from '../core/custom-audio-store.js';
+import { importAudioClip, resolveClipFolder } from '../core/custom-audio-store.js';
 import fs from 'node:fs/promises';
 import { on } from 'node:events';
 import path from 'node:path';
@@ -18,7 +16,6 @@ import { Companion, companionAppearance } from './companion.js';
 import { ComposerOverlay } from './composer-overlay.js';
 import { followWindowFrame, followProcess } from '../shared/follow-window.js';
 import { clamp } from '../shared/geometry.js';
-import { COMPANION_SWITCHES } from '../shared/state.js';
 import { recoverWindowRenderer } from './window-recovery.js';
 import { AccountTests } from '../core/account-tests.js';
 import { extractTestHtml } from '../shared/account-tests.js';
@@ -30,6 +27,25 @@ import { findMaroOutfit } from '../shared/maro-outfits.js';
 import { resolveDashboardTheme } from '../shared/dashboard-theme.js';
 import { resetPostUrl } from '../shared/reset-history.js';
 import { apiUsageBubbleText, apiUsageEstimateDisplay, apiUsageFor, apiUsageLabel, apiUsageReadingText } from '../shared/api-usage-display.js';
+import { pluginsCommand } from './commands/plugins.js';
+import { servicesCommand } from './commands/services.js';
+import { preferencesCommand } from './commands/preferences.js';
+import { audioCommand } from './commands/audio.js';
+import { dataCommand } from './commands/data.js';
+
+// 按业务分组的白名单不接受对象原型上的方法名。
+const commands = new Map([
+  ['plugins', pluginsCommand],
+  ...['release-history', 'open-release-history',
+    'reset-view', 'reset-refresh', 'reset-reminders', 'reset-source', 'reset-post',
+    'update-status', 'update-check', 'update-download', 'update-apply', 'update-release',
+    'test-models', 'test-start', 'test-cancel', 'test-list', 'test-read', 'test-delete', 'test-retry', 'test-export',
+    'api-usage-editor', 'api-usage-remove', 'api-usage-save'].map(key => [key, servicesCommand]),
+  ...['settings', 'replace-settings', 'appearance', 'add-home', 'import-character'].map(key => [key, preferencesCommand]),
+  ...['list-audio-clips', 'rename-audio-clip', 'remove-audio-clip', 'audio-status', 'install-audio'].map(key => [key, audioCommand]),
+  ...['export-json', 'export-csv', 'export-settings', 'import-settings', 'rebuild', 'backup', 'diagnostics'].map(key => [key, dataCommand]),
+]);
+
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DASHBOARD_URL = 'dragon://app/src/renderer/dashboard.html';
 // 用量气泡沿用自己的紧凑数字精度，同一进程中的多个角色共用格式器。
@@ -101,7 +117,7 @@ export class Dashboard {
     });
     // 插件独立于管理窗口实例，整个进程只创建一份。
     // 官方目录下的包由插件管理器按固定白名单加载。
-    this.plugins = new PluginManager(this, path.join(ROOT, 'assets/plugins'));
+    this.plugins = new PluginManager(this, path.join(ROOT, 'plugins'));
     this.pendingFollowOffsets = new Map();
     this.assetDirectory = path.join(monitor.directory, 'assets');
     this.bundledAudioDirectory = path.join(ROOT, 'assets/audio');
@@ -785,75 +801,8 @@ export class Dashboard {
   // 固定命令表只暴露统计和本应用设置，禁止渲染层调用任意命令或修改 Codex 资料。
   async command(command, value) {
     if (this.stopping) throw new Error(t('dashboard.the-app-is-closing'));
-    // 保存到新目录并生成不同的社区标识，避免误把示例当成已有插件更新。
-    if (command === 'plugins' && value?.action==='kit') {
-      const result = await dialog.showOpenDialog(this.window,{properties:['openDirectory','createDirectory']});
-      if (result.canceled || this.stopping) return false;
-      const folder = await fs.mkdtemp(path.join(result.filePaths[0],'DragonGirl-Plugins-'));
-      for (const relative of ['docs/plugins','examples/plugins/eye-break','assets/plugins/water'])
-        await fs.cp(path.join(ROOT,relative),path.join(folder,relative),{recursive:true});
-      const sample = path.join(folder,'examples/plugins/eye-break/manifest.json');
-      const manifest = JSON.parse(await fs.readFile(sample,'utf8'));
-      manifest.id = 'example.eye-break-'+randomBytes(4).toString('hex');
-      await fs.writeFile(sample,JSON.stringify(manifest,null,2)+'\n');
-      // 海外用户直接看到英文指南，中文界面打开中文指南，两份文档都随模板导出。
-      shell.showItemInFolder(path.join(folder, 'docs/plugins', locale.startsWith('zh-') ? 'README.md' : 'README.en.md'));
-      return true;
-    }
-    // 只有本机文件选择器能提供 ZIP 路径，渲染页不能传入任意路径。
-    if (command === 'plugins' && value?.action==='choose') {
-      const owner = this.window;
-      const chosen = await dialog.showOpenDialog(owner,{properties:['openFile'],filters:[{name:'ZIP',extensions:['zip']}]});
-      if (chosen.canceled || owner!==this.window || this.stopping) return null;
-      const result = await this.plugins.previewZip(chosen.filePaths[0]);
-      if (owner===this.window && !this.stopping) return result;
-      this.plugins.discard(result.token);
-      return null;
-    }
-    if (command === 'plugins') return this.plugins.command(value?.action,value);
-    // 只从固定项目读取历史，外部地址通过版本标签生成。
-    if (command === 'release-history') return (await this.releaseHistory?.read()) ?? [];
-    if (command === 'open-release-history') return shell.openExternal(releaseUrl(value));
-    // 公告页面只传开关和记录编号，外部地址从已校验的来源记录取出。
-    if (command === 'reset-view') {
-      this.viewingResets = value === true;
-      return this.resets?.setVisible(this.viewingResets && !!this.window?.isVisible() && !this.window.isMinimized());
-    }
-    if (command === 'reset-refresh') return this.resets?.refresh();
-    if (command === 'reset-reminders') return this.resets?.setReminders(value === true);
-    if (command === 'reset-source' && this.resets) return shell.openExternal(this.resets.sourceUrl);
-    if (command === 'reset-post') {
-      const url = this.resets?.postUrl(value);
-      if (url) return shell.openExternal(url);
-      return;
-    }
-    // 更新命令不接受界面指定的 URL、安装路径或命令行参数。
-    if (command === 'update-status') return this.sendUpdateState(this.updates.state);
-    if (command === 'update-check') return this.updates.check();
-    if (command === 'update-download') return this.updates.download();
-    if (command === 'update-apply') return this.updates.apply();
-    if (command === 'update-release') return this.updates.visitRelease();
-    if (command === 'test-models') return this.tests.models(value);
-    if (command === 'test-start') return this.tests.start(value);
-    if (command === 'test-cancel') return this.tests.cancel(value);
-    if (command === 'test-list') return this.tests.list(value);
-    if (command === 'test-read') return this.tests.read(value);
-    if (command === 'test-delete') return this.tests.remove(value);
-    if (command === 'test-retry') return this.tests.retry(value || {});
-    if (command === 'test-export') return this.exportTest(value || {});
-    // 外部计量配置只允许绑定此刻已发现的实例，所有查询与密文保存均由主进程完成。
-    if (['api-usage-editor', 'api-usage-save', 'api-usage-remove'].includes(command)) {
-      const id = value?.id;
-      const apiUsage = this.monitor.apiUsage;
-      if (!apiUsage || !this.monitor.instances.some((instance) => instance.id === id))
-        throw new Error(t('api-usage.error-instance'));
-      if (command === 'api-usage-editor') return apiUsage.editor(id);
-      if (command === 'api-usage-remove') return apiUsage.remove(id);
-      await apiUsage.save(id, value.config);
-      // 设置页面也要反馈首次查询结果，只返回公开读数和错误类别。
-      await apiUsage.refreshOne(id, true);
-      return apiUsage.snapshot(id);
-    }
+    const handler = commands.get(command);
+    if (handler) return handler(this, command, value);
     if (command === 'default-settings') return normalizeSettings(undefined, this.monitor.capabilities);
     if (command === 'interface-language') return languageFor(locale);
     if (command === 'startup-status') return this.startup?.snapshot() || { message: '' };
@@ -892,157 +841,6 @@ export class Dashboard {
     }
     // 输入栏录屏权限有独立的授权入口，与原生窗口跟随权限区别判断。
     if (command === 'composer-permission') return this.composerOverlay.requestPermission();
-    if (command === 'settings' || command === 'replace-settings') {
-      const wasComposerEnabled = this.monitor.settings.showComposerUsage;
-      // 普通表单保留最新的拖动位置和桌宠外观，避免旧草稿覆盖刚应用的装备。
-      const persist = (settings) => this.monitor.saveSettings(command === 'replace-settings'
-        ? settings : (current) => ({
-            ...settings,
-            // 添加目录单独即时保存，普通表单的旧草稿不能撤销它。导入和重置仍可整体替换。
-            manualHomes: current.manualHomes,
-            followOffsets: current.followOffsets,
-            kannaOutfitId: current.kannaOutfitId,
-            maroOutfitId: current.maroOutfitId,
-            dragonHairstyleId: current.dragonHairstyleId,
-            dragonOutfitId: current.dragonOutfitId,
-            ...Object.fromEntries(Object.values(ART_STYLE_KEYS).map(key => [key, current[key]])),
-            dragonEyeId: current.dragonEyeId,
-            dragonEyeColor: current.dragonEyeColor,
-          }));
-      const saved = await (this.startup
-        ? this.startup.save(value, persist)
-        : persist(value));
-      // 用户首次保存开启时主动引导授权，后台刷新和重新启动不反复打开系统设置。
-      if (!wasComposerEnabled && saved.showComposerUsage && this.composerOverlay.capturePermission() !== 'granted')
-        void this.composerOverlay.requestPermission().catch(error => console.warn('打开输入栏录屏权限失败：', error.message));
-      return saved;
-    }
-    if (command === 'appearance') {
-      // 切换多开模式可能正在加载附属角色，等各自的偏好读完再应用本次改动。
-      await this.petUpdate;
-      const switches = COMPANION_SWITCHES.filter(key => typeof value?.[key] === 'boolean');
-      // 按开关单独记住已应用的全局选择，不扫描或改写暂时关闭的实例目录。
-      const primary = this.primary.state;
-      if (switches.length) primary.sharedSwitches = [...new Set([...(primary.sharedSwitches ?? []), ...switches])];
-      for (const pet of [this.primary, ...this.pets.values()]) {
-        for (const key of switches) {
-          pet.state[key] = value[key];
-          if (key === 'speechEnabled' && !value[key]) {
-            if (pet.bubbleVisible && pet.bubbleKind !== 'prayer') pet.hideBubble();
-            pet.hidePluginBubble();
-          }
-        }
-        // 已统一的开关以主偏好为准，只有大小变化才需重算位置并分别写盘。
-        if (Number.isFinite(value?.scale) && pet.state.scale !== value.scale) pet.setScale(value.scale);
-        else if (pet === this.primary && switches.length) pet.persist();
-      }
-      // 持久化失败时交给表单提示，保留草稿供重试。
-      if (switches.length) await this.primary.store.flush().catch(() => {
-        throw new Error(t('companion.dragongirl-settings-could-not-be-saved-check'));
-      });
-      return primary;
-    }
-    if (command === 'add-home') {
-      const result = await dialog.showOpenDialog(this.window, {
-        properties: ['openDirectory'],
-        message: t('dashboard.select-a-codex-data-folder-containing-sessions'),
-      });
-      if (result.canceled || !result.filePaths.length) return false;
-      // 隐藏列表和实例发现使用真实路径，选择目录链接时也应能恢复显示。
-      const home = await fs.realpath(result.filePaths[0]);
-      await this.monitor.saveSettings((current) => ({
-        ...current,
-        manualHomes: [...current.manualHomes, home],
-        hiddenHomes: current.hiddenHomes.filter((h) => h !== home),
-      }));
-      return home;
-    }
-    if (command === 'import-character') return this.importCharacter();
-    // 音效库独立于设置草稿，导入、重命名和升级都沿用同一个片段编号。
-    if (command === 'list-audio-clips') return listAudioClips(this.soundDirectory);
-    if (command === 'rename-audio-clip') return renameAudioClip(this.soundDirectory, value.id, value.label);
-    if (command === 'remove-audio-clip') return this.removeAudioClip(value);
-    if (command === 'audio-status')
-      return verifyAudioLibrary(this.assetDirectory, this.bundledAudioDirectory);
-    // 离线优先修复，文件核验成功或失败都通知各播放器重新建立设备和预热。
-    if (command === 'install-audio') {
-      if (!this.audioInstall)
-        this.audioInstall = (async () => {
-          const repairId = this.audioRepairId = (this.audioRepairId || 0) + 1;
-          let status;
-          try {
-            status = { ...await downloadAudioLibrary(this.assetDirectory, fetch, this.bundledAudioDirectory), repairId };
-            return status;
-          } finally {
-            const windows = [
-              this.window,
-              ...[this.primary, ...this.pets.values()].map((pet) => pet.windows.get('character')),
-            ];
-            for (const window of windows)
-              if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
-                window.webContents.send('dg:audio-ready', status ?? null);
-          }
-        })().finally(() => { this.audioInstall = null; });
-      return this.audioInstall;
-    }
-    if (command === 'export-json' || command === 'export-csv')
-      return this.exportData(command.endsWith('csv') ? 'csv' : 'json', value || {});
-    if (command === 'export-settings') {
-      const r = await dialog.showSaveDialog(this.window, { defaultPath: t('dashboard.dragongirl-settings-json') });
-      if (r.canceled) return false;
-      await fs.writeFile(r.filePath, JSON.stringify(this.monitor.settings, null, 2));
-      return true;
-    }
-    if (command === 'import-settings') {
-      const r = await dialog.showOpenDialog(this.window, {
-        properties: ['openFile'],
-        filters: [{ name: t('dashboard.settings'), extensions: ['json'] }],
-      });
-      if (r.canceled) return null;
-      const stat = await fs.stat(r.filePaths[0]);
-      if (stat.size > 1024 * 1024) throw new Error(t('dashboard.settings-file-too-large'));
-      return JSON.parse(await fs.readFile(r.filePaths[0], 'utf8'));
-    }
-    if (command === 'rebuild') {
-      const answer = await dialog.showMessageBox(this.window, {
-        type: 'question',
-        buttons: [t('ui.cancel'), t('ui.back-up-and-rebuild')],
-        defaultId: 0,
-        cancelId: 0,
-        message: t('dashboard.rebuild-the-local-usage-index'),
-        detail: t('dashboard.back-up-the-database-and-rebuild-it'),
-      });
-      if (answer.response !== 1) return false;
-      return this.monitor.request('rebuild');
-    }
-    if (command === 'backup') {
-      const r = await dialog.showSaveDialog(this.window, { defaultPath: t('dashboard.dragongirl-usage-backup-sqlite') });
-      if (r.canceled) return false;
-      return this.monitor.request('backup', { path: r.filePath });
-    }
-    if (command === 'diagnostics') {
-      const data = {
-        version: app.getVersion(),
-        platform: process.platform,
-        arch: process.arch,
-        screenPermission: this.monitor.screenPermission,
-        nativeError: this.monitor.nativeError,
-        indexError: this.monitor.indexError,
-        progress: this.monitor.progress,
-        instances: this.monitor.snapshot().instances.map((i, index) => ({
-          instance: index + 1,
-          running: i.running,
-          source: i.origin,
-          plan: i.account?.planType,
-          quotaSource: i.quota?.source,
-          capturedAt: i.quota?.capturedAt,
-          error: i.error,
-        })),
-      };
-      const r = await dialog.showSaveDialog(this.window, { defaultPath: t('dashboard.dragongirl-diagnostics-json') });
-      if (!r.canceled) await fs.writeFile(r.filePath, JSON.stringify(data, null, 2));
-      return !r.canceled;
-    }
     throw new Error(t('dashboard.unsupported-operation'));
   }
   // 只把用户确认的闲置片段移入系统废纸篓，已分配的片段须先在事件表里换掉。

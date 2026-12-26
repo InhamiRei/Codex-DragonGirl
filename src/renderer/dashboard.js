@@ -1,16 +1,15 @@
-import { DEFAULT_BUBBLE_TEMPLATE, SYSTEM_LOCALE, diagnosticText, locale, t, useLanguage } from '../shared/i18n.js';
+import { DEFAULT_BUBBLE_TEMPLATE, SYSTEM_LOCALE, locale, t, useLanguage } from '../shared/i18n.js';
 import { translateDocument } from './i18n-dom.js';
 import { PluginsView } from './plugins.js';
 import { ChangelogView } from './changelog.js';
 import { ResetTrackerView } from './reset-tracker.js';
 import { bindSidebarSnow } from './sidebar-snow.js';
-import { eventAudioId } from '../shared/audio-library.js';
 import { SoundLibraryView } from './sound-library.js';
-import { enhanceSelects, syncSelects, closeSelects, destroySelects } from './select.js';
-import { compactTokens as compact, planLabel, instanceLabel, modelLabel, originLabel, quotaAvailableWindows, usageSourceLabel, windowLabel } from '../shared/presentation.js';
+import { enhanceSelects, syncSelects, closeSelects } from './select.js';
+import { compactTokens as compact, instanceLabel, modelLabel } from '../shared/presentation.js';
 import { SoundEngine } from './audio.js';
 import { dayKey, midnight, formatterForZone, resolveTimeZone, SYSTEM_TIMEZONE } from '../shared/time.js';
-import { ledgerQuery, projectName, projectOptions, rangeDays } from '../shared/ledger-filter.js';
+import { ledgerQuery, projectOptions, rangeDays } from '../shared/ledger-filter.js';
 import { activityCalendar } from '../shared/activity.js';
 import { activityLineAnchor, renderActivityLine, renderHeatmap } from './activity-chart.js';
 import { AccountActivityView } from './account-activity.js';
@@ -23,7 +22,11 @@ import { bindAppUpdates } from './app-updates.js';
 import { DASHBOARD_THEMES, SYSTEM_DASHBOARD_THEME } from '../shared/dashboard-theme.js';
 import { bindDashboardTheme } from './dashboard-theme.js';
 import { ApiUsageEditor } from './api-usage.js';
-import { apiMetricLabel, apiUsageEstimateDisplay, apiUsageFor, apiUsageLabel } from '../shared/api-usage-display.js';
+import { $, node, metrics, chart, chartHint, hideChartTooltip, syncAccountTooltip, tooltipTarget } from './dashboard/elements.js';
+import { createAccounts } from './dashboard/accounts.js';
+import { createLedgerView } from './dashboard/ledger.js';
+import { createSettingsViews } from './dashboard/settings.js';
+
 const bridge = window.dragonGirl,
   sound = new SoundEngine();
 const applyDashboardTheme = bindDashboardTheme(bridge.onDashboardSystemTheme);
@@ -39,35 +42,28 @@ let state,
   reportLoading = false,
   reportRequest = 0,
   failedReportScope,
-  threadPage = 1,
   activityMode = 'heatmap',
   activityYear,
   activityScope,
-  refreshing = false,
-  tooltipTarget;
-const THREAD_PAGE_SIZE = 20;
-const accountCards = new Map();
+  refreshing = false;
 let plugins, accountTests, companionConfig, soundLibrary, changelog, resetTracker, paintUpdate, apiUsageEditor;
 let sidebarSnow, dashboardVisible, activityView;
-let audioRepair;
-let indexedReport, threadChildren;
-const $ = (selector) => document.querySelector(selector);
-const names = {
-  press: 'dashboard.press',
-  release: 'dashboard.release',
-  complete: 'dashboard.task-completed',
-  error: 'dashboard.task-failed',
-  question: 'dashboard.waiting-for-reply',
-  approval: 'dashboard.waiting-for-approval',
-  quota: 'dashboard.quota-alert',
-};
-// 所有用户或日志文本以 textContent 创建，避免注入 HTML。
-function node(tag, className, text) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = String(text);
-  return element;
-}
+
+// 视图通过读取函数取得当前快照，不持有过期的设置、报表或播放器。
+const { renderAccounts, accountCards } = createAccounts({
+  call, resetFilters, switchTab, reportingZone, resetText, resetCreditText,
+  getState: () => state, getClocks: () => ({ readingDate, readingClock }),
+  openApi: (id, label) => apiUsageEditor.open(id, label),
+});
+const { renderReport, renderThreads, renderLedgerMetrics, setThreadPage } = createLedgerView({
+  money, pricingCoverage, renderActivity, getReport: () => report, getState: () => state,
+  formatDate: time => activityDate(reportingZone()).format(time),
+});
+const { renderInstanceSettings, renderPrices, renderSoundSettings, receiveAudioRepair, refreshAudioStatus } = createSettingsViews({
+  getState: () => state, getDraft: () => draft, getLibrary: () => soundLibrary,
+  sound, call, markDirty, updateRange, updateSelect, toast,
+});
+
 // 所有 IPC 错误都显示为可见反馈，操作失败不假装保存成功。
 async function call(command, value) {
   try {
@@ -198,8 +194,8 @@ const pageTitles = {
 
 // 页面标题和操作跟随当前路由及语言，棋盘沿用插件页导航。
 function renderPageHeader() {
-  const game = activeTab === 'plugins' && !!plugins?.gameSession;
-  const [title, subtitle] = game ? ['match3.title', 'match3.subtitle'] : pageTitles[activeTab];
+  const game = activeTab === 'plugins' && !!plugins?.page;
+  const [title, subtitle] = game ? plugins.page.title : pageTitles[activeTab];
   $('#title').textContent = t(title);
   $('#subtitle').hidden = !subtitle;
   $('#subtitle-copy').textContent = subtitle ? t(subtitle) : '';
@@ -211,10 +207,6 @@ function renderPageHeader() {
   $('.header-actions').hidden = hideUsageStatus;
   $('.page-footer').hidden = hideUsageStatus;
   $('#plugin-import').hidden = activeTab !== 'plugins' || game;
-  $('#match3-actions').hidden = !game;
-  $('#match3-header-total').hidden = !game;
-  $('#match3-dance').hidden = !game;
-  $('.page-header').classList.toggle('match3-header', game);
   $('#changelog-actions').hidden = !history;
   $('#reset-actions').hidden = activeTab !== 'reset-tracker';
   $('#index-state').hidden = hideUsageStatus || !$('#index-state').textContent;
@@ -299,102 +291,6 @@ function updateRange(input) {
   if (input.name === 'volume')
     $('#volume-label').textContent = `${Math.round(Number(input.value) * 100)}%`;
 }
-// 指标卡复用同一数据结构，空值不会被格式化成费用零。
-function metrics(target, items) {
-  const signature = JSON.stringify(items);
-  if (target.dataset.metrics === signature) return;
-  target.dataset.metrics = signature;
-  target.replaceChildren(
-    ...items.map(([label, value, note]) => {
-      const card = node('article', 'metric');
-      card.append(
-        node('div', 'metric-label', label),
-        node('div', 'metric-value', value),
-        node('div', 'metric-note', note),
-      );
-      return card;
-    }),
-  );
-}
-// 简洁柱图提供每日用量提示，可在无图形库的离线安装包中使用。
-function chart(target, daily, limit = 30) {
-  const entries = Object.entries(daily || {})
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-limit),
-    max = Math.max(1, ...entries.map(([, v]) => v));
-  const signature = JSON.stringify(entries);
-  if (target.dataset.chart === signature) return;
-  target.dataset.chart = signature;
-  target.replaceChildren();
-  if (!entries.length) {
-    target.append(node('p', 'empty', t('dashboard.no-local-usage-records')));
-    return;
-  }
-  for (const [day, value] of entries) {
-    const column = node('div', 'chart-col'),
-      bar = node('div', 'chart-bar');
-    bar.style.height = `${Math.max(2, (value / max) * 105)}px`;
-    chartHint(bar, `${day}\n${compact(value)} ${t('ui.tokens')}`);
-    column.append(bar, node('span', 'chart-label', entries.length > 15 ? day.slice(8) : day.slice(5)));
-    target.append(column);
-  }
-}
-// 账户与图表共用即时提示，键盘聚焦也能查看，不依赖系统 title 延迟。
-function chartHint(element, text, key) {
-  element.tabIndex = 0;
-  element.dataset.tooltip = text;
-  if (key) element.dataset.tooltipKey = key;
-  element.setAttribute('aria-label', text.replaceAll('\n', ' · '));
-  // 鼠标和键盘都结束查看时才收起，旧节点的离开事件不能关闭新的提示。
-  const hide = (event) => {
-    const otherState = event.type === 'blur' ? ':hover' : ':focus-visible';
-    if (tooltipTarget === element && !element.matches(otherState)) hideChartTooltip();
-  };
-  element.addEventListener('pointerenter', () => showTooltip(element));
-  // 滚动或调整窗口后继续移动鼠标，也能重新显示当前元素的提示。
-  element.addEventListener('pointermove', () => {
-    if (tooltipTarget !== element) showTooltip(element);
-  });
-  element.addEventListener('focus', () => showTooltip(element));
-  element.addEventListener('pointerleave', hide);
-  element.addEventListener('blur', hide);
-}
-// 固定提示避开视口边界，并将无障碍描述绑定到当前悬停或聚焦的元素。
-function showTooltip(element, rect = element.getBoundingClientRect()) {
-  const tooltip = $('#chart-tooltip');
-  // 同一徽标随列表移动时只更新位置，明细变化时才更新无障碍描述的内容。
-  if (tooltipTarget !== element) {
-    tooltipTarget?.removeAttribute('aria-describedby');
-    tooltipTarget = element;
-    element.setAttribute('aria-describedby', tooltip.id);
-  }
-  if (tooltip.textContent !== element.dataset.tooltip) tooltip.textContent = element.dataset.tooltip;
-  tooltip.hidden = false;
-  // 滚动时复用已测的徽标位置，先读完提示尺寸再写坐标，避免左右定位之间再次触发布局。
-  const width = tooltip.offsetWidth, height = tooltip.offsetHeight;
-  const top = rect.top > height + 16 ? rect.top - height - 8 : rect.bottom + 8;
-  tooltip.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, rect.x + (rect.width - width) / 2))}px`;
-  tooltip.style.top = `${Math.max(8, Math.min(window.innerHeight - height - 8, top))}px`;
-}
-// 收起详情时同时解除触发元素的无障碍关联。
-function hideChartTooltip() {
-  $('#chart-tooltip').hidden = true;
-  tooltipTarget?.removeAttribute('aria-describedby');
-  tooltipTarget = null;
-}
-// 布局变化后，仍在悬停或聚焦的可见重置卡继续显示详情，离开可视区时收起。
-function syncAccountTooltip(badge) {
-  if (badge?.matches('.reset-credits:is(:hover, :focus)')) {
-    const rect = badge.getBoundingClientRect();
-    const clip = $('#content-scroll').getBoundingClientRect();
-    if (rect.bottom > clip.top && rect.top < clip.bottom &&
-        rect.right > clip.left && rect.left < clip.right) {
-      showTooltip(badge, rect);
-      return;
-    }
-  }
-  hideChartTooltip();
-}
 // 累计卡固定使用本机账本，热力图和折线图使用用户明确选中的来源。
 function renderActivity() {
   const target = $('#usage-chart');
@@ -447,227 +343,6 @@ function renderActivity() {
   });
   summary.textContent = [yearly, view.note].filter(Boolean).join(' · ');
   $('.activity-legend').hidden = activityMode !== 'heatmap';
-}
-// 保留原报表及更新时间，额外展示可独立恢复的中转站观测和本轮估算状态。
-function apiUsageCard(source) {
-  const reading = source.reading;
-  const block = node('section', 'account-api-summary');
-  const label = [apiUsageLabel(source), reading?.period ? t('api-usage.period', { 0: reading.period }) : ''].filter(Boolean).join(' · ');
-  block.append(node('h3', '', label));
-  const estimate = apiUsageEstimateDisplay(source);
-  if (estimate) {
-    const values = node('dl', 'account-api-metrics');
-    for (const { name, value } of estimate.rows) {
-      const row = node('div', '');
-      row.append(node('dt', '', name), node('dd', '', value));
-      values.append(row);
-    }
-    block.append(values, node('p', 'hint', estimate.note));
-  }
-  if (reading) {
-    const values = node('dl', 'account-api-metrics');
-    for (const item of reading.metrics) {
-      if (estimate && source.relay.balance?.kind === item.kind && source.relay.balance?.scope === item.scope && !item.window) continue;
-      if (estimate?.providerToday && item.kind === 'cost' && item.window === 'today' && item.basis === 'actual-cost') continue;
-      const metric = apiMetricLabel(item);
-      const row = node('div', '');
-      row.append(node('dt', '', metric.name), node('dd', '', item.kind === 'tokens' ? compact(item.value) : metric.value));
-      values.append(row);
-    }
-    // 查询时间与重置时间跟随账本时区，缓存额外写明日期，报表月份仍由来源决定。
-    const time = (source.error || source.stale ? readingDate : readingClock)(reportingZone()).format(reading.capturedAt);
-    const updated = t('dashboard.updated-at', { 0: time });
-    const details = [source.error || source.stale ? t('api-usage.cached') : '', updated,
-      reading.resetsAt ? resetText(reading.resetsAt) : ''].filter(Boolean);
-    if (values.childElementCount) block.append(values);
-    block.append(node('p', 'hint', details.join(' · ')));
-    if (reading.reached) block.append(node('p', 'hint account-api-warning', t('api-usage.reached')));
-    if (reading.partial) block.append(node('p', 'hint account-api-warning', t('api-usage.partial')));
-  }
-  if (source.error) block.append(node('p', 'hint account-api-warning', t(`api-usage.error-${source.error}`)));
-  else if (source.loading || !reading) block.append(node('p', 'hint', t(source.loading ? 'api-usage.loading' : 'api-usage.pending')));
-  return block;
-}
-
-// 每个实例单独显示实时性和错误，共用账户时标明共享而不合计百分比。
-function accountCard(instance) {
-  const card = node('article', 'account'),
-    header = node('div', 'account-head'),
-    badges = node('div', 'account-badges'),
-    plan = instance.account?.planType || instance.quota?.buckets[0]?.plan || null;
-  // 重置卡与套餐并排放在卡片右上角，详情只在悬停或键盘聚焦时展开。
-  const credits = instance.quota?.resetCredits;
-  if (credits) {
-    const badge = node('span', 'reset-credits', t('dashboard.reset-credits', { 0: credits.count }));
-    chartHint(badge, resetCreditText(credits, instance.stale), instance.id);
-    badges.append(badge);
-  }
-  const api = apiUsageFor(instance);
-  const provider = !instance.account && !plan && (instance.quotaUnavailable || api);
-  badges.append(node('span', 'plan', provider ? t('api-usage.provider') : planLabel(instance.account?.type === 'apiKey' ? 'apiKey' : plan)));
-  header.append(
-    node('div', 'account-name', instanceLabel(instance, state.settings)),
-    badges,
-  );
-  // 今日用量按当前实例统计，放到运行信息旁，避免在额度下方重复占用一整行。
-  const meta = node('div', 'account-meta');
-  meta.append(
-    node(
-      'span',
-      instance.running ? 'online' : '',
-      instance.running ? t('dashboard.running-processes', { 0: instance.pids.length }) : t('dashboard.stopped'),
-    ),
-    node('span', '', `· ${originLabel(instance.origin)}`),
-    node(
-      'span',
-      'account-usage',
-      state.today
-        ? t('dashboard.tokens-today', { 0: compact(state.today.homes[instance.id]) })
-        : t('dashboard.calculating-today-s-usage'),
-    ),
-  );
-  card.append(header, meta);
-  const duplicate = state.instances.find(
-    (i) => i.id !== instance.id && instance.identity && i.identity === instance.identity,
-  );
-  if (duplicate)
-    card.append(
-      node(
-        'div',
-        'account-note',
-        t('dashboard.shares-account-quota-with-local-usage-is', { 0: instanceLabel(duplicate, state.settings) }),
-      ),
-    );
-  if (instance.quota?.buckets.length) {
-    for (const bucket of instance.quota.buckets) {
-      if (instance.quota.buckets.length > 1) card.append(node('span', 'muted', bucket.name));
-      for (const window of quotaAvailableWindows(bucket.windows)) {
-        const row = node(
-            'div',
-            `quota-row ${instance.stale ? 'stale' : ''} ${window.remaining <= 20 ? 'critical' : window.remaining <= 50 ? 'warning' : ''}`,
-          ),
-          top = node('div', 'quota-top'),
-          track = node('div', 'track'),
-          fill = node('div', 'fill');
-        if (window.isBlockedByWeeklyLimit) row.title = t('dashboard.weekly-quota-is-exhausted-the-5-hour');
-        top.append(
-          node('span', '', windowLabel(window.minutes)),
-          node(
-            'span',
-            'quota-value',
-            t('dashboard.left', { 0: window.remaining > 0 && window.remaining < 1 ? t('dashboard.less-than-1') : window.remaining.toFixed(0) }),
-          ),
-        );
-        fill.style.width = `${window.remaining}%`;
-        track.append(fill);
-        row.append(top, track, node('div', 'quota-reset', resetText(window.resetsAt)));
-        card.append(row);
-      }
-    }
-    if (instance.quota.allowed === false)
-      card.append(node('div', 'account-note error-note', t('dashboard.the-service-reports-that-standard-quota-is')));
-  } else if (!api) {
-    // 额度接口未开放时使用普通说明，连接错误另由实际诊断展示。
-    const note = instance.quotaUnavailable ? t('api-usage.configure-hint')
-      : instance.loading ? t('dashboard.fetching-official-quota') : t('dashboard.no-quota-data-yet');
-    card.append(node('div', 'account-note', note));
-  }
-  if (api) card.append(apiUsageCard(api));
-  // 尚无订阅读数时，已配置的独立 API 来源有自己的连接状态。保留实际的 CLI 错误和过期提示。
-  if (instance.error || (instance.stale && !instance.quotaUnavailable && (instance.quota || !api)))
-    card.append(
-      node(
-        'div',
-        'account-note error-note',
-        diagnosticText(instance.error) || (instance.quota ? t('dashboard.last-reading-expired-refresh-pending') : t('dashboard.disconnected')),
-      ),
-    );
-  const foot = node('div', 'account-footer'), actions = node('div', 'account-actions'),
-    focus = node('button', '', instance.running ? t('dashboard.find-window') : t('dashboard.view-ledger'));
-  focus.dataset.accountAction = 'focus';
-  focus.addEventListener('click', () => {
-    if (instance.running) void call('focus', instance.id);
-    else {
-      resetFilters(instance.id);
-      switchTab('usage');
-    }
-  });
-  const quotaStatus = instance.quota
-    ? t('dashboard.updated-at', { 0: readingClock(reportingZone()).format(instance.quota.capturedAt) })
-    : instance.quotaUnavailable || api ? '' : t('dashboard.waiting-to-connect');
-  actions.append(focus);
-  // 使用环境变量或站点自行认证时，Codex 可能没有账号对象，这些实例也能从总览直接配置。
-  if (instance.account?.type === 'apiKey' || instance.quotaUnavailable || instance.apiUsage) {
-    const configure = node('button', '', t('api-usage.configure'));
-    configure.dataset.accountAction = 'api-usage';
-    configure.addEventListener('click', () => void apiUsageEditor.open(instance.id, instanceLabel(instance, state.settings)));
-    actions.append(configure);
-  }
-  foot.append(
-    node(
-      'span',
-      '',
-      instance.loading
-        ? t('dashboard.refreshing')
-        : `${instance.taskState === 'working' ? t('dashboard.working') : ''}${quotaStatus}`,
-    ),
-    actions,
-  );
-  card.append(foot);
-  return card;
-}
-// 更新读数时保留重置卡的真实节点，原生指针与键盘焦点不会随正文替换而丢失。
-function updateAccountCard(current, next) {
-  const header = current.firstElementChild, nextHeader = next.firstElementChild;
-  const badge = header.querySelector('.reset-credits'), nextBadge = nextHeader.querySelector('.reset-credits');
-  const focused = current.querySelector('[data-account-action]:focus')?.dataset.accountAction;
-  if (badge && nextBadge) {
-    for (const selector of ['.account-name', '.plan', '.reset-credits']) {
-      const before = header.querySelector(selector), after = nextHeader.querySelector(selector);
-      if (before.textContent !== after.textContent) before.textContent = after.textContent;
-    }
-    badge.dataset.tooltip = nextBadge.dataset.tooltip;
-    badge.setAttribute('aria-label', nextBadge.getAttribute('aria-label'));
-    for (const child of [...current.children].slice(1)) child.remove();
-    current.append(...[...next.children].slice(1));
-  } else current.replaceChildren(...next.children);
-  if (focused) current.querySelector(`[data-account-action="${focused}"]`)?.focus({ preventScroll: true });
-}
-// 按账号复用未变化的卡片；窗口移动不重建 DOM，保留悬停、焦点和进度条动画。
-function renderAccounts(instances) {
-  const target = $('#accounts');
-  const peers = instances.map((i) => [i.id, i.identity, instanceLabel(i, state.settings)]);
-  const hintKey = tooltipTarget?.dataset.tooltipKey;
-  const hintFocused = hintKey && document.activeElement === tooltipTarget;
-  for (const [id, entry] of accountCards) if (!instances.some((i) => i.id === id)) {
-    entry.card.remove();
-    accountCards.delete(id);
-  }
-  if (instances.length) target.querySelector('.empty')?.remove();
-  for (const [index, instance] of instances.entries()) {
-    // 倒计时和重置卡到期可独立变化，不能被数据复用冻结。
-    const clocks = (instance.quota?.buckets || []).flatMap((b) => b.windows.map((w) =>
-      w.resetsAt ? Math.max(0, Math.ceil((w.resetsAt - Date.now()) / 60000)) : null));
-    const expired = instance.quota?.resetCredits?.details?.map((c) => !!c.expiresAt && c.expiresAt <= Date.now());
-    const key = JSON.stringify([instance, peers, state.today?.homes[instance.id], !!state.today,
-      reportingZone(), clocks, expired]);
-    let entry = accountCards.get(instance.id);
-    if (entry?.key !== key) {
-      const card = accountCard(instance);
-      if (entry) updateAccountCard(entry.card, card);
-      entry = { key, card: entry?.card || card };
-      accountCards.set(instance.id, entry);
-    }
-    if (target.children[index] !== entry.card) target.insertBefore(entry.card, target.children[index] || null);
-  }
-  if (!instances.length && !target.children.length)
-    target.append(node('div', 'panel empty', t('dashboard.no-data-folders-found-add-one-manually')));
-  // 刷新后按实例找回徽标，以当前悬停和焦点决定详情是否继续显示。
-  if (hintKey) {
-    const badge = accountCards.get(hintKey)?.card.querySelector('.reset-credits');
-    if (hintFocused && badge && document.activeElement !== badge) badge.focus({ preventScroll: true });
-    syncAccountTooltip(badge);
-  }
 }
 // 概览仅按索引已完成的实际数据展示，并持续报告首次扫描进度。
 function renderOverview() {
@@ -759,7 +434,7 @@ function receive(next, refreshInstances = false) {
   state = { ...state, ...next };
   // 后台推送的总音量和静音也立即应用到正在运行的游戏。
   if (state.settings.soundEnabled !== previousSettings?.soundEnabled || state.settings.volume !== previousSettings?.volume)
-    plugins?.updateGameSound();
+    plugins?.updatePageSound();
   if (systemChanged) updateSystemZone();
   if (draft && (refreshInstances || instancesChanged)) renderInstanceSettings();
   applySnowSettings(state.settings);
@@ -856,7 +531,7 @@ function resetFilters(home = '') {
   filter = home ? { home } : {};
   activityView.account = '';
   activityView.home = undefined;
-  threadPage = 1;
+  setThreadPage();
   activityYear = undefined;
   updateFilterButton();
 }
@@ -871,7 +546,7 @@ function switchLedgerAccount() {
     delete filter.home;
     updateFilterButton();
   }
-  threadPage = 1;
+  setThreadPage();
   activityYear = undefined;
   void loadReport();
 }
@@ -947,143 +622,6 @@ async function loadReport() {
       else if (activeTab === 'usage') renderActivity();
     }
   }
-}
-// 子树合计只计算显式父子关系，并通过 visited 防止损坏关系形成循环。
-function subtree(thread, children) {
-  const visited = new Set(), pending = [thread];
-  let total = 0;
-  // 显式栈同时覆盖很深的派生链与循环关系，避免会话多时耗尽调用栈。
-  while (pending.length) {
-    const current = pending.pop(), id = `${current.home}:${current.thread}`;
-    if (visited.has(id)) continue;
-    visited.add(id);
-    total += current.tokens;
-    for (const child of children.get(id) || []) pending.push(child);
-  }
-  return total;
-}
-// 总量、输入、输出、缓存、推理和估价均使用同一次本机账本查询。
-function renderLedgerMetrics(data, failed) {
-  const dash = '—';
-  const note = failed ? t('monitor.couldn-t-refresh-the-local-ledger')
-    : data ? t('activity.local') : t('dashboard.reading-local-records');
-  metrics($('#usage-metrics'), [
-    [t('activity.tokens'), data ? compact(data.total) : dash, note],
-    [t('dashboard.input-tokens'), data ? compact(data.input) : dash,
-      data ? t('activity.output', { output: compact(data.output) }) : dash],
-    [t('dashboard.cache-hit-rate'), data?.input ? Math.round(data.cached / data.input * 100) + '%' : dash,
-      data ? t('activity.details', { cached: compact(data.cached), reasoning: compact(data.reasoning) }) : dash],
-    [t('dashboard.estimated-api-cost'), data?.total ? money(data.cost) : dash, data ? pricingCoverage(data) : dash],
-  ]);
-  const cards = $('#usage-metrics').children;
-  for (const card of cards) card.title = t('activity.local');
-  if (data) cards[1].title += ' · ' + t('dashboard.requests-incremental-records', { 0: data.requests.toLocaleString(locale) });
-}
-
-// 账本模型分布和会话明细来自同一次本机查询。
-function renderReport() {
-  if (!report) return;
-  renderPricingDetails();
-  renderActivity();
-  const models = $('#model-bars');
-  models.replaceChildren();
-  for (const [model, count] of Object.entries(report.models)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8)) {
-    const row = node('div', 'model-row'),
-      labels = node('div'),
-      track = node('div', 'track'),
-      fill = node('div', 'fill');
-    labels.append(node('span', '', modelLabel(model)), node('span', '', compact(count)));
-    fill.style.width = `${(count / Math.max(report.total, 1)) * 100}%`;
-    track.append(fill);
-    row.append(labels, track);
-    models.append(row);
-  }
-  renderThreads();
-}
-// 缺价明细沿用账本筛选和紧凑用量格式，保留完整模型名和用量日期。
-function renderPricingDetails() {
-  const descriptions = {
-    'auto-review': t('dashboard.no-api-price-for-auto-review'),
-    'missing-model': t('dashboard.model-missing-from-the-log'),
-    'missing-price': t('dashboard.no-model-price'),
-    'price-period': t('dashboard.no-price-for-this-date'),
-    'tier-price': t('dashboard.no-price-for-this-speed-tier'),
-  };
-  const rows = document.createDocumentFragment();
-  for (const entry of report.unpriced) {
-    const row = node('tr');
-    const model = node('td', '', modelLabel(entry.model));
-    model.title = model.textContent;
-    row.append(
-      model,
-      node('td', '', descriptions[entry.reason]),
-      node('td', 'numeric', compact(entry.tokens)),
-      node('td', '', entry.firstDay === entry.lastDay ? entry.firstDay : t('dashboard.to', { 0: entry.firstDay, 1: entry.lastDay })),
-    );
-    rows.append(row);
-  }
-  $('#pricing-rows').replaceChildren(rows);
-}
-// 搜索只展示项目名与会话标识，账本从不存储提示词或模型回答。
-function renderThreads() {
-  // 每份报告建立一次父子索引，分页和搜索不再为每个子节点扫描完整会话列表。
-  if (indexedReport !== report) {
-    threadChildren = new Map();
-    for (const thread of report.threads) {
-      const key = `${thread.home}:${thread.parent}`;
-      if (!threadChildren.has(key)) threadChildren.set(key, []);
-      threadChildren.get(key).push(thread);
-    }
-    indexedReport = report;
-  }
-  const search = $('#thread-search').value.toLowerCase(),
-    threads = report.threads.filter((t) => `${t.project} ${t.thread}`.toLowerCase().includes(search));
-  const body = $('#thread-rows');
-  body.replaceChildren();
-  const pages = Math.max(1, Math.ceil(threads.length / THREAD_PAGE_SIZE));
-  threadPage = Math.max(1, Math.min(threadPage, pages));
-  const start = (threadPage - 1) * THREAD_PAGE_SIZE;
-  for (const thread of threads.slice(start, start + THREAD_PAGE_SIZE)) {
-    const row = node('tr'),
-      name = node('td', '', `${thread.parent ? '↳ ' : ''}${projectName(thread.project) || t('dashboard.unknown-project')}`);
-    name.title = thread.project;
-    name.append(node('small', 'thread-sub', thread.thread.slice(0, 18)));
-    // 同一会话可能同时有已估算与未估算的请求，金额只代表已覆盖部分。
-    const cost = node('td', '', thread.pricedTokens ? thread.cost.toFixed(4) : t('dashboard.unpriced'));
-    if (thread.pricedTokens > 0 && thread.pricedTokens < thread.tokens)
-      cost.append(node('small', 'thread-sub', t('dashboard.partial-estimate')));
-    row.append(
-      name,
-      node(
-        'td',
-        '',
-        instanceLabel(
-          state.instances.find((i) => i.id === thread.home) || { name: t('dashboard.historical-instance') },
-          state.settings,
-        ),
-      ),
-      node('td', '', usageSourceLabel(thread.source)),
-      node('td', '', compact(thread.tokens)),
-      node('td', '', compact(subtree(thread, threadChildren))),
-      cost,
-      node('td', '', activityDate(reportingZone()).format(thread.lastAt)),
-    );
-    body.append(row);
-  }
-  if (!threads.length) {
-    const row = node('tr');
-    const empty = node('td', 'empty', t('dashboard.no-matching-sessions'));
-    empty.colSpan = 7;
-    row.append(empty);
-    body.append(row);
-  }
-  $('#row-count').textContent =
-    t('dashboard.sessions-per-page', { 0: threads.length, 1: THREAD_PAGE_SIZE, 2: threads.length ? t('dashboard.showing', { 0: start + 1, 1: Math.min(start + THREAD_PAGE_SIZE, threads.length) }) : '' });
-  $('#thread-page').textContent = `${threadPage} / ${pages}`;
-  $('#threads-prev').disabled = threadPage <= 1;
-  $('#threads-next').disabled = threadPage >= pages;
 }
 // 关闭飘雪后保留上次选项，保存前只改变表单可用状态。
 function syncSnowControls(form) {
@@ -1162,80 +700,6 @@ function readDraft() {
   }
   return draft;
 }
-// 所有事件分别选择库中的任意音效，暂时缺失的片段也保留其原编号。
-function renderSoundSettings() {
-  const box = $('#sound-rows');
-  if (soundLibrary.previewSession && box.contains(soundLibrary.previewSession.button)) soundLibrary.stopPreview();
-  const files = soundLibrary.files, ids = new Set(files.map((file) => file.id));
-  destroySelects(box);
-  box.replaceChildren();
-  for (const [key, labelKey] of Object.entries(names)) {
-    const label = t(labelKey);
-    const row = node('div', 'sound-row'),
-      slider = node('input'),
-      value = node('output', 'sound-value');
-    slider.type = 'range';
-    slider.min = '0';
-    slider.max = '1';
-    slider.step = '.05';
-    slider.value = draft.eventVolumes[key];
-    slider.setAttribute('aria-label', t('dashboard.volume', { 0: label }));
-    value.textContent = `${Math.round(Number(slider.value) * 100)}%`;
-    slider.oninput = () => {
-      draft.eventVolumes[key] = Number(slider.value);
-      value.textContent = `${Math.round(Number(slider.value) * 100)}%`;
-    };
-    updateRange(slider);
-    const selection = node('select'), selectedId = eventAudioId(key, draft);
-    selection.id = `event-audio-${key}`;
-    selection.setAttribute('aria-label', t('dashboard.sound', { 0: label }));
-    for (const file of files) {
-      const option = new Option(file.label, file.id);
-      option.disabled = file.available === false;
-      selection.add(option);
-    }
-    if (!ids.has(selectedId))
-      selection.add(new Option(t('dashboard.imported-clip-missing'), selectedId));
-    selection.value = selectedId;
-    selection.onchange = () => {
-      draft.eventSounds[key] = selection.value;
-      markDirty();
-    };
-    const preview = node('button', '', t('dashboard.preview'));
-    preview.type = 'button';
-    preview.setAttribute('aria-label', t('dashboard.preview-sound', { 0: label }));
-    preview.setAttribute('aria-pressed', 'false');
-    preview.onclick = () => void soundLibrary.preview(preview, key);
-    row.append(node('span', '', label), selection, slider, value, preview);
-    box.append(row);
-  }
-  enhanceSelects(box);
-}
-
-// 检查结果同时用于首次进入和离线修复完成后的界面反馈。
-function showAudioStatus(status) {
-  $('#audio-library-status').textContent = status.complete
-    ? t('dashboard.all-clips-are-available-offline', { 0: status.bundled ? t('dashboard.built-in-sounds-included') : t('dashboard.local-built-in-sounds-ready'), 1: status.total })
-    : t('dashboard.clips-ready-repair-to-restore-the-missing', { 0: status.installed, 1: status.total });
-}
-
-// 推送和按钮确认共用一次设备重建，试听结束后重新检查原声解码是否可用。
-function receiveAudioRepair(status) {
-  if (status?.repairId && audioRepair?.id >= status.repairId) return audioRepair.ready;
-  soundLibrary.stopPreview();
-  soundLibrary.editor.stopPreview();
-  const ready = sound.recheckLibrary();
-  audioRepair = { id: status?.repairId, ready };
-  if (status) showAudioStatus(status);
-  return ready;
-}
-
-// 首次或重新打开声音页时核对磁盘上的原声。
-async function refreshAudioStatus() {
-  try {
-    showAudioStatus(await call('audio-status'));
-  } catch { $('#audio-library-status').textContent = t('dashboard.couldn-t-read-the-built-in-sound'); }
-}
 // 别名和显示隐藏仅属于龙娘，不改变 Cockpit 的实例注册表。
 async function addHome() {
   const home = await call('add-home');
@@ -1249,80 +713,6 @@ async function addHome() {
   receive(await call('snapshot'), true);
 }
 
-// 只刷新实例名单和别名，保留其它设置项的表单输入。
-function renderInstanceSettings() {
-  const visible = state.instances.filter(i => !draft.hiddenHomes.includes(i.home));
-  updateSelect(
-    '#selected-home',
-    visible.map((i) => [i.home, instanceLabel(i, state.settings)]),
-    state.nativeDesktop ? t('ui.follow-the-active-instance') : t('dashboard.select-instance-automatically'),
-  );
-  // 统一管理入口也覆盖尚未识别登录方式的实例，避免根据账户状态限制手动配置。
-  $('#settings-api-instance').disabled = visible.length === 0;
-  updateSelect('#settings-api-instance', visible.map((i) => [i.id, instanceLabel(i, state.settings)]), t('select.select-an-option'));
-  $('#settings-api-configure').disabled = !$('#settings-api-instance').value;
-  const box = $('#instance-settings');
-  box.replaceChildren();
-  for (const i of visible) {
-    const row = node('div', 'instance-setting'),
-      label = node('div', '', instanceLabel(i, state.settings)),
-      input = node('input'),
-      hide = node('button', '', t('dashboard.hide'));
-    label.append(node('small', '', i.home));
-    input.value = draft.aliases[i.home] || '';
-    input.placeholder = t('dashboard.custom-alias');
-    input.setAttribute('aria-label', t('dashboard.alias-for', { 0: instanceLabel(i, state.settings) }));
-    input.oninput = () => {
-      draft.aliases[i.home] = input.value;
-      markDirty();
-    };
-    hide.type = 'button';
-    hide.onclick = () => {
-      draft.hiddenHomes = [...new Set([...draft.hiddenHomes, i.home])];
-      renderInstanceSettings();
-      markDirty();
-    };
-    row.append(label, input, hide);
-    box.append(row);
-  }
-  if (draft.hiddenHomes.length) {
-    const reset = node('button', '', t('dashboard.restore-hidden-instances'));
-    reset.type = 'button';
-    reset.onclick = () => {
-      draft.hiddenHomes = [];
-      renderInstanceSettings();
-      markDirty();
-      toast(t('dashboard.hidden-instances-will-appear-after-saving'));
-    };
-    // 恢复操作与标题里的「添加目录」共用偏好设置的操作列。
-    const actions = node('div', 'setting-control');
-    actions.append(reset);
-    box.append(actions);
-  }
-}
-// 价格只按明确填写的模型匹配，不将未知内部模型猜成其他公开模型。
-function renderPrices() {
-  const box = $('#price-list');
-  box.replaceChildren();
-  for (const [model, p] of Object.entries(draft.prices)) {
-    const row = node('div', 'price-item'),
-      remove = node('button', '', t('dashboard.remove'));
-    remove.type = 'button';
-    remove.onclick = () => {
-      delete draft.prices[model];
-      markDirty();
-      renderPrices();
-    };
-    // 价格列表的操作与上方提交按钮从同一列开始。
-    const actions = node('div', 'setting-control');
-    actions.append(remove);
-    row.append(
-      node('span', '', t('dashboard.input-cache-output', { 0: model, 1: p.input, 2: p.cached, 3: p.output })),
-      actions,
-    );
-    box.append(row);
-  }
-}
 // 为普通按钮安装统一错误边界，避免 Promise 失败形成未处理异常。
 function action(id, callback) {
   $(id).addEventListener('click', () =>
@@ -1422,7 +812,7 @@ async function start() {
       plugins.changed(id);
     }
   };
-  bridge.onPlugins(({ openId, match3Session }) => openId ? void openPlugins() : plugins.changed(null, match3Session));
+  bridge.onPlugins(({ openId, sessions }) => openId ? void openPlugins() : plugins.changed(null, sessions));
   void openPlugins();
   changelog = new ChangelogView($('#changelog'), state.appVersion, bridge.command);
   resetTracker = new ResetTrackerView($('#reset-tracker'), call, reportingZone(), state.resetReminders);
@@ -1495,7 +885,7 @@ async function start() {
       return;
     }
     filter = next;
-    threadPage = 1;
+    setThreadPage();
     activityYear = Number(($('#filter-from').value || $('#filter-to').value).slice(0, 4)) || undefined;
     updateFilterButton();
     await loadReport();
@@ -1512,12 +902,12 @@ async function start() {
       await call('export-' + format, report.filter);
   });
   $('#thread-search').addEventListener('input', () => {
-    threadPage = 1;
+    setThreadPage();
     if (report) renderThreads();
   });
   for (const [id, delta] of [['#threads-prev', -1], ['#threads-next', 1]])
     action(id, () => {
-      threadPage += delta;
+      setThreadPage(delta);
       renderThreads();
       $('.records-panel').scrollIntoView({ block: 'start' });
     });

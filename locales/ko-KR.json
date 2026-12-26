@@ -1,6 +1,18 @@
 {
   "name": "한국어",
   "messages": {
+    "plugins.panel": "패널",
+    "panel.start": "시작",
+    "panel.pause": "일시 정지",
+    "panel.resume": "계속",
+    "panel.reset": "초기화",
+    "panel.completed": "{count}회 완료",
+    "panel.finished": "{label} 시간 종료",
+    "panel.placeholder": "할 일 입력",
+    "panel.add": "추가",
+    "panel.remove": "삭제",
+    "panel.full": "목록에 최대 100개까지 저장할 수 있습니다",
+    "panel.warning": "설정 이름을 확인하세요",
     "match3.title": "용소녀 매치 3",
     "match3.subtitle": "용소녀의 보물 · 매치 3",
     "match3.score": "총점",

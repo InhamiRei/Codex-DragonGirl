@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "id": "example.focus",
+  "version": "1.0.0",
+  "author": "Codex DragonGirl",
+  "name": { "zh-CN": "专注清单", "en-US": "Focus list" },
+  "description": { "zh-CN": "列出今天的任务，完成一轮专注后手动打卡。", "en-US": "Plan today's tasks and log each focus session." },
+  "settings": {
+    "minutes": { "type": "number", "label": { "zh-CN": "专注分钟数", "en-US": "Focus minutes" }, "min": 1, "max": 120, "default": 25 },
+    "goal": { "type": "number", "label": { "zh-CN": "每日目标", "en-US": "Daily goal" }, "min": 1, "max": 20, "default": 4 }
+  }
+}

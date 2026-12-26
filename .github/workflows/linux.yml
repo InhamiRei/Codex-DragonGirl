@@ -25,10 +25,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth xdotool x11-utils desktop-file-utils openbox libglib2.0-bin libgtk-3-0t64 libnss3 libgbm1 libasound2t64
           npm ci
+      - name: 读取固定版本的升级夹具
+        uses: actions/checkout@v4
+        with:
+          ref: 72356f5700d0e6b0de96fc41a9eb1b7caad197d8
+          path: .artifacts/refactor/v1.10.5
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            assets/plugins
+            locales
+            examples/plugins
+      - name: 验证旧设置、账本、社区包、打卡和棋局跨版本保留
+        run: npm run test:upgrade
       - name: 检查语法与统计
         run: |
           npm run check
-          node scripts/fetch-reference-audio.mjs
+          node scripts/tools/fetch-reference-audio.mjs
           npm test
       - name: 验证 X11 桌面互动与用量
         run: xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec npm run test:linux'
@@ -42,7 +55,7 @@ jobs:
         timeout-minutes: 4
         run: |
           sudo apt-get install -y ./output/*-Linux-x64.deb
-          xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec timeout --kill-after=5s 150s node scripts/linux-startup-smoke.mjs "/opt/Codex DragonGirl/dragongirl"'
+          xvfb-run -a -s '-screen 0 1440x900x24 -dpi 96' dbus-run-session -- sh -c 'openbox & exec timeout --kill-after=5s 150s node scripts/smoke/linux-startup-smoke.mjs "/opt/Codex DragonGirl/dragongirl"'
       - uses: actions/upload-artifact@v4
         with:
           name: Linux-x64

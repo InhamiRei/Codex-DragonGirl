@@ -1,6 +1,18 @@
 {
   "name": "简体中文",
   "messages": {
+    "plugins.panel": "面板",
+    "panel.start": "开始",
+    "panel.pause": "暂停",
+    "panel.resume": "继续",
+    "panel.reset": "重置",
+    "panel.completed": "已完成 {count} 轮",
+    "panel.finished": "{label} 时间到",
+    "panel.placeholder": "添加待办事项",
+    "panel.add": "添加",
+    "panel.remove": "删除",
+    "panel.full": "清单最多保存 100 项",
+    "panel.warning": "请核对设置名称",
     "match3.title": "龙娘消消乐",
     "match3.subtitle": "龙娘的宝藏 · 休闲闯关",
     "match3.score": "累计得分",

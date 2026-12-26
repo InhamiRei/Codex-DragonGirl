@@ -1,6 +1,18 @@
 {
   "name": "繁體中文（中國香港）",
   "messages": {
+    "plugins.panel": "面板",
+    "panel.start": "開始",
+    "panel.pause": "暫停",
+    "panel.resume": "繼續",
+    "panel.reset": "重設",
+    "panel.completed": "已完成 {count} 輪",
+    "panel.finished": "{label} 時間到",
+    "panel.placeholder": "新增待辦事項",
+    "panel.add": "新增",
+    "panel.remove": "刪除",
+    "panel.full": "清單最多儲存 100 項",
+    "panel.warning": "請核對設定名稱",
     "match3.title": "龍娘消消樂",
     "match3.subtitle": "龍娘的寶藏 · 休閒闖關",
     "match3.score": "累計得分",

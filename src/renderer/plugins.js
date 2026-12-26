@@ -1,9 +1,14 @@
+import { PluginPanel, previewPanel, simulateRecords, previewMetrics } from './plugin-panel.js';
 import { dayKey } from '../shared/time.js';
 import { t, locale } from '../shared/i18n.js';
-import { MATCH3_ID, pluginText, pluginMessage, parameter } from '../shared/plugins.js';
+import { pluginText, pluginMessage } from '../shared/plugins.js';
 import { BUBBLE_FRAME, BUBBLE_SIZE } from '../shared/geometry.js';
 import { drawBubbleOutline } from './bubble-outline.js';
-import { Match3View } from './match3.js';
+import { match3Page } from '../../plugins/match3/renderer/entry.js';
+
+// 只挂载应用静态注册的模板，社区插件走受控面板。
+const officialPages = new Map([[match3Page.id, match3Page]]);
+for (const page of officialPages.values()) page.mount();
 
 // 所有第三方名称、选项和提示都写到纯文本节点。
 function el(tag, cls = '', text) {
@@ -111,27 +116,28 @@ export class PluginsView {
     this.sound = sound;
     this.settings = settings;
     this.generation = 0;
-    this.gameSession = null;
-    this.gamePane = document.getElementById('match3');
-    this.gameBack = document.getElementById('match3-back');
-    // 棋盘自行反馈错误，迟到的存档响应不会在其他页面弹出提示。
-    this.match3Command = (action, params) => command('plugins', { ...params, action, id: MATCH3_ID });
-    // 返回时恢复游戏卡片的键盘焦点。
-    this.gameBack.onclick = async () => {
-      this.showGame(null);
-      await this.load();
-      this.root.querySelector(`[data-plugin="${MATCH3_ID}"] .plug-play`)?.focus({ preventScroll: true });
-    };
+    this.command = command;
+    this.views = new Map();
+    for (const page of officialPages.values()) {
+      // 返回时恢复原插件卡片的键盘焦点。
+      page.back().onclick = async () => {
+        this.showPage(null);
+        await this.load();
+        this.root.querySelector('[data-plugin="' + page.id + '"] .plug-play')?.focus({ preventScroll: true });
+      };
+    }
     document.getElementById('plugin-import').onclick = () => this.choose();
   }
 
   // 离开插件页时停止预览和回放，再次进入时读取最新列表。
   activate(active) {
     this.preview?.close();
+    this.panel?.close();
+    this.panel = null;
     this.active = active;
     this.generation++;
     this.editing = this.detailId = this.detailTab = null;
-    this.showGame(null);
+    this.showPage(null);
     if (active) {
       this.root.replaceChildren();
       document.getElementById('content-scroll').scrollTop = 0;
@@ -139,42 +145,52 @@ export class PluginsView {
     }
   }
 
-  // 棋盘属于插件页。切换子视图时回收旧会话，并取消尚未到达的列表刷新。
-  showGame(session) {
-    if (session === this.gameSession) return;
-    this.game?.closeBossCover();
-    this.gameSession = session;
+  // 退出专属页面时丢弃会话，仍可复用其已挂载的控件。
+  showPage(page, session = null) {
+    if (this.page === page && session === this.session) return;
+    this.view?.leave?.();
+    this.view?.setSession(null);
+    this.page?.display(false);
+    this.page = page;
+    this.session = session;
     this.generation++;
     this.root.hidden = !!session;
-    this.gamePane.hidden = !session;
     if (session) {
       this.root.replaceChildren();
-      this.game ??= new Match3View(this.match3Command, this.sound);
+      page.display(true);
+      // 固定插件身份，命令参数不得改变路由。
+      const command = (action, params) => this.command('plugins', { ...params, action, id: page.id });
+      if (!this.views.has(page.id)) this.views.set(page.id, page.create(command, this.sound));
     }
+    this.view = this.views.get(page?.id);
     this.setVisible(this.visible);
     this.renderHeader();
+    page?.back().focus({ preventScroll: true });
     document.getElementById('content-scroll').scrollTop = 0;
-    if (session) this.gameBack.focus({ preventScroll: true });
   }
 
   // 最小化时取消回放，恢复后取回已经结算的棋局。
   setVisible(visible) {
     this.visible = visible;
-    const session = visible ? this.gameSession : null;
-    if (session && this.game?.session !== session) this.updateGameSound();
-    this.game?.setSession(session);
+    if (this.panel) {
+      this.panel.hidden = !visible;
+      this.panel.tick();
+    }
+    const session = visible ? this.session : null;
+    if (session && this.view?.session !== session) this.updatePageSound();
+    this.view?.setSession(session);
   }
 
   // 设置页试听可能用过草稿，棋盘进入或收到更新时只使用已保存的总开关和音量。
-  updateGameSound() {
-    if (!this.visible || !this.gameSession) return;
+  updatePageSound() {
+    if (!this.visible || !this.session) return;
     void this.sound.configure(this.settings());
-    this.sound.warmMatch3();
+    this.page.warm?.(this.sound);
   }
 
   // 与管理页的语言切换同步，打开的棋盘只重绘标签。
   translate() {
-    if (this.gameSession) this.game?.translate();
+    if (this.session) this.view?.translate();
     else if (this.active) this.activate(true);
   }
 
@@ -239,11 +255,13 @@ export class PluginsView {
     drawBubbleOutline(pane, outlinePath, tail, { scale: 1, tailX: BUBBLE_SIZE.width / 2, side: 'above', horizontal: 'center' });
     const { rules, commands = {} } = data.spec;
     const examples = [...rules, ...Object.values(commands)]
-      .flatMap((r) => r.actions)
-      .filter((a) => a.type === 'bubble');
+      .map(entry => entry.actions)
+      .filter(actions => actions.some(a => a.type === 'bubble'));
     const sampleRecords = [];
     // 每轮演示只重新建立文本和按钮，原版外框尺寸保持固定。
-    const display = (action) => {
+    const display = (actions) => {
+      simulateRecords(actions, sampleRecords, data.settings);
+      const action = actions.find(a => a.type === 'bubble');
       bar.replaceChildren();
       message.textContent = '';
       bar.hidden = true;
@@ -251,8 +269,7 @@ export class PluginsView {
       if (!action) return;
       const line = pluginMessage(
         action.text,
-        { count: sampleRecords.length, total: sampleRecords.reduce((sum, amount) => sum + amount, 0),
-          amount: sampleRecords.at(-1) ?? 0, unit: data.manifest.unit ?? '' },
+        { ...previewMetrics(sampleRecords), unit: data.manifest.unit ?? '' },
         Math.random,
         data.settings
       );
@@ -262,11 +279,7 @@ export class PluginsView {
         const c = commands[key];
         const label = pluginText(c.label);
         const control = button(label, () => {
-          const write = c.actions.find((a) => a.type === 'record');
-          if (write) sampleRecords.push(parameter(write.amount ?? 1, data.settings));
-          if (c.actions.some((a) => a.type === 'undo')) sampleRecords.pop();
-          // 正式交互中没有后续气泡的命令会收起当前提醒，预览保持相同表现。
-          display(c.actions.find((a) => a.type === 'bubble'));
+          display(c.actions);
         }, 'plugin-action');
         control.title = label;
         bar.append(control);
@@ -330,8 +343,9 @@ export class PluginsView {
     const cancel = button(t('plugins.cancel'), () => dialog.close());
     controls.append(cancel);
     dialog.append(info, status, controls);
-    let audio;
+    let audio, panel;
     dialog.onclose = () => {
+      panel?.close();
       audio?.pause();
       if (this.preview === dialog) this.preview = null;
       void this.call('discard', { token: data.token }).catch(() => {});
@@ -343,6 +357,12 @@ export class PluginsView {
       await this.validateMedia(data, dialog);
       if (!dialog.open) return;
       status.textContent = t('plugins.previewHint');
+      // 面板预览只读默认设置，关闭后所有试用数据均丢弃。
+      if (data.warnings?.length) dialog.insertBefore(el('p', 'plug-error', t('panel.warning') + ' · ' + data.warnings.join(' · ')), status);
+      if (data.spec.panel) {
+        panel = previewPanel(data);
+        dialog.insertBefore(panel.root, status);
+      }
       const stage = this.example(data);
       const tracks = Object.values(data.assets).filter((url) => /\.(wav|mp3)$/.test(url));
       if (tracks.length) {
@@ -387,11 +407,11 @@ export class PluginsView {
   }
 
   // 菜单默认打开记录页。游戏启停立即使旧视图失效，其他插件的刷新不打断棋局。
-  changed(id, session = this.gameSession) {
+  changed(id, sessions) {
     if (!this.active || this.editing) return;
-    if (this.gameSession) {
-      if (!id && session === this.gameSession) return;
-      this.showGame(null);
+    if (this.session) {
+      if (!id && (!sessions || sessions[this.page.id] === this.session)) return;
+      this.showPage(null);
     }
     if (id && id !== '*') {
       this.detailId = id;
@@ -417,6 +437,8 @@ export class PluginsView {
 
   // 显示来源和当前状态，已安装的项目集中在上方。
   render({ items, warnings }) {
+    this.panel?.close();
+    this.panel = null;
     this.root.replaceChildren();
     // 模板和两份制作指南直接随包提供，离线也能复制。
     const kit = button(
@@ -493,11 +515,12 @@ export class PluginsView {
     };
     const enable = el('label', 'plug-enable');
     enable.append(el('span', '', t('plugins.enable')), enabled);
-    const match3 = item.official && id === MATCH3_ID ? item.match3 : null;
-    const entry = match3
-      ? button(t(match3.saved ? 'match3.continue' : 'match3.start'), () => this.showGame(match3.session), 'primary plug-play')
+    const page = item.official && officialPages.get(id);
+    const action = page && page.entry(item);
+    const entry = action
+      ? button(t(action.label), () => this.showPage(page, action.session), 'primary plug-play')
       : button(t('plugins.detail'), () => this.detail(item), 'plug-detail');
-    if (match3) entry.disabled = !match3.session;
+    if (action) entry.disabled = !action.session;
     actions.append(
       enable,
       entry,
@@ -510,8 +533,16 @@ export class PluginsView {
   async detail(item, tab = null) {
     const id = item.manifest.id;
     const generation = ++this.generation;
-    const selected = item.records && tab !== 'settings' ? 'stats' : 'settings';
+    const pages = [...(item.panel ? ['panel'] : []), ...(item.records ? ['stats'] : []), 'settings'];
+    const selected = pages.includes(tab) ? tab : pages[0];
     const changed = this.detailId !== id || this.detailTab !== selected;
+    // 同一页的倒计时或统计推送只更新数值，保留输入框与滚动位置。
+    if (!changed && selected === 'panel' && this.panel?.item.panel.token === item.panel.token) {
+      this.panel.update(item);
+      return;
+    }
+    this.panel?.close();
+    this.panel = null;
     this.detailId = id;
     this.detailTab = selected;
     this.editing = null;
@@ -524,9 +555,9 @@ export class PluginsView {
     const toolbar = el('div', 'plug-detail-toolbar');
     const tabs = el('nav', 'test-tabs plug-tabs');
     tabs.setAttribute('aria-label', t('plugins.detail'));
-    for (const key of item.records ? ['stats', 'settings'] : ['settings']) {
+    for (const key of pages) {
       const current = this.detailTab === key;
-      const pick = button(t('plugins.' + key), () => this.detail(item, key), key === 'stats' ? 'plug-stats' : 'plug-config');
+      const pick = button(t('plugins.' + key), () => this.detail(item, key), key === 'panel' ? 'plug-panel-tab' : key === 'stats' ? 'plug-stats' : 'plug-config');
       pick.classList.toggle('selected', current);
       pick.setAttribute('aria-pressed', String(current));
       tabs.append(pick);
@@ -537,7 +568,11 @@ export class PluginsView {
     card.append(this.heading(item), toolbar);
     if (item.changes.length)
       card.append(el('p', 'index-state', t('plugins.adjusted') + ' · ' + item.changes.join('，')));
-    card.append(data ? this.history(data) : this.edit(item));
+    if (selected === 'panel') {
+      this.panel = new PluginPanel(item, (_, request) =>
+        this.call('panel', { ...request, id, token: item.panel.token }));
+      card.append(this.panel.root);
+    } else card.append(data ? this.history(data) : this.edit(item));
     this.root.replaceChildren(nav, card);
     if (changed) document.getElementById('content-scroll').scrollTop = 0;
   }
@@ -783,7 +818,7 @@ export class PluginsView {
       button(t('plugins.removeKeep'), () => remove(true), 'primary plug-keep-data'),
       button(t('plugins.removeDelete'), () => remove(false), 'plug-remove plug-delete-data confirm')
     );
-    const message = item.official && item.manifest.id === MATCH3_ID ? 'match3.remove' : 'plugins.confirm';
+    const message = (item.official && officialPages.get(item.manifest.id)?.removal) || 'plugins.confirm';
     dialog.append(
       el('h2', '', t('plugins.remove')),
       el('p', '', t(message, { name: pluginText(item.manifest.name) })),

@@ -1,4 +1,4 @@
-import { t } from '../shared/i18n.js';
+import { t } from './i18n.js';
 // 片段统一存为无损 PCM WAV，试听与导出使用同一对采样帧边界。
 export function clipFrames(buffer, start, end) {
   const first = Math.max(0, Math.min(buffer.length, Math.round(start * buffer.sampleRate)));

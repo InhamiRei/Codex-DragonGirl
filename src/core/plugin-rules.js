@@ -30,7 +30,8 @@ export function matchesRule(rule, settings, context, stats, random = Math.random
     const { type, op } = condition;
     const value = parameter(condition.value, settings);
     const daily = stats?.day === when.day ? stats.hits : 0;
-    if (type === 'cooldown' && !op) {
+    if (type === 'enabled') results.push(value === true);
+    else if (type === 'cooldown' && !op) {
       if (stats && now - stats.last < value * MINUTE) return false;
     } else if (type === 'daily' && !op) {
       if (daily >= value) return false;

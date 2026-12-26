@@ -13,7 +13,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,18 +22,31 @@ jobs:
           cache: npm
       - name: 安装开发依赖
         run: npm ci
+      - name: 读取固定版本的升级夹具
+        uses: actions/checkout@v4
+        with:
+          ref: 72356f5700d0e6b0de96fc41a9eb1b7caad197d8
+          path: .artifacts/refactor/v1.10.5
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            assets/plugins
+            locales
+            examples/plugins
+      - name: 验证旧设置、账本、社区包、打卡和棋局跨版本保留
+        run: npm run test:upgrade
       - name: 编译窗口桥
         run: npm run build:native
       - name: 检查语法
         run: npm run check
       - name: 准备隔离音效测试缓存
-        run: node scripts/fetch-reference-audio.mjs
+        run: node scripts/tools/fetch-reference-audio.mjs
       - name: 验证统计、交互与真实 Windows 窗口
         run: npm test
       - name: 构建 Windows 便携包与安装版
         run: npm run package:win
       - name: 在临时 Windows 环境验证安装、应用内升级和重启
-        run: node scripts/windows-update-install-smoke.mjs
+        run: node scripts/smoke/windows-update-install-smoke.mjs
       # 桌面功能统一用解压后的便携包验收，包含原先源码阶段的账号测智。
       - name: 验证便携包与桌面功能
         run: npm run verify:windows

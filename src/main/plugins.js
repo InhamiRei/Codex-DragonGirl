@@ -1,3 +1,4 @@
+import { PluginPanels } from './plugin-panels.js';
 import { dayKey, resolveTimeZone } from '../shared/time.js';
 import { randomUUID } from 'node:crypto';
 import { readPluginZip } from '../core/plugin-package.js';
@@ -6,11 +7,9 @@ import { PluginStore } from '../core/plugin-store.js';
 import { matchesRule, quotaChanged, quotaWindows } from '../core/plugin-rules.js';
 import { activeWindow, calendar, PluginClock } from '../core/plugin-clock.js';
 import { isQuiet } from '../core/settings.js';
-import { MATCH3_ID, pluginText, pluginMessage, parameter } from '../shared/plugins.js';
+import { pluginText, pluginMessage, parameter } from '../shared/plugins.js';
 import { t } from '../shared/i18n.js';
-import { Match3Store } from './match3-store.js';
-
-const match3Commands = ['match3-open', 'match3-move', 'match3-restart', 'match3-boss-mode'];
+import { createOfficialHosts } from './official-hosts.js';
 
 // 对外仅使用随机资源地址。ZIP 中的文件名、账号信息和真实路径不会拼进 URL。
 function media(pkg, name) {
@@ -32,6 +31,8 @@ export class PluginManager {
   constructor(host, bundled) {
     this.host = host;
     this.store = new PluginStore(host.monitor.directory, bundled);
+    this.panels = new PluginPanels(this);
+    this.hosts = createOfficialHosts(this.store, host.monitor.directory);
     this.clock = new PluginClock(
       () => this.store.items.values(),
       () => host.monitor.settings,
@@ -47,7 +48,8 @@ export class PluginManager {
     try {
       await this.store.run(async () => {
         await this.store.load();
-        this.syncMatch3();
+        this.syncHosts();
+        await this.panels.sweep('restore');
       });
       if (this.stopping) return;
       this.ready = true;
@@ -73,7 +75,7 @@ export class PluginManager {
   refresh(openId) {
     const win = this.host.window;
     if (win && !win.isDestroyed()) {
-      win.webContents.send('dg:plugins', { openId, match3Session: this.match3?.session ?? null });
+      win.webContents.send('dg:plugins', { openId, sessions: Object.fromEntries(Array.from(this.hosts, ([id, host]) => [id, host.session])) });
     }
     for (const pet of this.pets()) pet.updateMenu();
   }
@@ -88,7 +90,7 @@ export class PluginManager {
       r.actions.some((a) => a.type === 'record')
     );
     // 游戏状态由固定宿主提供，清单中的任何字段都不会生成交互入口。
-    const match3 = this.match3?.item === item ? this.match3 : null;
+    const host = official && this.hosts.get(manifest.id);
     return {
       next: Number.isFinite(next) ? next : null,
       zone: resolveTimeZone(this.host.monitor.settings.timezone),
@@ -98,9 +100,8 @@ export class PluginManager {
       official,
       installed: !!item,
       retained: !item && this.store.retained.has(manifest.id),
-      ...(official && manifest.id === MATCH3_ID && {
-        match3: { session: match3?.session ?? null, saved: match3?.store.hasSave ?? false },
-      }),
+      ...(host && host.describe(item)),
+      ...this.panels.describe(item),
       icon: media(pkg, manifest.icon),
       enabled: state?.enabled,
       settings: state?.settings ?? pkg.defaults,
@@ -175,6 +176,7 @@ export class PluginManager {
     this.preview = pkg;
     return {
       ...this.describe(pkg),
+      warnings: pkg.warnings,
       token: pkg.token,
       assets,
       spec: pkg.spec,
@@ -202,41 +204,9 @@ export class PluginManager {
     if (this.openRequest === id) this.refresh(id);
   }
 
-  // 宿主只绑定官方消消乐的当前安装实例。重新启用会作废旧页面的会话编号。
-  syncMatch3() {
-    const item = this.store.items.get(MATCH3_ID);
-    if (!item?.pkg.official || item.pkg.manifest.id !== MATCH3_ID) {
-      this.match3 = null;
-      return;
-    }
-    if (this.match3?.item !== item) {
-      this.match3 = { item, store: new Match3Store(item.folder, this.host.monitor.directory) };
-    }
-    if (item.state.enabled) this.match3.session ??= randomUUID();
-    else this.match3.session = this.match3.revision = null;
-  }
-
-  // 与启停、卸载共用写入序列。迟到或重复提交的旧棋盘版本只能重新读取棋局。
-  async playMatch3(item, action, value) {
-    const game = this.match3;
-    if (value?.id !== MATCH3_ID || !item?.pkg.official || !item.state.enabled ||
-        game?.item !== item || value.session !== game.session)
-      throw Error(t('match3.unavailable'));
-    // 防老板模式属于当前官方插件的用户配置，开关不修改游戏棋局或版本编号。
-    if (action === 'match3-boss-mode') {
-      if (typeof value.enabled !== 'boolean') throw Error(t('plugins.invalid', { field: 'bossMode' }));
-      await this.store.save(item, { settings: { ...item.state.settings, bossMode: value.enabled } });
-      return { enabled: item.state.settings.bossMode };
-    }
-    const writing = action !== 'match3-open';
-    if (writing && !game.revision) throw Error(t('match3.unavailable'));
-    const refreshed = writing && value.revision !== game.revision;
-    const result = await game.store.command(refreshed ? 'match3-open' : action, { first: value.first, second: value.second });
-    if (!game.revision || (!refreshed && (action === 'match3-restart' || result.rounds?.length))) {
-      game.revision = randomUUID();
-    }
-    return { ...result, revision: game.revision, refreshed,
-      ...(action === 'match3-open' && { bossMode: item.state.settings.bossMode !== false }) };
+  // 只同步随应用注册的交互模块，社区包不能注册命令处理器。
+  syncHosts() {
+    for (const host of this.hosts.values()) host.sync();
   }
 
   // 所有写操作都在队列中按最新状态执行。
@@ -253,7 +223,11 @@ export class PluginManager {
     return this.store.run(async () => {
       const id = value?.id;
       const item = this.store.items.get(id);
-      if (match3Commands.includes(action)) return this.playMatch3(item, action, value);
+      // 先按内置命令表分发，宿主再核验目标和会话，不能由 ZIP 指定处理器。
+      for (const host of this.hosts.values()) {
+        if (host.commands.includes(action)) return host.command(item, action, value);
+      }
+      if (action === 'panel') return this.panels.act(item, value);
       if (item && action === 'history') return this.history(item);
       if (item && ['edit', 'backfill', 'undo', 'delete'].includes(action)) {
         await this.store.record(item, {
@@ -283,18 +257,22 @@ export class PluginManager {
         if (action === 'remove') {
           if (value.keepData !== undefined && typeof value.keepData !== 'boolean')
             throw Error(t('plugins.invalid', { field: 'keepData' }));
+          if (value.keepData) await this.panels.settle(item, Date.now(), 'disable');
           await this.store.remove(item, value.keepData === true);
         }
-        else
+        else {
+          if (action === 'toggle' && value.enabled !== true) await this.panels.settle(item, Date.now(), 'disable');
           await this.store.save(
             item,
             action === 'toggle'
               ? { enabled: value.enabled }
               : { settings: value.settings, notify: value.notify, sound: value.sound, volume: value.volume }
           );
+        }
         this.cancel(item);
       } else throw Error(t('plugins.invalid', { field: action }));
-      this.syncMatch3();
+      this.syncHosts();
+      this.panels.schedule();
       this.clock.schedule();
       this.refresh();
       return this.list();
@@ -450,6 +428,17 @@ export class PluginManager {
     this.performRule(item, rule, pet);
   }
 
+  // 面板到期时沿用桌宠和系统的免打扰偏好，不覆盖正在交互的提醒。
+  timerFinished(item, control) {
+    const prefs = this.host.monitor.settings;
+    if (isQuiet(prefs)) return;
+    const pet = this.target({});
+    const text = t('panel.finished', { label: pluginText(control.label) });
+    if (pet.visible && !pet.suppressedByFollow && pet.state.speechEnabled && !pet.pluginBubbleVisible && !pet.stopping) {
+      this.show(item, pet, { text }, this.metrics(item));
+    } else if (item.state.notify && prefs.notifications) this.host.notifyPlugin(pluginText(item.pkg.manifest.name), text);
+  }
+
   // 给每条提醒分配独立的操作编号，布局重测不改变编号。
   show(item, pet, action, metrics, recordId) {
     const buttons = (action.buttons ?? []).map((key) => ({
@@ -580,6 +569,7 @@ export class PluginManager {
 
   // 修改设置或卸载后，旧提醒和旧按钮立即失效。
   cancel(item) {
+    item.panelToken = null;
     this.clock.forget(item.state.id);
     for (const key of this.quotas.keys()) if (JSON.parse(key)[0] === item.state.id) this.quotas.delete(key);
     for (const [key, job] of this.pending)
@@ -604,6 +594,7 @@ export class PluginManager {
   // 休眠期间不保留已到期的展示请求。
   pause() {
     this.clock.pause();
+    void this.panels.pause();
     for (const job of this.pending.values()) clearTimeout(job.timer);
     this.pending.clear();
   }
@@ -612,6 +603,7 @@ export class PluginManager {
   resume() {
     if (!this.ready || this.stopping) return;
     this.clock.suspended = false;
+    void this.panels.resume();
     this.clock.schedule(true);
   }
 

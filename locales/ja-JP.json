@@ -1,6 +1,18 @@
 {
   "name": "日本語",
   "messages": {
+    "plugins.panel": "パネル",
+    "panel.start": "開始",
+    "panel.pause": "一時停止",
+    "panel.resume": "再開",
+    "panel.reset": "リセット",
+    "panel.completed": "完了 {count} 回",
+    "panel.finished": "{label} の時間です",
+    "panel.placeholder": "タスクを入力",
+    "panel.add": "追加",
+    "panel.remove": "削除",
+    "panel.full": "タスクは最大 100 件です",
+    "panel.warning": "設定名を確認してください",
     "match3.title": "ドラゴン娘のマッチ3",
     "match3.subtitle": "龍娘の宝物 · マッチ3",
     "match3.score": "合計スコア",

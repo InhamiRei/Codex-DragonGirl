@@ -2,7 +2,7 @@
 
 [简体中文指南](README.md)
 
-DragonGirl 1.10.1 supports rule-based plugins. Authors provide JSON and optional media, and users import a ZIP from the Plugins page. Rules run locally without an account, server, or compiler.
+DragonGirl supports rule-based plugins and interactive panels. Authors provide JSON and optional media, and users import a ZIP from the Plugins page. Rules run locally without an account, server, or compiler.
 
 ## Try a working example
 
@@ -12,13 +12,41 @@ DragonGirl 1.10.1 supports rule-based plugins. Authors provide JSON and optional
 4. Open **Plugins → Import ZIP**. Review the triggers and actions and try the preview buttons. Previewing creates no records or reminders. Select **Install only** or **Install and enable**.
 5. Share the ZIP with users. To release an update, keep its `id` and increase its `version`, for example from `1.0.0` to `1.0.1`. Users can import the updated ZIP to preserve their history and compatible settings. A different ID creates a separate plugin. Users can keep or permanently delete local data when uninstalling. The original ZIP stays intact. To restore saved data, import the same or a newer version with the same ID.
 
-You can also reference the [official Water break plugin](../../assets/plugins/water). Change `official.water` before distributing a copy. See the [AI authoring guide](AI.en.md) if you use a coding assistant.
+You can also reference the [official Water break plugin](../../plugins/water/package). Change `official.water` before distributing a copy. See the [AI authoring guide](AI.en.md) if you use a coding assistant.
+
+## Interactive panels (schema 2)
+
+Copy the [Focus list template](../../examples/plugins/focus), change its ID and zip the folder. Try adding a task, pausing the timer and logging a session in the import preview. Cancel and import the ZIP again. The installed plugin starts without the preview data. Both examples are also available in the exported starter kit.
+
+Set `schemaVersion` to the number `2`. Include both `rules` (an empty array is valid) and `panel` in `rules.json`. The app displays 1–24 controls in order. Each control requires a unique `id` following the setting name rules. Keep its ID and type stable across upgrades to preserve its state. Existing schema 1 plugins need no migration. App versions that only support schema 1 cannot load a schema 2 package.
+
+| Type | Required fields | Behavior |
+| --- | --- | --- |
+| `text` | `text` | Plain text up to 180 characters, with bubble placeholders |
+| `button` | `command` | Runs a local command with its own label. A menu entry is optional. |
+| `progress` | `label`, `metric`, `target` | Shows today's `count` or `total` against a target of 1–1,000,000 or a matching numeric setting |
+| `list` | `label` | Add, check and delete up to 100 tasks per list, 1–120 characters each |
+| `timer` | `label`, `minutes` | Start, pause, resume or reset a countdown of 1–1440 minutes. A matching numeric setting is allowed. |
+
+Labels accept localized text up to 64 characters. Schema 2 also supports a boolean condition such as `{"type":"enabled","value":"$remind"}` when the manifest declares a boolean `remind` setting. DragonGirl renders the controls. Packages cannot supply scripts, web pages or styles, or access accounts or other plugins' data.
+
+### Countdown and local state
+
+`{"id":"focus","type":"timer","label":"Focus","minutes":25}` pauses by default on sleep or app exit. Press Resume to continue. Set `"offline":"continue"` to use elapsed time. An overdue timer finishes once without replaying missed alerts. The explicit default is `"offline":"pause"`. A manual pause or disabling the plugin freezes either timer.
+
+Closing the management window leaves the app running. Quiet hours silence notifications. Completed rounds have their own counter. To log sessions, add a button that runs `record`, as in the template. The `timer` control is independent of the interval rescheduling action with the same name.
+
+Lists and timers are local to each installation. Choose to keep data when uninstalling, then import the same or a later version with the same ID to restore them. Preview actions simulate records and panel changes in memory without sending reminders.
+
+### Check a package
+
+After installing dependencies in the source repository, run `npm run check:plugin -- examples/plugins/focus` or `npm run check:plugin -- ./focus.zip`. The checker uses the app's parser. For `rules.json.panel[2].minutes`, check the third control's duration and setting limits. Unknown setting placeholders produce warnings and remain compatible. Check media decoding and duration in the app's import preview.
 
 ## manifest.json
 
 | Field | Format |
 | --- | --- |
-| `schemaVersion` | Number `1` |
+| `schemaVersion` | Number `1` for rules or `2` for a panel |
 | `id` | Starts with a lowercase English letter and contains at least two dot-separated segments. Lowercase letters, digits, underscores and hyphens are allowed, with a maximum length of 80 characters. `official.` is reserved for built-in plugins. |
 | `version` | Three numeric components, such as `1.0.0` |
 | `name`, `author`, `description` | Required. Name up to 48 characters, author plain text up to 60 characters, description up to 240 characters. |
@@ -33,7 +61,7 @@ Names, descriptions, setting labels, button labels, and bubble text accept eithe
 - `number` and `range` provide an integer input and slider. Specify `min` and `max` within 0–1,000,000.
 - `boolean` provides a toggle. `time` uses 24-hour `HH:mm`. `days` uses an array of numbers, with Sunday as 0 and Monday through Saturday as 1–6.
 - `text` accepts up to 120 characters. Use `{settings.nickname}` in a bubble to insert a text or selection setting named `nickname`. `select` uses a string array named `options`; its default must be a valid option.
-- Rule fields that accept integers, booleans, or times can reference settings of the corresponding type, for example `"$minutes"`. Setting names start with a lowercase English letter and may contain letters, digits, underscores and hyphens, up to 40 characters.
+- Rule fields that accept integers or times can reference settings of the corresponding type, for example `"$minutes"`. Setting names start with a lowercase English letter and may contain letters, digits, underscores and hyphens, up to 40 characters.
 
 ## rules.json
 
@@ -47,7 +75,7 @@ The top-level object contains a `rules` array and optional `commands` object and
 | `quota` | When actual quota changes, with deduplication per quota window for configured thresholds |
 | `speak` | During everyday companion dialogue, including the second click. The first click still displays quota. |
 
-Optional `start` and `end` must be specified together. The start is inclusive and the end exclusive. Equal times represent all day. Overnight windows use the weekday of the start time. Select weekdays with `days`. Rules follow DragonGirl's time zone. While the app is closed, timers stop. They restart following sleep or quiet hours, without replaying missed reminders.
+Optional `start` and `end` must be specified together. The start is inclusive and the end exclusive. Equal times represent all day. Overnight windows use the weekday of the start time. Select weekdays with `days`. Rules follow DragonGirl's time zone. Interval reminders stop while the app is closed. They restart following sleep or quiet hours, without replaying missed reminders.
 
 ### Conditions
 

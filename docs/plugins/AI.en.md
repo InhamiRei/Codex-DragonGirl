@@ -14,3 +14,7 @@ Customize the schedule, labels, and messages for your use case. Bubbles support 
 2. Try the preview buttons and check the feedback. Canceling should leave both installed plugins and entry history unchanged.
 3. Install and enable the plugin. Temporarily set the interval to one minute and ensure the current time falls within its active window. Test button actions, disabling the plugin, and restarting the app. Restore your preferred settings afterward.
 4. For updates, preserve the same plugin ID and increase the version. Share the ZIP itself, excluding your personal settings and history.
+
+## Interactive example
+
+> Adapt the [Focus list template](../../examples/plugins/focus) into a study planner. Use schema 2 with a new community ID. Include a 25-minute timer that pauses during sleep, a task list and a progress bar for four check-ins per day. Bind a button to a record command. Preserve control IDs on updates. Deliver the two JSON files in a ZIP. Exclude scripts and personal data.

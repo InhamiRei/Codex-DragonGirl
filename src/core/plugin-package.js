@@ -5,7 +5,9 @@ import { fromBufferPromise } from 'yauzl';
 import { isDragonFace } from '../shared/expression.js';
 import { STABLE_VERSION } from '../shared/releases.js';
 import { t } from '../shared/i18n.js';
-import { MATCH3_ID, pluginSettings } from '../shared/plugins.js';
+import { pluginSettings } from '../shared/plugins.js';
+import { OFFICIAL_PLUGINS } from './official-plugins.js';
+export { OFFICIAL_PLUGINS, WATER_ID } from './official-plugins.js';
 
 const MB = 1024 * 1024;
 const MAX_PACKAGE = 12 * MB,
@@ -13,9 +15,6 @@ const MAX_PACKAGE = 12 * MB,
   MAX_ENTRIES = 96;
 const image = /\.(png|webp)$/i,
   sound = /\.(wav|mp3)$/i;
-export const WATER_ID = 'official.water';
-// 官方标识与应用内置目录一一对应，来源由宿主指定。
-export const OFFICIAL_PLUGINS = Object.freeze({ [WATER_ID]: 'water', [MATCH3_ID]: 'match3' });
 
 // 错误保留字段路径，作者能定位到有问题的规则。
 function check(ok, field) {
@@ -212,7 +211,7 @@ function checkSettings(settings) {
     'settings'
   );
   for (const [key, f] of Object.entries(settings)) {
-    const loc = 'settings.' + key;
+    const loc = 'manifest.json.settings.' + key;
     fields(f, 'type label default min max options', loc);
     check(keyName(key) && validText(f.label, 64), loc);
     const d = f.default;
@@ -273,13 +272,56 @@ function removeLegacyBubbleMedia(manifest, spec, assets) {
   }
 }
 
+// 新版面板只能声明有限的控件和命令引用，所有文字由宿主转成纯文本。
+function checkPanel(panel, num, command) {
+  check(Array.isArray(panel) && panel.length > 0 && panel.length <= 24, 'rules.json.panel');
+  const ids = new Set();
+  const keys = { text: 'text', progress: 'label metric target', button: 'command', timer: 'label minutes offline', list: 'label' };
+  for (const [index, control] of panel.entries()) {
+    const loc = 'rules.json.panel[' + index + ']';
+    const type = control?.type;
+    check(typeof type === 'string' && Object.hasOwn(keys, type), loc + '.type');
+    fields(control, 'id type ' + keys[type], loc);
+    check(keyName(control.id) && !ids.has(control.id), loc + '.id');
+    ids.add(control.id);
+    if (type === 'text') check(validText(control.text), loc + '.text');
+    else if (type === 'button') check(command(control.command), loc + '.command');
+    else check(validText(control.label, 64), loc + '.label');
+    if (type === 'progress') {
+      check(['count', 'total'].includes(control.metric), loc + '.metric');
+      check(num(control.target, 1), loc + '.target');
+    }
+    if (type === 'timer') {
+      check(num(control.minutes, 1, 1440), loc + '.minutes');
+      check(control.offline === undefined || ['pause', 'continue'].includes(control.offline), loc + '.offline');
+    }
+  }
+}
+
+// 旧版允许未知插值按原文展示，给作者提示但不阻断已有插件的安装和升级。
+function templateWarnings(spec, settings) {
+  const warnings = new Set();
+  // 只核对实际可插值的文字，不扫描第三方输入的任务或普通标签。
+  function inspect(text, field) {
+    for (const match of JSON.stringify(text ?? '').matchAll(/\{settings\.([^{}]{1,80})\}/g)) {
+      if (!Object.hasOwn(settings, match[1])) warnings.add('rules.json · ' + field + ' · ' + match[0]);
+    }
+  }
+  for (const [key, item] of [...spec.rules.map((rule, i) => ['rules[' + i + ']', rule]),
+    ...Object.entries(spec.commands ?? {}).map(([id, c]) => ['commands.' + id, c])])
+    item.actions.forEach((action, i) => inspect(action.text, key + '.actions[' + i + '].text'));
+  spec.panel?.forEach((control, i) => inspect(control.text, 'panel[' + i + '].text'));
+  return [...warnings];
+}
+
 // 共享清单与规则解析器只生成数据模型；新导入的插件只能使用纯文本气泡。
 export function parsePlugin(files, officialId, installed = false) {
   const manifest = json(files, 'manifest.json'),
     spec = json(files, 'rules.json');
-  fields(manifest, 'schemaVersion id name author version description icon unit settings', 'manifest');
+  fields(manifest, 'schemaVersion id name author version description icon unit settings', 'manifest.json');
   const { id, name, author, version, description, unit, settings = {} } = manifest;
-  check(manifest.schemaVersion === 1, 'schemaVersion');
+  const interactive = manifest.schemaVersion === 2;
+  check(manifest.schemaVersion === 1 || interactive, 'manifest.json.schemaVersion');
   // ZIP 解析不传官方标识，整个 official.* 命名空间保留给宿主。
   const official = officialId !== undefined;
   check(
@@ -310,7 +352,7 @@ export function parsePlugin(files, officialId, installed = false) {
     assets.add(file);
   }
   if (manifest.icon !== undefined) asset(manifest.icon, image, 'icon');
-  fields(spec, 'rules commands menu', 'rules.json');
+  fields(spec, interactive ? 'rules commands menu panel' : 'rules commands menu', 'rules.json');
   const { rules, commands = {}, menu = [] } = spec;
   check(
     Array.isArray(rules) &&
@@ -339,6 +381,7 @@ export function parsePlugin(files, officialId, installed = false) {
   const bool = (v) => ref(v, ['boolean'], (n) => typeof n === 'boolean');
   const command = (key) => keyName(key) && Object.hasOwn(commands, key);
   check(Array.isArray(menu) && menu.length <= 8 && menu.every(command), 'menu');
+  if (interactive) checkPanel(spec.panel, num, command);
   const ids = new Set();
   // 规则和按钮共用动作表，最多一次写记录与一次气泡变更。
   function checkActions(actions, loc, manual) {
@@ -384,12 +427,12 @@ export function parsePlugin(files, officialId, installed = false) {
     check(!(types.has('record') && types.has('undo')), loc);
   }
   for (const [key, c] of Object.entries(commands)) {
-    fields(c, 'label actions', 'commands.' + key);
-    check(command(key) && validText(c.label, 32), 'commands.' + key);
-    checkActions(c.actions, 'commands.' + key, true);
+    fields(c, 'label actions', 'rules.json.commands.' + key);
+    check(command(key) && validText(c.label, 32), 'rules.json.commands.' + key);
+    checkActions(c.actions, 'rules.json.commands.' + key, true);
   }
   for (const [i, r] of rules.entries()) {
-    const loc = 'rules[' + i + ']';
+    const loc = 'rules.json.rules[' + i + ']';
     fields(r, 'id on minutes at start end days match conditions actions', loc);
     check(keyName(r.id) && !ids.has(r.id), loc + '.id');
     ids.add(r.id);
@@ -405,8 +448,14 @@ export function parsePlugin(files, officialId, installed = false) {
     check(r.match === undefined || ['all', 'any'].includes(r.match), loc + '.match');
     const conditions = r.conditions ?? [];
     check(Array.isArray(conditions) && conditions.length <= 16, loc + '.conditions');
-    for (const c of conditions) {
-      fields(c, 'type start end days value op', loc + '.conditions');
+    for (const [index, c] of conditions.entries()) {
+      const field = loc + '.conditions[' + index + ']';
+      fields(c, 'type start end days value op', field);
+      if (interactive && c.type === 'enabled') {
+        fields(c, 'type value', field);
+        check(bool(c.value), field + '.value');
+        continue;
+      }
       const op = c.op === undefined || ['lt', 'lte', 'eq', 'gt', 'gte'].includes(c.op);
       const valid =
         c.type === 'hours'
@@ -418,7 +467,7 @@ export function parsePlugin(files, officialId, installed = false) {
               : ['quota', 'chance'].includes(c.type)
                 ? num(c.value, 0, 100)
                 : ['cooldown', 'daily', 'count', 'total'].includes(c.type) && num(c.value);
-      check(op && valid, loc + '.' + c.type);
+      check(op && valid, field + '.value / op');
     }
     checkActions(r.actions, loc, false);
   }
@@ -428,5 +477,5 @@ export function parsePlugin(files, officialId, installed = false) {
     validateMedia(key, data);
   }
   if (installed) removeLegacyBubbleMedia(manifest, spec, assets);
-  return { manifest, spec, files, assets: [...assets], defaults: pluginSettings(manifest), official };
+  return { manifest, spec, files, warnings: templateWarnings(spec, settings), assets: [...assets], defaults: pluginSettings(manifest), official };
 }
