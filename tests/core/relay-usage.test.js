@@ -438,6 +438,7 @@ test('真实任务日志在免打扰期间触发刷新，通用错误与子代�
   await fs.writeFile(file, line('session_meta', { id: 'main' }) + line('event_msg', { type: 'task_started', turn_id: 'turn' }));
   monitor.reconcileTaskLogs();
   assert.equal((await started).type, 'task-starts');
+  assert.deepEqual(monitor.workingHomes(), [id]);
   assert.equal(reads, 1);
   const child = readBatch();
   await fs.appendFile(file, line('event_msg', { type: 'error', turn_id: 'turn' }));
@@ -445,12 +446,14 @@ test('真实任务日志在免打扰期间触发刷新，通用错误与子代�
     + line('event_msg', { type: 'task_complete', turn_id: 'child' }));
   monitor.reconcileTaskLogs();
   await child;
+  assert.deepEqual(monitor.workingHomes(), [id]);
   assert.equal(reads, 1);
   balance = 26;
   const completed = readBatch();
   await fs.appendFile(file, line('event_msg', { type: 'task_complete', turn_id: 'turn' }));
   monitor.reconcileTaskLogs();
   await completed;
+  assert.deepEqual(monitor.workingHomes(), []);
   const deadline = Date.now() + 5000;
   while (!api.snapshot(id).relay.last?.amount && Date.now() < deadline) await delay(20);
   assert.equal(api.snapshot(id).relay.last?.amount?.value, 4);

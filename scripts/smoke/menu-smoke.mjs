@@ -338,38 +338,42 @@ try {
   // 通过同一个原生动作菜单逐个播放，验证素材显示和自动恢复。
   const newEyes = [['爱心', 'heart'], ['呆住', 'white-eyes'], ['晕晕', 'spiral-eyes'], ['蛋包饭', 'omurice']];
   const expressions = [['发光', 'happy'], ['哭泣', 'sad'], ['祈祷', 'prayer'], ...newEyes];
+  const workLabels = ['思考', '敲键盘', '等待确认', '完成庆祝'];
   for (const [label, name] of expressions) {
     await openMenu();
     const opened = await snapshot();
     // 右键菜单不再提供容易误触的持久化开关。
     assert.ok(!opened.labels.includes('靠近屏幕边缘时吸附'));
     assert.ok(!opened.labels.includes('点击时显示气泡'));
-    assert.deepEqual(opened.expressions, expressions.map(([label]) => label));
+    assert.deepEqual(opened.expressions, [...expressions.map(([label]) => label), ...workLabels]);
     assert.deepEqual(opened.position, before.position, '菜单展开移动了屏幕上的角色');
     assert.deepEqual(opened.state, before.state, '菜单展开改写了偏好');
     assert.deepEqual(opened.bounds, before.bounds, '右键菜单改变了人物原生窗口，可能先显示一帧旧坐标');
     await verifyNativeMenu(opened);
 
-    // 仅菜单最后一个动作按帧验证。菜单仍由操作系统弹出，后续文字播放和交互恢复真实时间。
+    // 仅蛋包饭按帧验证。菜单仍由操作系统弹出，后续文字播放和交互恢复真实时间。
     if (name === 'omurice') {
       const now = Date.now();
       await page.clock.install({ time: now });
       await page.clock.pauseAt(now + 2000);
     }
     // 在同一次主进程检查中观察展开状态和输入保护，避免菜单已被系统关闭后才读取输入。
-    const expanded = await application.evaluate((_, label) => {
+    const expanded = await application.evaluate((_, { label, workLabels }) => {
       const c = globalThis.__dragonGirlTest, menu = c.contextMenu;
       if (!menu) return null;
+      const actions = menu.items.find((item) => item.label === '动作').submenu.items;
+      for (const action of workLabels)
+        if (actions.find((item) => item.label === action).enabled) throw new Error('关闭动画反馈仍能预览' + action);
       c.setInteractive('character', false);
       c.pollCursor(true);
       c.followFrame({ ...c.display.workArea, x: c.display.workArea.x + 40 });
       c.setAppearance({ ...c.appearance, status: 'working' });
       const state = { interactive: c.interactive.get('character'), character: { ...c.character } };
       // 执行原生菜单自己的回调，继续验证关闭后的恢复和动画通道。
-      menu.items.find((item) => item.label === '动作').submenu.items.find((item) => item.label === label).click();
+      actions.find((item) => item.label === label).click();
       menu.closePopup(c.windows.get('character'));
       return state;
-    }, label);
+    }, { label, workLabels });
     assert.ok(expanded, '原生菜单在检查输入保护之前已关闭');
     assert.equal(expanded.interactive, true, '子菜单悬停期间窗口重新穿透');
     assert.deepEqual(expanded.character, before.character, '跟随更新移动了菜单所属角色');
@@ -438,14 +442,17 @@ try {
     });
     observer.observe(document.body, { attributes: true, attributeFilter: ['data-typing'] });
   });
-  await application.evaluate(() => {
+  await application.evaluate((_, workLabels) => {
     const c = globalThis.__dragonGirlTest, menu = c.contextMenu;
+    const actions = menu.items.find((item) => item.label === '动作').submenu.items;
+    for (const action of workLabels)
+      if (!actions.find((item) => item.label === action)?.enabled) throw new Error('开启动画反馈后无法预览' + action);
     const index = menu.items.findIndex((item) => item.label === '切换角色');
     const item = menu.items[index + 1];
     if (index < 0 || item?.label !== '祈祷式编程' || !item.enabled) throw new Error('切换角色下方缺少可用的祈祷式编程');
     item.click();
     menu.closePopup(c.windows.get('character'));
-  });
+  }, workLabels);
   const character = page.locator('#character');
   const message = bubble.locator('#message');
   await until(async () => {

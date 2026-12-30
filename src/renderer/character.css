@@ -25,7 +25,10 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 .character img { display: block; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; }
 #prayer-hands img { object-fit: fill; }
 #portrait { display: block; width: 100%; height: 100%; }
-:is(#portrait-slot, #dragon-motion, #dragon-expression, #prayer-portrait, #prayer-half) { position: absolute; inset: 0; width: 100%; height: 100%; }
+#dragon-typing { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(100% / 3); }
+/* 眼睛补片后挂入角色，举起的手和星光需在补片前面。 */
+#dragon-work { z-index: 1; }
+:is(#portrait-slot, #dragon-motion, #dragon-expression, #dragon-work, #prayer-portrait, #prayer-half) { position: absolute; inset: 0; width: 100%; height: 100%; }
 :is(#dragon-motion, #dragon-expression, #prayer-portrait, #prayer-half)[hidden] { display: none; }
 .character:has(#dragon-motion:not([hidden])) #portrait { opacity: 0; }
 .character:has(#prayer-portrait[data-composite]:not([hidden])) #portrait { opacity: 0; }

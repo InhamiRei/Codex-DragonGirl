@@ -8,6 +8,8 @@ import { waitBadgeBounds } from '../shared/wait-layout.js';
 import { EyeTracker } from './eyes.js';
 import { IdleActionCycle } from './idle-action-cycle.js';
 import { DragonMotion } from './dragon-motion.js';
+import { DragonWork } from './dragon-work.js';
+import { automaticWorkAction, isWorkAction } from '../shared/work-actions.js';
 import { DragonFaces } from './dragon-expressions.js';
 import { FlipMotion } from '../shared/facing.js';
 import { CharacterSprites } from './character-sprites.js';
@@ -16,7 +18,7 @@ import { PORTRAIT_ARTWORK } from './portrait-artwork.js';
 import { REST_POSE } from './portrait-motion.js';
 import { KANNA_ASSET, MARO_ASSET, characterByAsset, isCharacterMenuPoint, isDragonAsset } from '../shared/characters.js';
 import { EYE_ARTWORK } from '../shared/gaze.js';
-import { isDragonFace } from '../shared/expression.js';
+import { HAPPY_DURATION, isDragonFace } from '../shared/expression.js';
 import { DRAGON_PRAYER_EYES, dragonEyeTone, dragonHairstyle, dragonOutfit } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { loadDragonPortrait, tintedDragonPortrait, tintDragonEyes } from './dragon-portrait.js';
@@ -45,6 +47,8 @@ const prayerPortrait = document.getElementById('prayer-portrait');
 const prayerHalf = document.getElementById('prayer-half');
 const prayerHands = document.getElementById('prayer-hands');
 const dragonMotion = new DragonMotion(document.getElementById('dragon-motion'), paintCharacter);
+const work = new DragonWork(document.getElementById('dragon-work'), document.getElementById('dragon-typing'), paintCharacter);
+let workOverride;
 const faceCanvas = document.getElementById('dragon-expression');
 const originalFaces = new DragonFaces(faceCanvas);
 let dragonFaces = originalFaces;
@@ -283,12 +287,48 @@ function showPrayer() {
   if (prayerProgress === null) {
     // 合掌时冻结待机局部动作，由独立的手部和眼睑接管。
     prayerProgress = 0;
+    stopWork();
     dragonMotion.reset();
     eyes.reset();
     prayerHands.hidden = false;
     character.dataset.expression = 'prayer';
   }
   transitionPrayer(1);
+}
+
+// 预览和庆祝只临时接管手势，结束时读取最新任务，不恢复已经过期的阶段。
+function workAction() {
+  return workOverride?.name ?? automaticWorkAction(layout);
+}
+
+function clearWorkOverride() {
+  clearTimeout(workOverride?.timer);
+  workOverride = undefined;
+}
+
+function stopWork() {
+  clearWorkOverride();
+  delete character.dataset.workAction;
+  work.reset();
+}
+
+function syncWork() {
+  if (!canPreviewDragonFace() || layout.appearance?.settings?.motion === false
+    || prayerProgress !== null || dragonFaces.name === 'omurice' && !dragonFaces.canvas.hidden) {
+    stopWork();
+    return;
+  }
+  if (workOverride?.source === 'task' && (automaticWorkAction(layout) || layout.appearance.settings.typingEnabled === false)) {
+    clearWorkOverride();
+    if (eyes.expressionName === 'happy') {
+      eyes.cancelExpression();
+      eyes.paint();
+    }
+  }
+  const action = workAction();
+  if (!action) delete character.dataset.workAction;
+  else if (character.dataset.workAction !== action) character.dataset.workAction = action;
+  work.setAction(action, layout, decodedPortrait);
 }
 
 // 拖动、祈祷和换图时收起局部动作，呼吸与发梢由动画反馈开关控制。
@@ -304,10 +344,14 @@ function paintDragonFace(name, amount, elapsed, frame) {
     if (dragonFaces.canvas.hidden) return;
     dragonMotion.setHeartTuck(0);
     dragonFaces.reset();
+    syncWork();
     configureDragonMotion();
     return;
   }
-  if (dragonFaces.canvas.hidden) configureDragonMotion(true);
+  if (dragonFaces.canvas.hidden) {
+    if (name === 'omurice') stopWork();
+    configureDragonMotion(true);
+  }
   dragonMotion.setHeartTuck(frame.tuck ?? 0);
   dragonFaces.paint(portraitArtwork, dragonMotion, name, amount, elapsed, layout.rect);
 }
@@ -344,6 +388,7 @@ function configureEyes() {
     showPrayer();
     return;
   }
+  syncWork();
   configureDragonMotion();
   const pressed = activePointer !== null;
   const gazePose = gesturePose();
@@ -565,7 +610,7 @@ function paintCharacter() {
   renderedPose = gesturePose(sway.scaleY);
   renderedPose.translateX = bodyPose.translateX + sway.translateX;
   renderedPose.translateY = renderedPose.translateY + bodyPose.translateY + sway.translateY - layout.rect.height * dragonMotion.breath;
-  renderedPose.angle = pose.angle + bodyPose.angle + sway.angle;
+  renderedPose.angle = pose.angle + bodyPose.angle + sway.angle + work.tilt * flip.value;
   const flipping = String(!flip.settled);
   if (character.dataset.flipping !== flipping) character.dataset.flipping = flipping;
   character.style.transform = `translate(${renderedPose.translateX}px, ${renderedPose.translateY}px) rotate(${renderedPose.angle}deg) scale(${renderedPose.scaleX}, ${renderedPose.scaleY})`;
@@ -684,7 +729,7 @@ function canPreviewDragonFace() {
 // 仅在白衣可见、动画开启且没有用户操作时启用循环。
 function idleCycleEnabled() {
   const settings = layout?.appearance?.settings;
-  return canPreviewDragonFace() && settings?.idleActionCycle === true
+  return !workAction() && canPreviewDragonFace() && settings?.idleActionCycle === true
     && settings.motion !== false && settings.blinkEnabled !== false
     && stage.dataset.gesture !== 'dragging' && portraitArtwork?.dataset.outfit === 'white'
     && dragonOutfit(settings.dragonOutfitId).id === 'white';
@@ -750,6 +795,24 @@ async function showExpression(message, fromIdleCycle = false) {
   }
   const name = typeof message === 'string' ? message : message?.name;
   if (layout.appearance?.pack) return packMotion.play(name);
+  if (isWorkAction(name)) {
+    if (!canPreviewDragonFace() || layout.appearance?.settings?.motion === false) return;
+    const celebration = name === 'celebrate';
+    if (message.source !== 'preview' && !(celebration && message.source === 'task'
+      && !automaticWorkAction(layout) && layout.appearance.settings.typingEnabled !== false && prayerProgress === null)) return;
+    stopPrayer();
+    eyes.cancelExpression();
+    clearWorkOverride();
+    workOverride = { name, source: message.source, timer: setTimeout(() => {
+      workOverride = undefined;
+      syncWork();
+    }, celebration ? HAPPY_DURATION : 5000) };
+    configureEyes();
+    eyes.paint();
+    if (celebration) eyes.showExpression('happy');
+    return;
+  }
+  if (workOverride) clearWorkOverride();
   // 半身立绘由同一个控制器播放和排队，表情素材取自当前角色。
   if (portraitFace) {
     portraitFace.play(name);
@@ -867,6 +930,7 @@ async function start() {
     animation = 0;
     flip.finish();
     stopPrayer();
+    stopWork();
     dragonFaces.reset();
     dragonMotion.reset();
     eyes.reset();

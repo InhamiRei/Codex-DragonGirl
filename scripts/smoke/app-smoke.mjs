@@ -1296,28 +1296,31 @@ async function verifyDashboard() {
   assert.equal(preferences.snapEnabled, true);
   assert.equal(preferences.speechEnabled, true);
   assert.deepEqual(preferences.sharedSwitches, ['snapEnabled', 'speechEnabled']);
-  // 从真实设置控件保存自动朝向、视线、眨眼与表情，确认草稿、磁盘和角色保持一致。
+  // 从真实设置控件保存动作偏好，确认草稿、磁盘和角色保持一致。
   assert.equal(await page.locator('#eye-tracking').isChecked(), true);
   assert.equal(await page.locator('#natural-blink').isChecked(), true);
   assert.equal(await page.locator('#dynamic-expressions').isChecked(), true);
+  assert.equal(await page.locator('label[for="typing-enabled"]').textContent(), '工作状态动作');
+  assert.equal(await page.locator('#typing-enabled').isChecked(), true);
   assert.equal(await page.locator('#character-auto-flip').isChecked(), true);
   for (const enabled of [false, true]) {
     await page.locator('#character-auto-flip').setChecked(enabled);
     await page.locator('#eye-tracking').setChecked(enabled);
     await page.locator('#natural-blink').setChecked(enabled);
     await page.locator('#dynamic-expressions').setChecked(enabled);
+    await page.locator('#typing-enabled').setChecked(enabled);
     await page.locator('#save-settings').click();
     await until(() => application.evaluate((_, expected) => {
       const { monitor, companion } = globalThis.__dragonGirlApp;
       return monitor.settings.autoFlip === expected && companion.appearance.settings.autoFlip === expected
         && monitor.settings.eyeTracking === expected && companion.appearance.settings.eyeTracking === expected
         && monitor.settings.blinkEnabled === expected && companion.appearance.settings.blinkEnabled === expected
-        && monitor.settings.expressionsEnabled === expected && companion.appearance.settings.expressionsEnabled === expected;
-    }, enabled), '自动朝向、视线、眨眼与表情开关没有同步到角色');
-    assert.equal(JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8')).autoFlip, enabled);
-    assert.equal(JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8')).eyeTracking, enabled);
-    assert.equal(JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8')).blinkEnabled, enabled);
-    assert.equal(JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8')).expressionsEnabled, enabled);
+        && monitor.settings.expressionsEnabled === expected && companion.appearance.settings.expressionsEnabled === expected
+        && monitor.settings.typingEnabled === expected && companion.appearance.settings.typingEnabled === expected;
+    }, enabled), '自动朝向、视线、眨眼、表情与工作状态动作开关没有同步到角色');
+    const saved = JSON.parse(await fs.readFile(path.join(data, 'settings.json'), 'utf8'));
+    for (const key of ['autoFlip', 'eyeTracking', 'blinkEnabled', 'expressionsEnabled', 'typingEnabled'])
+      assert.equal(saved[key], enabled, key);
   }
   // 用五个不同 PID 和窗口几何验证多个角色的窗口绑定与随动。
   await application.evaluate(() => {
@@ -1934,7 +1937,7 @@ async function verifyDashboard() {
           '独立筛选',
           '设置保存取消',
           '保留旧版吸附和气泡开关、取消默认草稿、从系统设置重新开启',
-          '视线、眨眼与动态表情开关保存并同步到角色',
+          '视线、眨眼、动态表情和工作状态动作开关保存并同步到角色',
           '真实主任务完成事件触发开心表情',
           '九段原声解码与线性波形一致',
           '筛选 CSV 导出',

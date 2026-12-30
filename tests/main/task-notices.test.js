@@ -57,6 +57,211 @@ test('提醒设置默认两秒和关闭子代理，并限制调整范围', () =>
   assert.equal(normalizeSettings({ subagentNotifications: true }).subagentNotifications, true);
 });
 
+test('工作动作按实例汇总，短任务不闪现，子代理、重放和迟到的旧轮次不改变当前状态', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-06-01T12:00:00Z') });
+  const monitor = new Monitor(os.tmpdir(), { testMode: true });
+  monitor.instances = [{ id: 'one' }, { id: 'two' }];
+  monitor.settings = normalizeSettings({ timezone: 'UTC', quietStart: '11:00', quietEnd: '13:00' });
+  const changes = [];
+  monitor.on('working-changed', () => changes.push(monitor.workingHomes()));
+  const start = { start: true, home: 'one', thread: 'chat', turn: 'a', time: Date.now(), source: '主任务' };
+  const finish = ({ start, ...task }, status = 'complete') => ({ ...task, terminal: true, time: Date.now(), status });
+  const second = { ...start, thread: 'second' }, other = { ...start, home: 'two' };
+  const child = { ...start, source: '子代理' };
+  monitor.receiveTaskEvents([finish(start)], [start, child, { ...start, home: 'unknown' }]);
+  monitor.receiveTaskEvents([], [start]);
+  assert.deepEqual(changes, []);
+  t.mock.timers.tick(10);
+  const next = { ...start, turn: 'b', time: Date.now() };
+  monitor.receiveTaskEvents([], [next]);
+  monitor.receiveTaskEvents([], [next, other, second]);
+  t.mock.timers.tick(10);
+  monitor.receiveTaskEvents([finish(child), finish(start)], [start]);
+  monitor.receiveTaskEvents([finish(second, 'error')]);
+  assert.deepEqual(changes, [['one'], ['one', 'two']]);
+  monitor.receiveTaskEvents([finish(next, 'cancelled')]);
+  assert.deepEqual(monitor.workingHomes(), ['two']);
+  monitor.updateWorking(new Set(['one']));
+  assert.deepEqual(changes, [['one'], ['one', 'two'], ['two'], []]);
+});
+
+test('正在追加的长任务续期，静默十分钟收起，迟到的续期不复活动作', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-06-01T12:00:00Z') });
+  const monitor = new Monitor(os.tmpdir(), { testMode: true });
+  monitor.instances = [{ id: 'one' }];
+  monitor.settings = normalizeSettings();
+  const start = { start: true, home: 'one', thread: 'chat', turn: 'a', time: Date.now(), source: '主任务' };
+  const pulse = (turn) => monitor.receiveTaskEvents([], [], [], [{ ...start, turn, time: Date.now() }]);
+  const changes = [];
+  monitor.on('working-changed', () => changes.push(monitor.workPhase()));
+  monitor.receiveTaskEvents([], [start]);
+  t.mock.timers.tick(9 * 60000);
+  pulse('a');
+  t.mock.timers.tick(9 * 60000);
+  pulse('old');
+  assert.deepEqual(changes, ['thinking', 'typing']);
+  t.mock.timers.tick(60000);
+  pulse('a');
+  monitor.receiveTaskEvents([], [start]);
+  assert.deepEqual(changes, ['thinking', 'typing', '']);
+});
+
+test('按实例合并工作阶段，执行优先，推理防抖，旧版日志在开场后才敲键盘', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-06-01T12:00:00Z') });
+  const monitor = new Monitor(os.tmpdir(), { testMode: true });
+  monitor.settings = normalizeSettings();
+  monitor.instances = [{ id: 'one' }, { id: 'two' }];
+  const changes = [];
+  monitor.on('working-changed', () => changes.push([monitor.workPhase('one'), monitor.workPhase('two'), monitor.workPhase()]));
+  const start = { start: true, home: 'one', thread: 'chat', turn: 'a', time: Date.now(), source: '主任务' };
+  const parallel = { ...start, thread: 'other' };
+  const second = { ...start, home: 'two' };
+  const signal = (task, phase, time = Date.now()) => monitor.receiveTaskEvents([], [], [],
+    [{ home: task.home, thread: task.thread, turn: task.turn, phase, time }]);
+  monitor.receiveTaskEvents([], [start, parallel, second]);
+  signal(start, 'thinking');
+  signal(parallel, 'thinking');
+  t.mock.timers.tick(2499);
+  assert.equal(monitor.workPhase(), 'thinking');
+  t.mock.timers.tick(1);
+  assert.equal(monitor.workPhase('one'), 'thinking');
+  assert.equal(monitor.workPhase(), 'typing');
+  signal(start, 'typing');
+  t.mock.timers.tick(10);
+  signal(start, 'thinking');
+  signal(start, 'typing', Date.now() - 1);
+  signal({ ...parallel, turn: 'old' }, 'typing');
+  t.mock.timers.tick(689);
+  assert.equal(monitor.workPhase('one'), 'typing');
+  t.mock.timers.tick(1);
+  assert.equal(monitor.workPhase('one'), 'thinking');
+  monitor.receiveTaskEvents([{ ...second, terminal: true, status: 'cancelled', time: Date.now() }]);
+  signal(second, 'typing');
+  assert.deepEqual(changes, [
+    ['thinking', 'thinking', 'thinking'], ['thinking', 'typing', 'typing'],
+    ['typing', 'typing', 'typing'], ['thinking', 'typing', 'typing'], ['thinking', '', 'thinking'],
+  ]);
+  assert.equal(monitor.workPhase('unknown'), '');
+});
+
+test('只有同一实例最后一个已追踪主任务成功才庆祝，排队期间的新任务撤销旧庆祝', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-06-01T12:00:00Z') });
+  const monitor = new Monitor(os.tmpdir(), { testMode: true });
+  monitor.settings = normalizeSettings({ subagentNotifications: true });
+  monitor.instances = [{ id: 'one' }];
+  const notices = [];
+  monitor.on('notice', notice => notices.push(notice));
+  const task = id => ({ home: 'one', thread: id, turn: id, source: '主任务', time: Date.now() });
+  const start = (...ids) => monitor.receiveTaskEvents([], ids.map(id => ({ ...task(id), start: true })));
+  const finish = (id, status = 'complete') => ({ ...task(id), status, terminal: true });
+  const drain = () => { for (let i = 0; i < 6; i++) t.mock.timers.tick(2000); };
+  start('a', 'b');
+  monitor.receiveTaskEvents([finish('a')]);
+  monitor.receiveTaskEvents([finish('b')]);
+  drain();
+  assert.deepEqual(notices.splice(0).map(n => n.workComplete), [undefined, true]);
+  start('c', 'd');
+  const earlier = finish('c');
+  t.mock.timers.tick(1);
+  monitor.receiveTaskEvents([finish('d'), earlier]);
+  drain();
+  assert.deepEqual(notices.splice(0).map(n => n.workComplete), [true, undefined]);
+  start('e', 'f', 'g');
+  monitor.receiveTaskEvents([finish('e'), finish('f', 'error'), finish('g', 'cancelled'),
+    finish('untracked'), { ...finish('child'), source: '子代理' }]);
+  drain();
+  assert.equal(notices.length, 5);
+  assert.ok(notices.splice(0).every(n => !Object.hasOwn(n, 'workComplete')));
+  start('first', 'last');
+  monitor.receiveTaskEvents([finish('first'), finish('last')]);
+  start('new');
+  drain();
+  assert.deepEqual(notices.map(n => n.workComplete), [undefined, undefined]);
+});
+
+test('真实会话按工具、补丁和推理切换，只上报阶段并过滤正文、异轮和子代理', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-phase-'));
+  const monitor = new Monitor(home, { testMode: true });
+  t.after(async () => {
+    await monitor.stop();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  const sessions = path.join(home, 'sessions');
+  const file = path.join(sessions, 'work.jsonl');
+  await fs.mkdir(sessions);
+  let at = Date.now() - 1000;
+  const entry = (type, kind, extra = {}) => logLine(type, { type: kind, ...extra }, new Date(++at));
+  const begin = entry('event_msg', 'task_started', { turn_id: 'turn' });
+  await fs.writeFile(file, logLine('session_meta', { id: 'chat' }) + begin);
+  await fs.writeFile(path.join(sessions, 'child.jsonl'), logLine('session_meta', { id: 'child', source: { subagent: {} } })
+    + begin + entry('response_item', 'custom_tool_call', { input: '不转发子任务内容' }));
+  monitor.taskStartedAt = at - 5000;
+  monitor.settings = normalizeSettings({ taskCheckSeconds: 60 });
+  monitor.instances = [{ id: 'one', home }];
+  const batch = async () => (await once(monitor.taskWorker, 'message', { signal: AbortSignal.timeout(5000) }))[0];
+  monitor.startTaskWorker();
+  const first = await batch();
+  assert.equal(first.type, 'task-starts');
+  assert.equal(first.activity, undefined);
+  assert.equal(monitor.workPhase(), 'thinking');
+  async function send(lines, phase) {
+    await fs.appendFile(file, lines);
+    const current = batch();
+    monitor.reconcileTaskLogs();
+    const message = await current;
+    assert.equal(message.type, 'task-activity');
+    assert.equal(message.activity.length, 1);
+    const [event] = message.activity;
+    assert.deepEqual(event, { activity: true, home: 'one', thread: 'chat', turn: 'turn', time: event.time, phase });
+    assert.doesNotMatch(JSON.stringify(message), /不转发/);
+    await until(() => monitor.workPhase('one') === phase, '工作阶段未切换');
+  }
+  await send(entry('response_item', 'reasoning', { summary: '不转发推理' })
+    + entry('response_item', 'function_call', { name: 'exec_command', arguments: '不转发参数' })
+    + entry('response_item', 'message', { content: [{ type: 'reasoning' }] })
+    + entry('event_msg', 'agent_reasoning', { turn_id: 'old' }), 'typing');
+  await send(entry('event_msg', 'agent_reasoning', { text: '不转发正文' })
+    + entry('response_item', 'function_call_output', { output: '不转发执行输出' }), 'thinking');
+  await send(entry('event_msg', 'item_started', { item: { type: 'FileChange', path: '不转发路径' } }), 'typing');
+  await send(entry('response_item', 'reasoning', { summary: '不转发推理' }), 'thinking');
+  await send(entry('event_msg', 'patch_apply_begin', { changes: '不转发补丁' }), 'typing');
+});
+
+test('日志追加只传递工作续期，不触发新轮次或泄漏正文，明确失败后立即收起', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-working-'));
+  const monitor = new Monitor(home, { testMode: true });
+  t.after(async () => {
+    await monitor.stop();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  const sessions = path.join(home, 'sessions');
+  const file = path.join(sessions, 'work.jsonl');
+  const at = new Date(Date.now() - 9 * 60000);
+  await fs.mkdir(sessions);
+  await fs.writeFile(file, logLine('session_meta', { id: 'thread' }, at)
+    + logLine('event_msg', { type: 'task_started', turn_id: 'turn' }, at));
+  await fs.utimes(file, at, at);
+  monitor.taskStartedAt = at.getTime() - 5000;
+  monitor.settings = normalizeSettings({ taskCheckSeconds: 60 });
+  monitor.instances = [{ id: 'one', home }];
+  const batch = async () => (await once(monitor.taskWorker, 'message', { signal: AbortSignal.timeout(5000) }))[0];
+  monitor.startTaskWorker();
+  assert.equal((await batch()).type, 'task-starts');
+  assert.deepEqual(monitor.workingHomes(), ['one']);
+  await fs.appendFile(file, logLine('response_item', { text: '正文不可随续期发送' }));
+  const pulse = batch();
+  monitor.reconcileTaskLogs();
+  const message = await pulse;
+  assert.equal(message.type, 'task-activity');
+  assert.equal(message.activity[0].turn, 'turn');
+  assert.doesNotMatch(JSON.stringify(message), /正文不可随续期发送/);
+  await fs.appendFile(file, logLine('event_msg', { type: 'task_failed', turn_id: 'turn' }));
+  const failed = batch();
+  monitor.reconcileTaskLogs();
+  assert.equal((await failed).tasks[0].terminal, true);
+  assert.deepEqual(monitor.workingHomes(), []);
+});
+
 // 同时完成时即便 Worker 先读到子代理，也必须先提示主任务，并为每条子代理留出展示时间。
 test('并发主任务优先，逐个显示子代理且同一轮只通知一次', (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });

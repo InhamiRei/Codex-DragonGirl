@@ -260,6 +260,12 @@ export class EyeTracker {
     this.point = point;
     if (!this.enabled) return;
     this.target = this.trackingEnabled ? gazeTarget(point, this.rect, this.pose, this.artwork) : { x: 0, y: 0 };
+    // 托腮看向思绪点，打字时视线略向下。保留一部分跟随，关闭眼神跟随时保持原画。
+    if (this.trackingEnabled && this.artwork === EYE_ARTWORK) {
+      const action = this.character.dataset.workAction;
+      if (action === 'thinking') this.target = { x: -.55 + this.target.x * .35, y: -.56 + this.target.y * .35 };
+      if (action === 'typing') this.target = { x: this.target.x * .55, y: .6 + this.target.y * .34 };
+    }
     const bodyTarget = this.bodyEnabled ? this.target : { x: 0, y: 0 };
     if (this.frame || (Math.hypot(this.target.x - this.current.x, this.target.y - this.current.y) < 0.002
       && Math.hypot(bodyTarget.x - this.body.x, bodyTarget.y - this.body.y) < 0.002)) return;

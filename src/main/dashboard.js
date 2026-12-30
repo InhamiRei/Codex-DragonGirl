@@ -216,6 +216,7 @@ export class Dashboard {
     powerMonitor.on('resume', this.onResume);
     // 规则只消费监控器已核验的额度变化。
     monitor.on('plugin-quota',(home,quota)=>this.plugins.quota(home,quota));
+    monitor.on('working-changed', () => this.syncWorking());
     // 信封立即更新，声音单独排队。等待不再占用普通气泡、任务插件或系统通知。
     monitor.on('waits-changed', () => this.syncWaitLists());
     monitor.on('wait-sound', (home, event) => {
@@ -232,7 +233,9 @@ export class Dashboard {
       const bubble = pet.notify(notice.event, completionContent(completion, text, notice.relay?.view()),
         { focusOnClick: notice.dialogueKind === 'complete' && pet.instanceId === notice.home });
       if (bubble && notice.relay) notice.relay.onUpdate = (source) => pet.updateNoticeBubble(bubble, completionContent(completion, text, source));
-      if (notice.expression) pet.showExpression(notice.expression);
+      if (notice.expression) pet.showExpression(notice.expression, {
+        workComplete: notice.workComplete && (!this.separatePets || notice.home === pet.instanceId),
+      });
       this.plugins.task(notice);
       if (notice.system && Notification.isSupported()) {
         const n = new Notification({ title: t('dashboard.gpt-dragongirl', { 0: notice.name }), body: text, silent: true });
@@ -254,6 +257,18 @@ export class Dashboard {
   get separatePets() {
     const { mode, multiplePets } = this.monitor.settings;
     return mode === 'follow' && multiplePets;
+  }
+
+  // 单角色汇总所有主任务，分开跟随时按目录分配。只向角色页传阶段名。
+  syncWorking(pets = [this.primary, ...this.pets.values()]) {
+    if (this.stopping) return;
+    for (const pet of pets) {
+      const phase = this.separatePets && !pet.instanceId ? '' : this.monitor.workPhase(this.separatePets ? pet.instanceId : undefined);
+      if (pet.stopping || pet.workPhase === phase) continue;
+      pet.workPhase = phase;
+      pet.working = !!phase;
+      pet.sendCharacterLayout();
+    }
   }
 
   // 汇总时沿用管理页显示名，重名实例加上各自在实例列表中的序号，不向列表传目录或账户资料。
@@ -535,6 +550,7 @@ export class Dashboard {
       this.primary.setWaits([]);
     this.primary.instanceId = selected?.id;
     this.primary.home = selected?.home;
+    this.syncWorking([this.primary]);
     // 共用账户目录的多个进程失去前台时，继续跟随刚才使用的那一个。
     const primaryProcess = followProcess(this.monitor.processes, selected?.home, this.primary.followPID);
     this.primary.followPID = primaryProcess?.pid;
@@ -565,6 +581,7 @@ export class Dashboard {
         pet.instanceName = instanceLabel(i, settings);
         pet.home = i.home;
         pet.followPID = process.pid;
+        this.syncWorking([pet]);
         this.pets.set(process.pid, pet);
         // 附属角色只完成一半加载时回收已创建的窗口，下次同步仍可重新创建该实例。
         try { await pet.start(this.primary.state); }

@@ -55,12 +55,13 @@ test('普通设置草稿不能撤销添加目录，重置仍能移除手动目�
 test('附属角色及时刷新别名，PID 绑定到另一目录时回收旧角色并改用新实例', async (t) => {
   // 主角色在本例只作为跟随入口，不创建真实窗口。
   const primary = {
-    updateMenu() {}, setAppearance() {}, refreshUsageBubble() {},
+    updateMenu() {}, setAppearance() {}, refreshUsageBubble() {}, sendCharacterLayout() {},
     // 只保留真正交给主角色的字段，检查切换账户后的重新分配。
     setWaits(waits) { this.waits = waits; },
   };
   const monitor = {
     directory: os.tmpdir(),
+    workPhase: home => home === 'a' ? 'thinking' : home === 'c' ? '' : 'typing',
     pendingWaits: new Map(['a', 'b', 'c'].map((home, i) => [i + 1,
       { id:i + 1, home, name:home, event:'question', time:i, request:'私有编号', thread:'对话编号' }])),
     settings: { ...normalizeSettings(), mode: 'follow', multiplePets: true },
@@ -75,6 +76,8 @@ test('附属角色及时刷新别名，PID 绑定到另一目录时回收旧角�
   t.mock.method(Companion.prototype, 'setAppearance', () => {});
   await dashboard.syncPets();
   const old = dashboard.pets.get(2);
+  assert.equal(primary.workPhase, 'thinking');
+  assert.equal(old.workPhase, 'typing');
   t.after(() => {
     Companion.registry.delete(old);
     for (const pet of dashboard.pets.values()) Companion.registry.delete(pet);
@@ -91,10 +94,12 @@ test('附属角色及时刷新别名，PID 绑定到另一目录时回收旧角�
   assert.equal(dashboard.pets.size, 1);
   assert.equal(dashboard.pets.get(2).home, 'c');
   assert.equal(dashboard.pets.get(2).instanceId, 'c');
+  assert.equal(dashboard.pets.get(2).working, false);
   assert.deepEqual(primary.waits.map(wait => wait.name), ['a']);
   assert.deepEqual(dashboard.pets.get(2).waits.map(wait => wait.name), ['c']);
   monitor.settings.multiplePets = false;
   await dashboard.syncPets();
+  assert.equal(primary.workPhase, 'typing');
   assert.deepEqual(primary.waits.map(wait => wait.name), ['c', 'b', 'a']);
   assert.deepEqual(primary.waits.map(wait => wait.instanceName), ['c', '新别名', 'a']);
   assert.equal(monitor.pendingWaits.size, 3);
@@ -105,6 +110,7 @@ test('单角色跟随 B 时保留 A 的三条提醒，修改别名、重名和�
   const instances = ['a','b'].map(home => ({ home, id:home, name:home, frontmost:home === 'a' }));
   const monitor = {
     settings:{ ...normalizeSettings(), mode:'follow', multiplePets:false },
+    workPhase: () => '',
     processes:instances.map(({ home }, index) => ({ pid:9001 + index, home })),
     pendingWaits:new Map([1,2,3].map(id => [id, { id, home:'a', name:'相同标题', time:id, event:'question' }])),
   };

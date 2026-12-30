@@ -2,11 +2,13 @@ import { locale, t } from '../../shared/i18n.js';
 import { Menu, screen, app } from 'electron';
 import { CHARACTERS, characterByAsset } from '../../shared/characters.js';
 import { DRAGON_FACE_EXPRESSIONS } from '../../shared/expression.js';
+import { WORK_ACTIONS, isWorkAction } from '../../shared/work-actions.js';
 import { pluginText } from '../../shared/plugins.js';
 // 动作菜单根据角色已有的表情与动作素材提供预览。
 const TASK_ACTIONS = [['companion.complete', 'happy'], ['companion.failure', 'sad']];
 const CHARACTER_ACTIONS = {
-  dragon: [['companion.glow', 'happy'], ['companion.cry', 'sad'], ['companion.pray', 'prayer'], ...DRAGON_FACE_EXPRESSIONS],
+  dragon: [['companion.glow', 'happy'], ['companion.cry', 'sad'], ['companion.pray', 'prayer'],
+    ...DRAGON_FACE_EXPRESSIONS, ...WORK_ACTIONS.map(name => ['companion.' + name, name])],
   maro: [...TASK_ACTIONS, ['companion.brush-hair', 'hair']],
   kokkoro: TASK_ACTIONS,
   kanna: TASK_ACTIONS,
@@ -92,7 +94,8 @@ export function withMenus(Base) {
           enabled: actions.length > 0 && this.appearance.settings?.expressionsEnabled !== false,
           submenu: actions.map(([label, name]) => ({
             label: name.startsWith('pack.') ? label : t(label),
-            enabled: (name !== 'hair' && !name.startsWith('pack.')) || this.appearance.settings?.motion !== false,
+            enabled: this.appearance.settings?.motion !== false
+              || (name !== 'hair' && !isWorkAction(name) && !name.startsWith('pack.')),
             click: () => {
               this.show();
               this.showExpression(name, { preview: true });
@@ -133,7 +136,7 @@ export function withMenus(Base) {
     // 仅菜单内容变化时重建托盘菜单，频繁窗口快照不会打断正在展开的菜单。
     updateMenu() {
       if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
-      // 麻吕的捋头发动作随动态效果开关同步启用。
+      // 捋头发、工作状态动作和插件动作随动画反馈开关同步启用。
       const key = JSON.stringify([locale, this.delegate?.characters?.().map(role => [role.id, role.name]), this.appearance.pack?.portrait, this.delegate?.pluginMenuKey?.(), this.instanceName, !!this.delegate, this.visible, this.state.scale,
         this.shortcutRegistered, this.appearance.asset, this.appearance.settings?.expressionsEnabled, this.appearance.settings?.motion]);
       if (key === this.menuKey) return;

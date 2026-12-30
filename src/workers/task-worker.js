@@ -9,9 +9,15 @@ import { waitResolutions, DesktopWaitReader } from '../core/desktop-waits.js';
 // 定期检查近期日志，目录监听跟踪旧会话的追加，低频核对补齐漏掉的系统事件。
 const RECONCILE_MS = 60000;
 const RECENT_LOG_MS = 10 * 60000;
+const WORKING_PULSE_MS = 60000;
 const CONTEXT_BYTES = 128 * 1024;
 const LOG_TYPES = ['session_meta', 'turn_context', 'token_usage_record'];
 const EVENT_TYPES = ['task_started', ...TASK_END_EVENTS, 'token_count'];
+const TOOL_ITEMS = ['function_call', 'custom_tool_call', 'local_shell_call', 'web_search_call'];
+const TOOL_STARTS = ['exec_command_begin', 'patch_apply_begin', 'mcp_tool_call_begin'];
+const REASONING = ['agent_reasoning', 'agent_reasoning_raw_content'];
+const WORK_MARKERS = [...TOOL_ITEMS, ...TOOL_STARTS, ...REASONING, 'reasoning', 'item_started']
+  .map(type => '"' + type + '"');
 const LOG_MARKERS = LOG_TYPES.map((type) => `"${type}"`);
 const EVENT_MARKERS = EVENT_TYPES.map((type) => `"${type}"`);
 const EMPTY_USAGE = Object.freeze(tokens());
@@ -35,6 +41,29 @@ function taskEvent(line) {
       || (event?.type === 'event_msg' && EVENT_TYPES.includes(event.payload?.type)) ? event : null;
   } catch {
     return null;
+  }
+}
+
+// 只在确认主轮次开始后识别活动类型。工具结果、对话消息和嵌套的同名字段都不是执行信号。
+function workSignal(line, state) {
+  if (!line || !state.working || state.source !== '主任务' || !WORK_MARKERS.some(marker => line.includes(marker))) return;
+  let event;
+  try { event = JSON.parse(line.toString('utf8')); } catch { return; }
+  const { type, payload } = event ?? {};
+  const time = Date.parse(event?.timestamp);
+  if (!Number.isFinite(time) || time < state.working.startedAt || isInheritedEvent(event, state, time)
+    || (payload?.thread_id && payload.thread_id !== state.thread)
+    || (payload?.turn_id && payload.turn_id !== state.working.turn)) return;
+  // 仅返回阶段和时间，不缓存或转发推理内容、调用参数或文件名。
+  const kind = payload?.type;
+  if (type === 'response_item') {
+    if (kind === 'reasoning') return { phase: 'thinking', time };
+    if (TOOL_ITEMS.includes(kind)) return { phase: 'typing', time };
+  } else if (type === 'event_msg') {
+    const item = kind === 'item_started' && payload.item?.type;
+    if (REASONING.includes(kind) || item === 'Reasoning') return { phase: 'thinking', time };
+    if (TOOL_STARTS.includes(kind) || ['CommandExecution', 'FileChange', 'McpToolCall', 'DynamicToolCall', 'WebSearch'].includes(item))
+      return { phase: 'typing', time };
   }
 }
 
@@ -201,6 +230,7 @@ async function checkFile(source, file, changedByWatch) {
         await restoreRecentContext(file, start, state, source.id);
       }
     }
+    let signal;
     for await (const entry of logLines(file, start, stat.size)) {
       offset = entry.offset;
       // 任务继续执行时也可撤销已处理的卡片。没有对应审批时跳过操作结果，避免反序列化工具输出。
@@ -211,13 +241,38 @@ async function checkFile(source, file, changedByWatch) {
             tasks.push({ home: source.id, thread: state.thread, request: answer.request, time: answer.time, event: answer.event, resolved: true });
         }
       }
-      const task = applyTaskEvent(taskEvent(entry.line), state, source.id);
-      if (!task) continue;
+      const boundaryOrUsage = taskEvent(entry.line);
+      const task = applyTaskEvent(boundaryOrUsage, state, source.id);
+      if (!task) {
+        if (boundaryOrUsage) continue;
+        // 一个扫描批次只发送最后的有效阶段，避免同一轮推理和执行反复切换。
+        const next = workSignal(entry.line, state);
+        if (next && (!signal || next.time >= signal.time)) signal = next;
+        continue;
+      }
       if (!(task.time > workerData.startedAt)) continue;
+      if (task.start && (!state.working || (task.time >= state.working.startedAt && state.working.turn !== task.turn))) {
+        state.working = { turn: task.turn, startedAt: task.time, reportedAt: task.time };
+        signal = null;
+      } else if (task.terminal && state.working && state.working.turn === task.turn && task.time >= state.working.startedAt) {
+        state.working = null;
+        signal = null;
+      }
       // 同一日志的边界和用量一起发送，实时提醒和计费观测均独立于账本。
       tasks.push({ home: source.id, thread: task.thread || path.basename(file, '.jsonl'),
         turn: task.turn, time: task.time, status: task.status, source: task.source, turnUsage: task.turnUsage,
         ...(task.start ? { start: true } : {}), ...(task.terminal ? { terminal: true } : {}) });
+    }
+    if (signal && state.working) {
+      tasks.push({ activity: true, home: source.id, thread: state.thread || path.basename(file, '.jsonl'),
+        turn: state.working.turn, ...signal });
+      state.working = { ...state.working, reportedAt: Math.max(state.working.reportedAt, signal.time) };
+    }
+    // 长任务没有阶段信号但仍在写入时，每分钟最多续期一次。
+    if (offset > start && state.working && stat.mtimeMs - state.working.reportedAt >= WORKING_PULSE_MS) {
+      state.working = { ...state.working, reportedAt: stat.mtimeMs };
+      tasks.push({ activity: true, home: source.id, thread: state.thread || path.basename(file, '.jsonl'),
+        turn: state.working.turn, time: stat.mtimeMs });
     }
   }
   source.files.set(file, { key, size: stat.size, mtime: stat.mtimeMs, offset, state });
@@ -352,11 +407,14 @@ async function scan() {
     const batches = await Promise.allSettled([...sources.values()].map(checkSource));
     const events = batches.flatMap((batch) => batch.status === 'fulfilled' ? batch.value : []);
     const starts = events.filter((task) => task.start);
-    const tasks = events.filter((task) => !task.start && !task.resolved);
+    const tasks = events.filter((task) => !task.start && !task.resolved && !task.activity);
+    const activity = events.filter((task) => task.activity);
     waits.push(...events.filter(task => task.resolved));
-    if (tasks.length || waits.length)
-      parentPort.postMessage({ type: 'tasks', tasks, ...(starts.length ? { starts } : {}), ...(waits.length ? { waits } : {}) });
-    else if (starts.length) parentPort.postMessage({ type: 'task-starts', starts });
+    if (tasks.length || waits.length || starts.length || activity.length) {
+      const type = tasks.length || waits.length ? 'tasks' : starts.length ? 'task-starts' : 'task-activity';
+      parentPort.postMessage({ type, ...(type === 'tasks' ? { tasks } : {}), ...(starts.length ? { starts } : {}),
+        ...(waits.length ? { waits } : {}), ...(activity.length ? { activity } : {}) });
+    }
   } finally {
     scanning = false;
     schedule();

@@ -25,6 +25,11 @@ const QUOTA_FRESH_MS = 120000;
 const CLI_RETRY_MS = 5000;
 // 现有原声最长约 1.66 秒，队列留出完整播放和阅读气泡的时间。
 const TASK_NOTICE_GAP_MS = 1750;
+// 与总览的近期任务窗口一致。轮次没有明确结束且日志也不再追加时，收起工作动作。
+const WORKING_IDLE_MS = 10 * 60000;
+// 旧版日志可能只有轮次边界。先显示短暂思考，之后沿用原来的键盘动作。
+const WORKING_INTRO_MS = 2500;
+const TYPING_HOLD_MS = 700;
 
 // 回复只撤销对应卡片。明确结束的轮次、后续新轮次也能清除已失效的等待提醒。
 function waitEnded(wait, boundary) {
@@ -82,6 +87,8 @@ export class Monitor extends EventEmitter {
     this.progress = { done: 0, total: 0 };
     this.alerts = new AlertTracker();
     this.activeTasks = new Map();
+    this.workingThreads = new Map();
+    this.workPhases = new Map();
     this.seenTaskTurns = new Set();
     // 提问和审批按卡片单独去重，不占用本轮完成通知的标记。
     this.seenWaits = new Map();
@@ -306,7 +313,9 @@ export class Monitor extends EventEmitter {
     this.instances = next;
     if (changed || !this.configured) {
       // 被隐藏或移除的实例不再向其它桌宠展示旧对话名。
-      this.receiveWaitEvents([], [], new Set(next.map(instance => instance.id)));
+      const known = new Set(next.map(instance => instance.id));
+      this.receiveWaitEvents([], [], known);
+      this.updateWorking(known);
       this.configured = true;
       if (this.taskWorker) this.configureTaskWorker();
       else if (!this.taskWorkerRetry) this.startTaskWorker();
@@ -332,8 +341,9 @@ export class Monitor extends EventEmitter {
     this.taskWorker = worker;
     worker.on('message', (message) => {
       if (this.taskWorker !== worker) return;
-      if (message.type === 'tasks') this.receiveTaskEvents(message.tasks, message.starts, message.waits);
-      else if (message.type === 'task-starts') this.receiveTaskEvents([], message.starts);
+      if (message.type === 'tasks' || message.type === 'task-starts')
+        this.receiveTaskEvents(message.tasks || [], message.starts, message.waits, message.activity);
+      else if (message.type === 'task-activity') this.updateWorking(new Set(this.instances.map(i => i.id)), [], [], message.activity);
     });
     // 错误随后会触发退出，由退出处理统一恢复，避免重复启动。
     worker.on('error', () => {});
@@ -773,8 +783,85 @@ export class Monitor extends EventEmitter {
     if (changed) this.emit('waits-changed');
   }
 
+  // 桌宠只需知道阶段，不传会话或轮次。多任务同时执行时优先保留正在敲的键盘。
+  workingHomes() {
+    return [...this.workPhases.keys()].sort();
+  }
+
+  workPhase(home) {
+    if (home !== undefined) return this.workPhases.get(home) ?? '';
+    for (const phase of this.workPhases.values()) if (phase === 'typing') return phase;
+    return this.workPhases.size ? 'thinking' : '';
+  }
+
+  // 按批次合并轮次边界，避免首轮扫描或很短的任务先亮再灭。近期终态能挡住重放的开始记录。
+  updateWorking(known, starts = [], terminals = [], activity = []) {
+    const now = Date.now();
+    const ended = new Map();
+    for (const event of [...starts, ...terminals]) {
+      const { home, thread, turn, time, terminal } = event;
+      if (!known.has(home) || !thread || event.source !== '主任务' || !Number.isFinite(time)) continue;
+      const key = JSON.stringify([home, thread]);
+      const current = this.workingThreads.get(key);
+      if (current) {
+        if (time < current.time) continue;
+        if (terminal && !current.terminal && turn && current.turn && turn !== current.turn) continue;
+        if (!terminal && turn && turn === current.turn) continue;
+      }
+      if (!terminal) {
+        // 先前完成的提示可能还在排队，新一轮启动后不再补播那次庆祝。
+        for (const notice of this.mainTaskNotices) if (notice.home === home) notice.workComplete = false;
+      } else if (current && !current.terminal && current.turn === turn && current.lastAt + WORKING_IDLE_MS > now
+        && (!ended.has(home) || time >= ended.get(home).time)) {
+        ended.set(home, event);
+      }
+      this.workingThreads.set(key, { home, turn, time, terminal, lastAt: Math.min(time, now), introUntil: now + WORKING_INTRO_MS });
+    }
+    // 心跳只续期，阶段信号还要按自己的时间去重，迟到的旧信号不能逆转当前动作。
+    for (const { home, thread, turn, time, phase } of activity) {
+      const current = this.workingThreads.get(JSON.stringify([home, thread]));
+      if (!current || current.terminal || current.turn !== turn || !Number.isFinite(time) || time < current.time) continue;
+      current.lastAt = Math.max(current.lastAt, Math.min(time, now));
+      if ((phase !== 'thinking' && phase !== 'typing') || (current.signalAt != null && time <= current.signalAt)) continue;
+      if (phase === 'typing') current.holdUntil = now + TYPING_HOLD_MS;
+      else if (!current.phase && now >= current.introUntil) current.holdUntil = current.introUntil + TYPING_HOLD_MS;
+      current.signalAt = time;
+      current.phase = phase;
+    }
+    let next = Infinity;
+    const phases = new Map();
+    for (const [key, task] of this.workingThreads) {
+      const expires = task.lastAt + WORKING_IDLE_MS;
+      if (!known.has(task.home) || expires <= now) {
+        this.workingThreads.delete(key);
+        continue;
+      }
+      next = Math.min(next, expires);
+      if (task.terminal) continue;
+      let phase = task.phase;
+      if (!phase) {
+        phase = now < task.introUntil ? 'thinking' : 'typing';
+        if (phase === 'thinking') next = Math.min(next, task.introUntil);
+      } else if (phase === 'thinking' && now < task.holdUntil) {
+        phase = 'typing';
+        next = Math.min(next, task.holdUntil);
+      }
+      if (phases.get(task.home) !== 'typing') phases.set(task.home, phase);
+    }
+    clearTimeout(this.workingTimer);
+    if (Number.isFinite(next)) {
+      this.workingTimer = setTimeout(() => this.updateWorking(new Set(this.instances.map(i => i.id))), next - now);
+      this.workingTimer.unref?.();
+    }
+    if (!isDeepStrictEqual(this.workPhases, phases)) {
+      this.workPhases = phases;
+      this.emit('working-changed');
+    }
+    return ended;
+  }
+
   // 计费观测先于免打扰和提醒去重；同一批的子代理通知排在主任务之后。
-  receiveTaskEvents(tasks, starts = [], waits = []) {
+  receiveTaskEvents(tasks, starts = [], waits = [], activity = []) {
     if (this.stopped) return;
     const known = new Set(this.instances.map(({ id }) => id));
     const terminals = new Map();
@@ -784,6 +871,7 @@ export class Monitor extends EventEmitter {
       if (!terminals.has(key) || task.status === 'complete') terminals.set(key, task);
     }
     const relay = this.apiUsage?.observeTasks(starts.filter((task) => known.has(task.home)), [...terminals.values()]);
+    const ended = this.updateWorking(known, starts, terminals.values(), activity);
     this.receiveWaitEvents(waits, [...starts, ...terminals.values()].filter(task => task.source === '主任务'), known);
     const results = new Map();
     for (const task of tasks) {
@@ -804,8 +892,12 @@ export class Monitor extends EventEmitter {
       // 免打扰或关闭子代理时同样消费事件，之后开启时不补播。
       this.seenTaskTurns.add(key);
       if (quiet) continue;
-      if (task.source === '主任务') this.mainTaskNotices.push({ ...task, relay: relay?.get(key) });
-      else if (this.settings.subagentNotifications) this.subagentTaskNotices.push(task);
+      if (task.source === '主任务') {
+        // 同一实例并发结束只庆祝最后一轮成功。未观察到开始、取消或失败时仍沿用普通提醒。
+        const last = ended.get(task.home);
+        const workComplete = last?.status === 'complete' && usageTurnKey(last) === key && !this.workPhase(task.home);
+        this.mainTaskNotices.push({ ...task, relay: relay?.get(key), workComplete });
+      } else if (this.settings.subagentNotifications) this.subagentTaskNotices.push(task);
     }
     this.flushTaskNotices();
   }
@@ -842,6 +934,7 @@ export class Monitor extends EventEmitter {
         dialogueKind: task.status === 'complete' ? 'complete' : task.status === 'cancelled' ? 'cancelled' : 'error',
         event: task.status === 'error' ? 'error' : 'complete',
         expression: task.status === 'complete' ? 'happy' : task.status === 'error' ? 'sad' : null,
+        ...(task.workComplete ? { workComplete: true } : {}),
         turnUsage: task.status === 'complete' ? task.turnUsage : null,
         ...(task.status === 'complete' && task.relay ? { relay: task.relay } : {}),
       } : { event: 'complete', text: t('monitor.subagent-completed') });
@@ -1017,8 +1110,11 @@ export class Monitor extends EventEmitter {
       this.logTimer,
       this.taskWorkerRetry,
       this.taskNoticeTimer,
+      this.workingTimer,
     ])
       clearTimeout(timer);
+    this.workingThreads.clear();
+    this.workPhases.clear();
     for (const c of this.controllers) c.abort();
     const apiStop = this.apiUsage?.stop();
     this.native?.kill();

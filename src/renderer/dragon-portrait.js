@@ -101,8 +101,18 @@ function loadOriginalPortrait(style, outfit, preview) {
       console.warn('原版白衣眼睑暂不可用，沿用内置眨眼：', error.message);
       return null;
     }) : null,
+    // 散发白衣的手臂抬起时，原位要露出同发型的后发。只在桌宠立绘载入时解码一次。
+    !preview && outfit.id === 'white' && style.id === 'loose'
+      ? Promise.all([
+        loadLayer(new URL(style.bodice, root).href, shoulderWidth, shoulderHeight),
+        loadLayer(new URL('arm-left.png', new URL(style.bodice, root)).href, 480, 768),
+        loadLayer(new URL('arm-right.png', new URL(style.bodice, root)).href, 480, 768),
+      ]).catch(error => {
+        console.warn('手臂素材暂不可用，沿用通用动作：', error.message);
+        return null;
+      }) : null,
   ]);
-  return layers.then(([rear, front, clothing, hem, temple, bodice, crown, eyelids]) => {
+  return layers.then(([rear, front, clothing, hem, temple, bodice, crown, eyelids, armPlate]) => {
     const canvas = portraitCanvas();
     const context = canvas.getContext('2d');
     // 耳侧或肩颈需要露出后发时，先恢复前发和耳朵，再从背面补入当前发型。
@@ -143,6 +153,7 @@ function loadOriginalPortrait(style, outfit, preview) {
       context.drawImage(clothing, 0, 0);
     }
     if (eyelids) Object.assign(canvas, eyelids);
+    if (armPlate) canvas.workArms = { portrait: canvas, plate: armPlate[0], sprites: armPlate.slice(1) };
     return canvas;
   });
 }

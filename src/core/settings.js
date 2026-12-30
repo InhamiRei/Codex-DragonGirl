@@ -70,6 +70,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   eyeTracking: true,
   blinkEnabled: true,
   expressionsEnabled: true,
+  typingEnabled: true,
   idleActionCycle: false,
   characterAsset: '',
   characterId: 'dragon',
@@ -123,6 +124,7 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
     'eyeTracking',
     'blinkEnabled',
     'expressionsEnabled',
+    'typingEnabled',
     'idleActionCycle',
     'launchAtLogin',
   ])

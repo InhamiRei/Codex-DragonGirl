@@ -4,6 +4,7 @@ import { withInteraction } from './companion/interaction.js';
 import { withMenus } from './companion/menus.js';
 import { ROOT, ORIGIN, RECT_KEYS } from './companion/constants.js';
 import { t } from '../shared/i18n.js';
+import { isWorkAction } from '../shared/work-actions.js';
 import { Tray, nativeImage, screen, powerMonitor, globalShortcut } from 'electron';
 import path from 'node:path';
 import { characterSize, stageBounds, capturePlacement, restorePlacement, placeBubble } from '../shared/geometry.js';
@@ -54,6 +55,8 @@ export class Companion extends CompanionBase {
     this.secondary = secondary;
     this.delegate = delegate;
     this.appearance = appearance;
+    this.working = false;
+    this.workPhase = '';
     this.facingLeft = false;
     Companion.registry.add(this);
     this.store = new StateStore(path.join(dataDirectory, 'preferences.json'));
@@ -213,6 +216,8 @@ export class Companion extends CompanionBase {
       },
       asset: this.appearance.asset || `${ORIGIN}/assets/characters/codex-dragon-girl.png`,
       visible: !!window && !window.isDestroyed() && window.isVisible(),
+      working: this.working,
+      workPhase: this.workPhase,
       praying: this.bubbleModel.typingId !== null || Boolean(this.prayerWave && !this.prayerWave.started),
       snapEnabled: this.state.snapEnabled,
       // 手动镜像作为基础方向，关闭自动朝向后仍完整保留原来的手动翻转行为。
@@ -337,18 +342,25 @@ export class Companion extends CompanionBase {
   }
 
   // 表情与声音独立；只接受已知表情，隐藏或拖动期间不积压表情消息。
-  showExpression(name, { preview = false } = {}) {
+  showExpression(name, { preview = false, workComplete = false } = {}) {
     const window = this.windows.get('character');
     const characterId = characterByAsset(this.appearance.asset)?.id;
     // 新的五官贴图只适用于龙娘原画，仍由右键和托盘使用同一预览通道。
     const supported = ['happy', 'sad'].includes(name)
       || this.appearance.pack?.portrait.motions?.some(motion => 'pack.' + motion.id === name)
       || (name === 'hair' && characterId === 'maro')
-      || (characterId === 'dragon' && (name === 'prayer' || isDragonFace(name)));
+      || (characterId === 'dragon' && (name === 'prayer' || isDragonFace(name)
+        || (isWorkAction(name) && preview && this.appearance.settings?.motion !== false)));
     if (!supported || this.stopping || this.gesture.active || this.appearance.settings?.expressionsEnabled === false
       || !this.ready.has('character') || !window || window.isDestroyed() || !window.isVisible()) return;
     // 先同步当前可见性，再发出表情；正常桌面点击不能因渲染层残留的隐藏状态而被丢弃。
     this.sendCharacterLayout();
+    // 只有每组工作最后一次成功才附加举手动作。其他角色、关闭动作时仍沿用原有开心表情。
+    if (workComplete && name === 'happy' && characterId === 'dragon' && !this.working && !this.waits.length
+      && this.appearance.settings?.typingEnabled !== false && this.appearance.settings?.motion !== false) {
+      window.webContents.send('dg:expression', { name: 'celebrate', source: 'task' });
+      return;
+    }
     // 动作菜单的请求统一带预览来源，供渲染器选择手动播放姿态。
     window.webContents.send('dg:expression', preview || name === 'hair'
       ? { name, source: preview ? 'preview' : 'idle' } : name);

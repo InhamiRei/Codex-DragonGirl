@@ -25,7 +25,7 @@ else {
   ]));
   core.push(...['update', 'startup', 'position', 'follow', 'bubble', 'bubble-refresh']
     .map((name) => [name, [`scripts/smoke/${name}-smoke.mjs`]]));
-  interaction.push(...['facing', 'eyes', 'blink', 'expression', 'menu', 'sad', 'account-tests', 'performance', 'audio-library']
+  interaction.push(...['facing', 'eyes', 'blink', 'expression', 'typing', 'menu', 'sad', 'account-tests', 'performance', 'audio-library']
     .map((name) => [name, [`scripts/smoke/${name}-smoke.mjs`]]));
   // 新角色从默认选择、逐帧几何与配色到眼部像素都进入正式发布验收。
   characters.push(...['character-smoke', 'dragon-config-smoke', 'maro-frame-audit', 'maro-interaction-smoke', 'maro-gaze-audit',
