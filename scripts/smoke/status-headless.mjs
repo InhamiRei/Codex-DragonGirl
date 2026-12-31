@@ -848,6 +848,38 @@ try {
     await page.clock.runFor(2400);
     assert.equal(await expression(),'sad',kind+' 不应丢掉先前两次眨眼');
   }
+  // 复现无任务时两个循环都设为三次眨眼。固定起步偏移为一次，分别检查顺序和随机播放。
+  for (const random of [false,true]) {
+    await page.goto(origin+'/src/renderer/character.html');
+    await page.waitForFunction(()=>window.ready,null,{polling:50});
+    await page.evaluate(({defaults,random})=>{
+      const m=window.model;
+      window.layout({...m,statusActivity:null});
+      Math.random=()=>0;
+      m.appearance.settings={...defaults,characterId:'dragon',motion:true,expressionsEnabled:true,blinkEnabled:false,
+        idleFaceCycle:true,idleActionCycle:true,idleFaceBlinks:3,idleActionBlinks:3,
+        idleFaceRandom:random,idleActionRandom:random};
+      m.statusActivity={level:0,turns:[]};
+      window.layout(m);
+      m.appearance.settings.blinkEnabled=true;
+      window.layout(m);
+    },{defaults:STATUS_DEFAULTS,random});
+    await page.clock.runFor(9000);
+    assert.equal(await expression(),'sad','同频起步时表情应有独立的播放机会');
+    await page.clock.runFor(8200);
+    if (random) await page.evaluate(()=>{Math.random=()=>.25;});
+    await page.clock.runFor(720);
+    const action=random?'read':'omurice';
+    const layer=page.locator('#dragon-prop[data-action="'+action+'"]');
+    await layer.waitFor({state:'visible'});
+    await page.evaluate(()=>{Math.random=()=>0;});
+    await page.clock.runFor(random?11000:1800);
+    assert.ok(await layer.isVisible());
+    assert.equal(await expression(),random?null:'omurice','待机动作保留原有眼神');
+    await page.clock.runFor(random?5800:10500);
+    assert.ok(await layer.isHidden());
+    assert.equal(await expression(),random?'sad':'heart','下一轮表情不能被待机动作吞掉');
+  }
   // 松绿格纹与白衣对照。任务一直运行，分别让睁眼思考在第三次眨眼前结束，或让放大镜和睁眼敲命令跨过该时刻。
   for (const [outfit,override,thinking] of [
     ['pine-plaid',false,true], ['pine-plaid',true,true],
@@ -863,7 +895,7 @@ try {
       Math.random=()=>.5;
       model.asset=location.origin+'/'+dragonHairstyle(hair).image;
       model.appearance.settings={ ...defaults, characterId:'dragon', dragonHairstyleId:hair, dragonOutfitId:outfit,
-        motion:true, expressionsEnabled:true, idleFaceCycle:true, idleActionCycle:!thinking, blinkEnabled:false,
+        motion:true, expressionsEnabled:true, idleFaceCycle:true, idleFaceBlinks:thinking?3:4, idleActionCycle:false, blinkEnabled:false,
         idleOverridesStatus:override, statusSearch:true, statusCommand:true, statusThink:thinking };
       model.statusActivity={level:0,turns:[]};
       window.layout(model);
@@ -886,6 +918,12 @@ try {
       assert.equal(await expression(),'sad',outfit+' 思考结束后任务仍在运行，第三次眨眼应触发待机动作');
       continue;
     }
+    // 让表情先数一次，再启动三次眨眼的待机循环。两者在同一轮到点，验证工作优先与待机优先两条路径。
+    await page.clock.runFor(3500);
+    await page.evaluate(()=>{
+      window.model.appearance.settings.idleActionCycle=true;
+      window.layout(window.model);
+    });
     await page.clock.runFor(8300);
     assert.equal(await expression(),null);
     await page.evaluate(name=>{
@@ -962,6 +1000,8 @@ try {
       await page.clock.runFor(3400);
       assert.equal(await page.locator('#dragon-prop').isHidden(),true);
       assert.ok(await opacity()>200,'蛋包饭结束后应接回最新的生图调用');
+      await page.clock.runFor(5100);
+      assert.equal(await expression(),'sad','同轮让位的表情应在下次可用的自然眨眼后播放');
     }
     if (override && outfit==='white') {
       // 由循环端上蛋包饭，再通过真实菜单事件换表情，检查打开菜单本身不会收走盘子。

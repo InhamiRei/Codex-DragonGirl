@@ -1240,13 +1240,15 @@ function onIdleBlink() {
     eyes.expressionStarted !== null || dragonMotion.pokeStarted !== null || idlePauseTimer) return;
   idleFace = null;
   const settings = layout.appearance.settings;
+  if (settings.idleFaceCycle && settings.idleActionCycle && !props.name) faceCycle.staggerStart(idleCycle);
   const faceDue = settings.idleFaceCycle && faceCycle.dueOnNextBlink;
   const propDue = settings.idleActionCycle && !props.name && idleCycle.dueOnNextBlink;
   if (settings.idleFaceCycle && !faceDue) faceCycle.afterBlink();
   if (settings.idleActionCycle && !props.name && !propDue) idleCycle.afterBlink();
   pendingProp = propDue && actionCanPlay();
   if (propDue && !pendingProp) idleCycle.resetInterval();
-  if (!faceDue && !pendingProp) return;
+  // 读书等动作期间仍可自然眨眼。表情到点后保留计数，不启动空的停顿计时器。
+  if (!pendingProp && (!faceDue || props.name)) return;
   idleDue = performance.now() + IDLE_PAUSE_MS;
   idlePauseTimer = setTimeout(() => {
     idlePauseTimer = 0;
@@ -1258,9 +1260,10 @@ function onIdleBlink() {
     }
     const s = layout.appearance.settings;
     const action = pendingProp && idleCycle.afterBlink(!actionCanPlay(),s.idleActionRandom);
-    const face = faceDue && faceCycle.afterBlink(!s.idleFaceCycle,s.idleFaceRandom,
+    // 两种循环偶尔仍会同轮到点。只有动作实际接管时，才把表情留给下一次可用的自然眨眼。
+    const face = faceDue && !action && !props.name && faceCycle.afterBlink(!s.idleFaceCycle,s.idleFaceRandom,
       name => !props.closure && !props.impact && statusCycle?.stoppedAt == null &&
-        acceptsFace(name,statusCycle?.pose,action || props.name));
+        acceptsFace(name,statusCycle?.pose,null));
     if (action) void startIdleProp(action);
     if (face) {
       idleFace = face;

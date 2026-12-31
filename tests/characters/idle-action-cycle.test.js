@@ -22,6 +22,36 @@ test('待机动作默认关闭，与自然眨眼和点击表情的开关互相�
   assert.equal(settings.expressionsEnabled, false);
 });
 
+test('同频循环只在一起起步时随机错开，不重置已在进行的计数或改变顺序',t=>{
+  const random=t.mock.method(Math,'random',()=>0);
+  for(const interval of [3,4,5,6]){
+    const face=new IdleActionCycle(),action=new IdleActionCycle();
+    face.setFrequency(interval);
+    action.setFrequency(interval);
+    for(let offset=1;offset<interval;offset++){
+      face.resetInterval();
+      action.resetInterval();
+      random.mock.mockImplementation(()=> (offset-.5)/(interval-1));
+      face.staggerStart(action);
+      assert.equal(face.blinks,offset);
+      assert.equal(action.blinks,0);
+      const calls=random.mock.callCount();
+      face.staggerStart(action);
+      assert.equal(random.mock.callCount(),calls);
+      assert.equal(face.nextIndex,0);
+      assert.equal(action.nextIndex,0);
+      face.resetInterval();
+      action.afterBlink();
+      face.staggerStart(action);
+      assert.equal(face.blinks,0);
+    }
+    face.resetInterval();
+    action.setFrequency(interval===3?4:3);
+    face.staggerStart(action);
+    assert.equal(face.blinks,0);
+  }
+});
+
 test('每三次完整自然眨眼播放一个动作，五种表情按顺序重复', () => {
   const cycle = new IdleActionCycle();
   const order = ['sad', 'heart', 'white-eyes', 'spiral-eyes', 'happy'];

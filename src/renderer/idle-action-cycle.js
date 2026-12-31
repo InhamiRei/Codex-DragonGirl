@@ -33,6 +33,12 @@ export class IdleActionCycle {
     this.resetInterval();
   }
 
+  // 同频且同时从零起步时，表情从 1 到 N−1 中随机取一个初值，之后两个循环各自计数。
+  staggerStart(other) {
+    if (this.interval === other.interval && this.blinks === 0 && other.blinks === 0)
+      this.blinks = 1 + Math.floor(Math.random() * (this.interval - 1));
+  }
+
   // 先判断是否需要停顿，不提前更改序号。
   get dueOnNextBlink() {
     return this.blinks + 1 === this.interval;
