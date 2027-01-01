@@ -272,8 +272,8 @@ async function visibleOutfits(row) {
 
 // 用实际按钮、横向滚轮和键盘试穿，核对默认、最窄和全部卡片放得下时的行为。
 async function verifyOutfitPaging(page, pet, win, row, artifacts) {
-  const previous = page.getByRole('button', { name: '上一页服饰' });
-  const next = page.getByRole('button', { name: '下一页服饰' });
+  const previous = page.getByRole('button', { name: '上一页选项' });
+  const next = page.getByRole('button', { name: '下一页选项' });
   const first = row.getByRole('button', { name: outfitNames[0], exact: true });
   const lastOutfit = DRAGON_OUTFITS.at(-1);
   const last = row.getByRole('button', { name: lastOutfit.name, exact: true });

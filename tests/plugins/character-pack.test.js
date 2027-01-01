@@ -11,6 +11,7 @@ import { useLanguage } from '../../src/shared/i18n.js';
 import { CompanionConfigView } from '../../src/renderer/companion-config.js';
 import { PluginManager } from '../../src/main/plugins.js';
 import { pluginZip } from '../fixtures/plugin-zip.js';
+import { pagedCharacter } from '../fixtures/character-pagination.js';
 
 const sample = await readPluginFolder('examples/plugins/character');
 const idle = 'assets/idle.webp';
@@ -174,6 +175,57 @@ test('四个原版角色换画风和切换语言时保留选项，龙娘瞳色�
   } finally {
     useLanguage();
   }
+});
+
+// 模拟滚动视口，真实卡片尺寸与键盘事件由桌面验收覆盖。
+test('角色包选项按整行宽度分页，翻页保持选中项，缩放后恢复可见位置', () => {
+  const { manifest } = parsePlugin(pagedCharacter(sample));
+  const view = configView([]);
+  const { slots } = packOutfit(manifest.character);
+  const selected = { getAttribute: () => 'true' };
+  let paged = false;
+  view.picker = {
+    clientWidth: 847,
+    // 模拟箭头出现后视口缩窄，完整内容宽度保持不变。
+    toggleAttribute(name, enabled) { paged = enabled; },
+  };
+  view.previousPage = {};
+  view.nextPage = {};
+  view.options = {
+    scrollLeft: 0,
+    get clientWidth() { return paged ? 732 : view.picker.clientWidth; },
+    get scrollWidth() { return view.activeSlot.choices.length * 122; },
+    querySelector(selector) { return selector === ':focus' ? null : selected; },
+    scrollTo({ left }) { this.scrollLeft = Math.max(0, Math.min(left, this.scrollWidth - this.clientWidth)); },
+  };
+  const revealed = [];
+  view.revealOption = tile => revealed.push(tile);
+  for (const slot of slots) {
+    view.activeSlotId = slot.id;
+    view.slots.set(slot.id, { slot });
+    view.choiceOptions = new Map([[slot.choices[0].id, selected]]);
+    view.pageWidth = 0;
+    view.updateOptionPages();
+    assert.equal(paged, true);
+    assert.equal(view.previousPage.ariaDisabled, 'true');
+    view.pageOptions(1);
+    assert.ok(view.options.scrollLeft > 0);
+    assert.equal(view.previousPage.ariaDisabled, 'false');
+    view.updateSelection(slot.id, slot.choices[0].id);
+    assert.deepEqual(revealed, [selected]);
+    view.pageOptions(-1);
+    assert.equal(view.options.scrollLeft, 0);
+    view.picker.clientWidth = 1900;
+    view.updateOptionPages();
+    assert.equal(paged, false);
+    view.picker.clientWidth = 847;
+    view.updateOptionPages();
+    assert.deepEqual(revealed, [selected, selected]);
+    revealed.length = 0;
+  }
+  view.choiceOptions = null;
+  view.updateOptionPages();
+  assert.deepEqual(revealed, []);
 });
 
 // 从真实示例生成独立副本，每次测试只修改正在验证的字段。
