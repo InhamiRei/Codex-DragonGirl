@@ -1,4 +1,6 @@
 import { serving } from '../life/contact.js';
+import { inOpenCabin, liftReading } from '../life/lift.js';
+import { lightTouch, curtainGrip, recordCue } from '../life/action-timing.js';
 import { hero } from '../life/roster.js';
 import { smooth } from '../life/movement.js';
 import { tours, footbridges, visitorHeight } from '../city/visit-paths.js';
@@ -47,6 +49,17 @@ function roomToStand(p, state) {
   });
 }
 
+// 使用家具时只放行空手观察和已经收手的动作，其他操作保留接触与朝向。
+function handsFreeAt(action, t) {
+  switch (action) {
+    case 'art': case 'watch': case 'mirror': case 'smell': return true;
+    case 'lamp': case 'light': return !lightTouch(t);
+    case 'curtain': return !curtainGrip(t);
+    case 'listen': return t > 0 && !recordCue(t);
+    default: return false;
+  }
+}
+
 // 大地图始终由街区模拟决定何时走、何时停。只有住宅和独立地点可申请互动暂停。
 function pauseKind(p, place, site, state) {
   if (place === 'map') return null;
@@ -58,7 +71,11 @@ function pauseKind(p, place, site, state) {
   }
   if (p.mode !== 'use' || !site || p.phase !== 1 || p.site !== site.id ||
       p.job?.kind !== (place === 'home' ? 'activity' : 'shop') ||
-      p.walking || site.hall || !pausable.has(site.action)) return null;
+      p.walking || site.hall) return null;
+  // 站在家具旁看画、收手后驻足，生活状态仍是 use。只允许在平地空手回身。
+  if (place === 'home' && site.clip === 'Idle' && !site.height && !site.cup &&
+      handsFreeAt(site.action, p.time)) return 'stand';
+  if (!pausable.has(site.action)) return null;
   if (site.cup && serving(site.cup, p.phase, p.time).high > 0.6) return null;
   return 'use';
 }
@@ -66,18 +83,20 @@ function pauseKind(p, place, site, state) {
 // 近景资格与暂停资格独立。例如咖啡馆里可以观察饮用动作，但不冻结手里的道具。
 export function interactionContext({ id, p, site, place, staff = false, state, shifts, generation, rig, camera }) {
   const restricted = !!(staff || passing(p, state, shifts, place));
+  // 乘客暂时退出行走队列，门开时仍有实际站位。出厢前的 mode 也是 walk。
+  const passenger = place === 'home' && !staff && p?.hidden && inOpenCabin(p, liftReading(state));
   const closeup = place !== 'map' && !restricted;
   const action = site?.action;
   const pause = restricted ? null : pauseKind(p, place, site, state);
   const walking = p?.mode === 'walk';
-  const free = !!pause && (walking || pause === 'idle' || restful.has(action) || action === 'watch');
+  const free = !!pause && (pause !== 'use' || restful.has(action) || action === 'watch');
   const t = p?.mode === 'use' ? p.time : p?.heldFor ?? 0;
   const cup = site?.cup ? serving(site.cup, p.phase, t) : null;
   const head = cup ? 0.58 * (1 - cup.high * cup.lift) : free ? 1 : restricted ? 0.59 : 0.76;
   const busy = !!(p?.carry || p?.chore || equipment.has(action) || cup?.high > 0.6 ||
     (walking && !pause) || p?.mode === 'enter' || p?.mode === 'exit');
   return {
-    id, p, site, place, staff, generation, rig, camera, restricted, closeup,
+    id, p, site, place, staff, generation, rig, camera, restricted, closeup, passenger,
     pause, canPause: !!pause, brief: restricted || place === 'map' || busy,
     focused: ['type', 'read', 'readSeat', 'play', 'write', 'paint'].includes(action),
     limits: { free, head, walking, seated: site?.clip === 'Sofa' || site?.clip === 'Bench',
@@ -193,22 +212,22 @@ export function createController({ emotion, sound } = {}) {
   // 每个模拟子步重新确认人物、路线和可暂停状态。
   function shouldHold(p, { state, shifts, at }) {
     if (!hold || p.id !== hold.id) return false;
-    const { place, site, mode } = hold;
+    const { place, site, pause } = hold;
     if (at >= hold.end || p !== hold.p || p.job !== hold.job || state.place !== place ||
-        p.mode !== mode || (mode === 'walk' && hold.route !== p.route) ||
-        passing(p, state, shifts, place) || pauseKind(p, place, site, state) !== mode) {
+        (pause === 'walk' && hold.route !== p.route) ||
+        passing(p, state, shifts, place) || pauseKind(p, place, site, state) !== pause) {
       releaseHold(at < hold.end);
       return false;
     }
     if (at < hold.start) return false;
     // 每个半步的两端两脚同时落地。先走完这一步，保持路点、朝向和已经走过的真实距离。
-    if (mode === 'walk' && p.walking && hold.stopped == null) {
+    if (pause === 'walk' && p.walking && hold.stopped == null) {
       const phase = p.gait % 0.5;
       if (phase > 0.03 && phase < 0.47) return false;
     }
     if (hold.stopped == null) {
       hold.stopped = at;
-      if ((mode === 'walk' || mode === 'idle') && hold.round === round)
+      if (pause !== 'use' && hold.round === round)
         hold.angle = bearing(p, hold.camera);
       lastPause = { p, job: p.job, time: p.time };
     }
@@ -222,7 +241,7 @@ export function createController({ emotion, sound } = {}) {
     const { id, p, site, place } = ctx;
     if (!ctx.pause || count > 1 ||
         (lastPause?.p === p && lastPause.job === p.job && lastPause.time === p.time)) return;
-    hold = { id, p, job: p.job, route: p.route, mode: ctx.pause, site, place,
+    hold = { id, p, job: p.job, route: p.route, pause: ctx.pause, site, place,
       start: round.start, end: round.end, camera: ctx.camera, round };
   }
   // 比较角色实例、工作身份和场景代次，防止回应串到另一人。
@@ -264,6 +283,11 @@ export function createController({ emotion, sound } = {}) {
       };
       pauseActor(ctx, count);
       if (audible && response.soundKey) sound?.play(serial, response.soundKey);
+    }
+    // 只借用转身动画，不向生活模拟申请暂停，避免乘客阻塞电梯或被隐藏分支撤销暂停。
+    if (ctx.passenger && !round.passenger) {
+      const { p, camera } = ctx;
+      round.passenger = { p, stopped: at, end: round.end, base: p.yaw, angle: bearing(p, camera) };
     }
     track = kind === 'stroke' ? moveStroke(null, at, intent.dx ?? 0, intent.dy ?? 0) : null;
     // 连点间隔与同人判定沿用画布手势。星光和摸头只占本轮剩余时间，不延长回应或暂停。
@@ -316,8 +340,26 @@ export function createController({ emotion, sound } = {}) {
       sample.specialEyes = eyeFrame(round.eyes, now);
       if (now < round.eyes.start + 180) sample.priorEyes = round.eyes.prior;
     }
+    const rider = round.passenger;
+    if (rider) {
+      if (ctx.passenger) {
+        // 刚进厢时原模拟还在转向轿门，按新的脚下朝向修正剩余转角。
+        if (rider.base !== ctx.p.yaw) {
+          rider.base = ctx.p.yaw;
+          rider.angle = bearing(ctx.p, ctx.camera, rider.angle);
+        }
+        sample.facing = facing(rider, ctx.camera, now, 1);
+        rider.yaw = sample.facing?.yaw ?? 0;
+      } else if (rider.yaw) {
+        // 轮到本人出厢时立即交回双脚，只把上帧的朝向平滑收回。
+        rider.released ??= now;
+        const span = Math.min(220, rider.end - rider.released);
+        sample.releaseYaw = rider.yaw * smooth(1 - (now - rider.released) / span);
+      }
+      return sample;
+    }
     const stopped = hold?.round === round && hold.stopped != null &&
-      hold.mode === ctx.pause && hold.angle != null;
+      hold.pause === ctx.pause && hold.angle != null;
     if (ctx.limits.walking || stopped) {
       const stop = stopped ? hold.stopped : null;
       sample.planted = stop == null ? 0 :

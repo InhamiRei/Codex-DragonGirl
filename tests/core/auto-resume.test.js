@@ -316,36 +316,44 @@ test('队列占用记为跳过，切换账号后暂停旧授权', async t => {
 
 // 实际日志工作线程读取无账号夹具。即使关闭声音、开启免打扰，也必须自动获取原对话编号。
 test('真实任务监听自动识别限额终态，重启保留待办，隐藏实例立即撤销', async t => {
-  const root = await temp(t), home = path.join(root, 'test-home');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-resume-'));
+  const data = path.join(root, 'data');
+  const monitor = new Monitor(data, { testMode: true });
+  let restored;
+  // 断言失败时也先关闭工作线程和 SQLite，避免 Windows 删目录失败后跳过清理。
+  t.after(async () => {
+    const active = restored ?? monitor;
+    if (!active.stopped) await active.stop();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const home = path.join(root, 'test-home');
   const sessions = path.join(home, 'sessions');
   await fs.mkdir(sessions, { recursive: true });
-  const data = path.join(root, 'data');
   const store = new SettingsStore(data);
   await store.save({ manualHomes: [home], autoResumeEnabled: true, soundEnabled: false,
     quietStart: '00:00', quietEnd: '23:59' });
-  const monitor = new Monitor(data, { testMode: true });
-  const restored = new Monitor(data, { testMode: true });
-  t.after(async () => {
-    if (!monitor.stopped) await monitor.stop();
-    if (!restored.stopped) await restored.stop();
-  });
   await monitor.start();
   const turn = randomUUID(), thread = randomUUID();
   // 事件必须位于启用后、重启前，防止重放旧日志被误认为成功恢复快照。
   while (Date.now() <= monitor.taskStartedAt) await setImmediate();
-  const timestamp = new Date().toISOString();
+  const emitted = new Date();
+  const timestamp = emitted.toISOString();
   const payloads = [
     { type: 'session_meta', payload: { id: thread, source: 'vscode', creator_account_id: 'tester' } },
     { type: 'event_msg', payload: { type: 'task_started', turn_id: turn } },
     { type: 'event_msg', payload: { type: 'task_complete', turn_id: turn, error: {
       codex_error_info: 'usage_limit_exceeded', message: '这段错误原文不得保存' } } },
   ];
-  await fs.writeFile(path.join(sessions, 'synthetic.jsonl'),
+  // 首扫还会按文件修改时间跳过旧日志。先对齐事件与文件时间，再一次移入监听目录。
+  const staged = path.join(root, 'synthetic.tmp');
+  await fs.writeFile(staged,
     payloads.map(event => JSON.stringify({ timestamp, ...event })).join('\n') + '\n');
+  await fs.utimes(staged, emitted, emitted);
+  await fs.rename(staged, path.join(sessions, 'synthetic.jsonl'));
   monitor.reconcileTaskLogs();
   const deadline = Date.now() + 7000;
   while (!monitor.autoResume.jobs.size) {
-    assert.ok(Date.now() < deadline);
+    assert.ok(Date.now() < deadline, '任务监听未在 7 秒内识别限额终态');
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   const [candidate] = monitor.autoResume.pending();
@@ -357,6 +365,7 @@ test('真实任务监听自动识别限额终态，重启保留待办，隐藏�
   const snapshot = await fs.readFile(path.join(data, 'snapshots.json'), 'utf8');
   assert.ok(!snapshot.includes('错误原文'));
   assert.equal(JSON.parse(snapshot).waitingResumes[0].turnId, turn);
+  restored = new Monitor(data, { testMode: true });
   await restored.start();
   assert.equal(restored.autoResume.pending()[0].turnId, turn);
   await restored.saveSettings({ ...restored.settings, hiddenHomes: [await fs.realpath(home)] });

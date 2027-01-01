@@ -202,11 +202,13 @@ async function verifyActivity() {
   const heatmap = page.getByRole('button', { name: '热力图', exact: true });
   const line = page.getByRole('button', { name: '折线图', exact: true });
   const expected = expectedUsage();
-  const year = today.slice(0, 4);
+  // 官方样本从昨天往前排列。元旦当天，图表默认展示最新一条官方记录所在的上一年。
+  const latestDay = official[0].startDate;
+  const year = latestDay.slice(0, 4);
   const current = Object.entries(expected).filter(([day]) => day.startsWith(year));
   const localTotal = compact(Object.values(local).reduce((sum, n) => sum + n, 0));
   const yearTotal = compact(current.reduce((sum, [, n]) => sum + n, 0));
-  const latest = '官方至 ' + official[0].startDate.slice(5).replace('-', '/');
+  const latest = '官方至 ' + latestDay.slice(5).replace('-', '/');
   const expectedText = year + ' 年 · ' + yearTotal + ' · ' + current.filter(([, n]) => n > 0).length + ' 个活跃日 · ' + latest;
   const note = first.locator('.metric-note');
   await summary.filter({ hasText: latest }).waitFor();
@@ -219,6 +221,7 @@ async function verifyActivity() {
     ['本机 Tokens 累计', '输入 Tokens', '缓存命中', 'API 参考费用']);
   assert.deepEqual(await application.evaluate(() => globalThis.usageCalls.slice().sort()), ['office', 'primary']);
   assert.equal(await first.locator('.metric-value').textContent(), localTotal);
+  assert.equal(await page.locator('#activity-year').inputValue(), year);
   assert.equal(await summary.textContent(), expectedText);
   assert.equal(await page.locator('#activity-source').inputValue(), 'official');
   assert.equal(await page.locator('[data-activity-mode] svg').count(), 2);
@@ -255,7 +258,7 @@ async function verifyActivity() {
     await page.keyboard.press('Tab');
     await page.waitForFunction(() => document.querySelector('.activity-point.recorded:focus-visible') !== null);
     assert.equal(await lastPoint.evaluate(el => getComputedStyle(el, '::after').width), '6px');
-    assert.equal(await page.locator('#chart-tooltip').innerText(), official[0].startDate + '\n' + compact(official[0].tokens) + ' Tokens');
+    assert.equal(await page.locator('#chart-tooltip').innerText(), latestDay + '\n' + compact(official[0].tokens) + ' Tokens');
     await captureTip('05-tooltip');
     await lastPoint.evaluate(el => el.blur());
     await verifyScrolling();

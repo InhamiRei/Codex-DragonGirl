@@ -51,6 +51,43 @@ function room() {
   return { sim, state, control, context, advance, until, tap, time: () => now };
 }
 
+test('主卧访客收手后从家具实际站位转身，回应结束后继续原动作', async () => {
+  const id = 'grok-girl', lib = await modelFor(id);
+  const rig = characterRig(lib.createActor(T, { detail: 0.445, height: 1.25 }));
+  try {
+    for (const key of ['lampL', 'curtain111', 'bedArt']) {
+      const { state, sim, context, control, advance, until, time } = room();
+      const site = sim.find(key), job = { kind: 'activity', site: key };
+      const p = person(id, site.access, site.yaw);
+      Object.assign(p, { mode: 'enter', site: key, phase: 0.9, job });
+      state.party[0].until = 60;
+      state.party.push(p);
+      state.visit = { stage: 'stay', time: 0, duration: 60 };
+      until(() => p.mode === 'use' && p.time >= 0.16);
+      if (key !== 'bedArt') assert.equal(context(p).canPause, false, key + ' 手还在操作');
+      until(() => p.mode === 'use' && p.site === key && p.time >= 1.9);
+      const { x, z } = site.goal, yaw = p.yaw + 2.79;
+      const camera = { position: { x: x + 3 * Math.sin(yaw), y: 2, z: z + 3 * Math.cos(yaw) } };
+      const ctx = () => ({ ...context(p), camera });
+      const draw = () => poseActor(rig, p, site, state.clock, 1, control.sample(id, time(), ctx()));
+      const before = p.time, light = state.lights[key], initialYaw = p.yaw;
+      control.accept({ id, kind: 'tap', part: 'head', at: time() }, ctx());
+      advance(1200);
+      draw();
+      assert.equal(p.time, before, key);
+      assert.ok(Math.abs(rig.root.rotation.y - yaw) < 1e-6, key);
+      assert.ok(Math.hypot(rig.root.position.x - x, rig.root.position.z - z) < 1e-6, key);
+      advance(1500);
+      advance(1500);
+      draw();
+      assert.equal(rig.root.rotation.y, initialYaw);
+      assert.equal(p.job, job);
+      assert.ok(p.time > before && p.time < before + 0.25);
+      assert.equal(state.lights[key], light);
+    }
+  } finally { rig.dispose(); }
+});
+
 test('四秒固定截止，连点不延时，慢帧分段恢复，暂停不写入存档', () => {
   const { sim, state, tap, advance, until, control } = room();
   const p = state.party[0];

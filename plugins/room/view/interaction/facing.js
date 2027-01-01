@@ -7,8 +7,10 @@ const limit = (a, max) => Math.max(-max, Math.min(max, a));
 export function bearing(p, camera, previous = 0) {
   if (!camera?.position || !p) return previous;
   const { x, y, z } = camera.position;
-  const dx = x - p.x, dz = z - p.z;
-  if (Math.hypot(dx, dz) < Math.max(0.02, Math.abs(y - p.y) * 0.035)) return previous;
+  // 家具的接近点和入位后的实际站位可能不同，站定后按画面里的落脚点计算。
+  const spot = p.mode === 'use' && p.pose ? p.pose : p;
+  const dx = x - spot.x, dz = z - spot.z;
+  if (Math.hypot(dx, dz) < Math.max(0.02, Math.abs(y - spot.y) * 0.035)) return previous;
   return wrap(Math.atan2(dx, dz) - p.yaw);
 }
 

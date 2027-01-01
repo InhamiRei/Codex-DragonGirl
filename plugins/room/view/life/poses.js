@@ -400,7 +400,7 @@ export function poseActor(rig, p, site, clock, scale = 1, emotion) {
   const { root } = rig;
   root.scale.setScalar(scale);
   root.position.set(pos.x, altitude(pos), pos.z);
-  root.rotation.y = p.yaw + (emotion?.facing?.yaw ?? 0);
+  root.rotation.y = p.yaw + (emotion?.facing?.yaw ?? emotion?.releaseYaw ?? 0);
   root.updateMatrixWorld(true);
   if (site && p.phase > 0) {
     const shift = smooth((p.phase - 0.26) / 0.59);
@@ -429,7 +429,8 @@ export function poseActor(rig, p, site, clock, scale = 1, emotion) {
           root.position.y += site.height * smooth((p.phase - 0.156) / 0.376);
         if (site.action === 'reach') root.position.y += 0.275 * shift;
         if (site.action === 'billiards') root.position.y += 0.384 * shift;
-        gestures(rig, p, site, t, w);
+        // 回身时先把望向家具的动作淡出，转回后从同一帧继续。
+        gestures(rig, p, site, t, w * (1 - (emotion?.facing?.gaze ?? 0)));
     }
   } else if (p.walking || p.step) {
     rig.sample('Walk', p.gait * 1.08);

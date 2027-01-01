@@ -5,6 +5,7 @@ import { defaults } from '../../plugins/room/view/layout.js';
 import { hero, modelFor, neighbors } from '../../plugins/room/view/life/roster.js';
 import { simulation } from '../../plugins/room/view/life/simulation.js';
 import { excursions } from '../../plugins/room/view/life/excursions.js';
+import { liftReading } from '../../plugins/room/view/life/lift.js';
 import { person, walk } from '../../plugins/room/view/life/movement.js';
 import { point } from '../../plugins/room/view/life/routes.js';
 import { characterRig } from '../../plugins/room/view/life/rig.js';
@@ -75,6 +76,64 @@ async function scene(place, angle) {
   const sample = () => c.sample(hero, now, ctx());
   return { c, p, rig, state, sim, scale, camera, draw, advance, face, tap, sample };
 }
+
+test('电梯里站定的 Grok 在开门时转向镜头，同行者照常出入，进出厢不改路线', async () => {
+  let now = 0;
+  const c = createController();
+  const sim = simulation(defaults(), null, {
+    now: epoch, seed: 21, excursions, shouldHold: c.shouldHold, monotonic: () => now,
+  });
+  const { state, shifts } = sim, id = 'grok-girl';
+  sim.home.returnHome([hero, id]);
+  const p = state.party[1], camera = new T.PerspectiveCamera();
+  const ctx = () => interactionContext({ id, p, state, shifts, camera, place: 'home' });
+  const advance = (ms) => {
+    now += ms;
+    c.tick(now, ctx());
+    sim.advance(epoch + now, true);
+  };
+  const until = (ready) => {
+    for (let i = 0; i < 1000 && !ready(); i++) advance(50);
+    assert.ok(ready());
+  };
+  const lib = await modelFor(id);
+  const rig = characterRig(lib.createActor(T, { detail: 0.445, height: 1.25 }));
+  function tap(angle) {
+    assert.ok(ctx().passenger);
+    assert.ok(!ctx().canPause && !ctx().closeup);
+    const at = [p.x, p.z], job = p.job, route = p.route;
+    camera.position.set(p.x + 4 * Math.sin(angle), 2.2, p.z + 4 * Math.cos(angle));
+    const reply = c.accept({ id, at: now, kind: 'tap', part: 'head' }, ctx());
+    advance(200);
+    assert.equal(c.accept({ id, at: now, kind: 'tap', part: 'head', count: 2 }, ctx()).end, reply.end);
+    advance(350);
+    const sample = c.sample(id, now, ctx());
+    poseActor(rig, p, null, state.clock, 1, sample);
+    assert.ok(Math.abs(wrap(rig.root.rotation.y - angle)) < 1e-6);
+    assert.deepEqual([p.x, p.z], at);
+    assert.equal(p.job, job);
+    assert.equal(p.route, route);
+  }
+  try {
+    assert.ok(!ctx().passenger);
+    until(() => liftReading(state).gap > 0.95);
+    assert.ok(p.hidden && p.job.fromLift && !p.walking);
+    tap(-0.55);
+    assert.ok(!state.party[0].hidden && p.hidden);
+    until(() => !p.hidden);
+    assert.ok(!ctx().passenger && !c.sample(id, now, ctx())?.facing);
+    until(() => !state.homecoming);
+    assert.ok(sim.interact('lift'));
+    until(() => p.hidden && p.job?.kind === 'liftOut');
+    assert.equal(p.mode, 'away');
+    tap(0.48);
+    assert.equal(p.yaw, 0, '乘客模拟仍面向门口');
+    advance(650);
+    assert.equal(c.sample(id, now, ctx()), null);
+    until(() => state.lift.phase === 'down');
+    assert.ok(!ctx().passenger);
+  } finally { rig.dispose(); }
+});
 
 test('大地图真实行程中点击和连点与未点击逐帧同行，只有头部偏航改变', async () => {
   const { rig, p, tap, sample, face, draw, advance } = await scene('map', 1.36);
