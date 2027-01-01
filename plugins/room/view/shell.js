@@ -197,6 +197,23 @@ function curtain(parent, kit, sign, width, color) {
   };
 }
 
+// 自动剖墙只检查从取景点到镜头的有限视线。穿过门洞、墙外或墙顶时保留完整隔墙。
+export function fullPartition(wall, camera, target, base, { wallMode = 'auto', stack, high }) {
+  if (stack || wallMode === 'low') return false;
+  if (wallMode === 'full') return true;
+  if (high) return false;
+  // 两种室内墙段分别沿 Z 和 X 轴排列，墙高相对于所在楼层。
+  const axis = wall.mode === 'divider' ? 'x' : 'z';
+  const along = axis === 'x' ? 'z' : 'x';
+  const distance = camera[axis] - target[axis];
+  if (Math.abs(distance) < 1e-6) return true;
+  const t = (wall[axis] - target[axis]) / distance;
+  if (t <= 0 || t >= 1) return true;
+  const offset = target[along] + (camera[along] - target[along]) * t - wall[along];
+  const height = target.y + (camera.y - target.y) * t - base;
+  return Math.abs(offset) > wall.width / 2 || height < 0 || height > wall.height;
+}
+
 // 每层独立的墙面、玻璃构件、栏杆和固定陈设共享剖切状态。
 export function shell(parent, kit, level, finish) {
   const { wood, darkWood, brass, bulb, glass, ink, cream, surface, group, block, rod } = kit;
@@ -367,12 +384,15 @@ export function shell(parent, kit, level, finish) {
     }
   }
   // 只改变几何体对相机的遮挡，保留灯光和投影。
-  function cutaway(camera, target, { editing, wide, stack, below }) {
+  function cutaway(camera, target, { editing, wide, stack, below, wallMode }) {
     const high = Math.hypot(camera.x - target.x, camera.z - target.z) < 0.18 * (camera.y - target.y);
+    const view = { wallMode, stack, high };
 
     for (const w of walls) {
       let visible = false;
-      if (!high) {
+      if (w.interior) {
+        visible = fullPartition(w, camera, target, parent.position.y, view);
+      } else if (!high) {
         switch (w.mode) {
           case 'back':
             visible = camera.z > w.z;
@@ -386,12 +406,6 @@ export function shell(parent, kit, level, finish) {
           case 'right':
             visible = camera.x < w.x;
             break;
-          case 'inside':
-            visible = !wide && !editing && !stack && (camera.z - w.z) * (target.z - w.z) > 0;
-            break;
-          case 'divider':
-            visible = !wide && !editing && !stack && (camera.x - w.x) * (target.x - w.x) > 0;
-            break;
         }
       }
       if (below && !w.interior) visible = true;
@@ -399,9 +413,9 @@ export function shell(parent, kit, level, finish) {
       // 试摆斜视显示虚化的原墙和窗框，俯视只留墙脚，门洞沿用原始分段。
       w.full.visible = editing ? !high : visible;
       w.trim.visible = editing || !visible;
-      // 近景中跨过隔墙观察时将护墙压到踢脚高度，避免近处一整堵墙占满底部。
+      // 仅自动避让的遮挡段压到踢脚高度。全景与近景沿用同一高度，缩放不会突然切墙。
       if (editing) w.trim.scale.y = w.solid ? (w.interior ? 0.44 : 4) : 6;
-      else w.trim.scale.y = w.interior && !wide && !stack && !visible && !high ? 0.427 : 1;
+      else w.trim.scale.y = w.interior && wallMode !== 'low' && !stack && !visible && !high ? 0.427 : 1;
     }
     for (const { node, occludes } of screens) node.visible = wide || stack || !occludes(camera, target);
     for (const g of overhead) {

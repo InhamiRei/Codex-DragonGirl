@@ -3,6 +3,18 @@ import { decorationLabels } from './decoration/copy.js';
 // 文案随插件更新，不把家具词条写进主程序或其他插件。
 const languages = ['zh-CN', 'zh-TW', 'zh-HK', 'en-US', 'ja-JP', 'ko-KR'];
 const copy = {
+  wallTitle: ['室内隔墙', '室內隔牆', '室內間牆', 'Interior walls', '室内の壁', '실내 벽'],
+  wallHint: [
+    '单层浏览时，自动模式只降低挡住视线的隔墙。俯视时显示矮墙。',
+    '單層瀏覽時，自動模式只降低擋住視線的隔牆。俯視時顯示矮牆。',
+    '瀏覽單層時，自動模式只降低擋住視線的間牆。俯視時顯示矮牆。',
+    'On one floor, Auto lowers walls that block your view. From above, it lowers all walls.',
+    '自動では、各階で視界を遮る壁だけを低くします。真上から見るとすべて低くなります。',
+    '자동 모드는 한 층에서 시야를 가리는 벽만 낮춥니다. 위에서 내려다볼 때는 모든 벽을 낮춥니다.',
+  ],
+  wallAuto: ['自动避让', '自動避讓', '自動避讓', 'Auto', '自動', '자동'],
+  wallFull: ['完整墙', '完整牆', '完整牆', 'Full', '高い壁', '전체 벽'],
+  wallLow: ['矮墙', '矮牆', '矮牆', 'Low', '低い壁', '낮은 벽'],
   interactionEnabled: [
     '角色互动',
     '角色互動',

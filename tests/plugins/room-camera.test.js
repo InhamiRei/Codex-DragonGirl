@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../../plugins/room/view/vendor/three.module.min.js';
 import { orbitCamera } from '../../plugins/room/view/camera.js';
+import { fullPartition } from '../../plugins/room/view/shell.js';
+import { mountWalls } from '../../plugins/room/view/decoration/mounts.js';
 import { softwareRenderer } from '../../plugins/room/view/motion.js';
 import { cameraInput, followDelay } from '../../plugins/room/view/life/camera-input.js';
 import { placeNames } from '../../plugins/room/view/life/nameplates.js';
@@ -24,6 +26,40 @@ function wheelView() {
   }
   return { lens, drift };
 }
+
+// 无界面回归，直接以主屋实际相机、墙宽和门洞复现隔墙缩远消失。
+test('住宅全景和 1.53 倍前后保持餐厅、卫浴、卧室和电视隔墙', () => {
+  const { lens } = wheelView();
+  const view = lens.snapshot();
+  for (const zoom of [1, 1.529, 1.531, 2]) {
+    lens.restore({ ...view, zoom });
+    lens.update();
+    assert.equal(lens.wide(), zoom < 1.53);
+    for (const id of ['bed-dining', 'bath-entry-left', 'bath-entry-right', 'bath-bed', 'bath-office', 'lounge-tv']) {
+      const part = mountWalls.get(id);
+      const wall = { ...part, mode: part.nx ? 'divider' : 'inside', height: 2.99 };
+      assert.ok(fullPartition(wall, lens.camera.position, lens.target, 0, { wide: lens.wide() }), id);
+    }
+  }
+});
+
+// 无界面验证两种墙向的有限相交，楼层偏移、墙顶和两端都必须参与计算。
+test('仅降低挡住取景点的墙段，完整墙与矮墙可覆盖自动模式，整栋保留剖面', () => {
+  for (const mode of ['inside', 'divider']) {
+    const wall = { mode, width: 3, x: 0, z: 0, height: 3 };
+    // 旋转相同场景，让视线分别沿两条坐标轴穿过二层的墙。
+    const point = (d, offset, y) => mode === 'inside' ? { x: offset, y, z: d } : { x: d, y, z: offset };
+    const target = point(-2, 0, 5), camera = point(2, 0, 7);
+    assert.equal(fullPartition(wall, camera, target, 4, {}), false);
+    assert.equal(fullPartition(wall, camera, target, 4, { wallMode: 'full' }), true);
+    assert.equal(fullPartition(wall, camera, target, 4, { stack: true, wallMode: 'full' }), false);
+    for (const eye of [point(-6, 0, 8), point(2, 4, 7), point(2, 0, 10), point(-2, 5, 5)]) {
+      assert.equal(fullPartition(wall, eye, target, 4, {}), true);
+      assert.equal(fullPartition(wall, eye, target, 4, { wallMode: 'low' }), false);
+      assert.equal(fullPartition(wall, eye, target, 4, { high: true }), false);
+    }
+  }
+});
 
 test('住宅 1200×800 同帧连续缩放和反滚不丢失 (810,430) 锚点', () => {
   for (const deltas of [[-100, -100], [-100, 100]]) {

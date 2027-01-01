@@ -14,6 +14,38 @@ function context(write, value = original()) {
   return { store, state, clock };
 }
 
+// 无界面检查设置失败回滚、旧档默认值和装修草稿的独立性。
+test('隔墙选项跨重载和装修应用保留，旧档和未知值采用自动避让', async () => {
+  const writes = [];
+  let reject = false;
+  // 记录隔离的宿主存档副本，模拟写入失败。
+  const write = async (value) => {
+    if (reject) throw Error('模拟写入失败');
+    writes.push(structuredClone(value));
+  };
+  const { store } = context(write);
+  assert.equal(store.wallMode, 'auto');
+  assert.equal(context(write, { ...original(), wallMode: 'bad' }).store.wallMode, 'auto');
+  assert.equal(await store.setWallMode('bad'), false);
+  const draft = stash('sofa');
+  await store.checkpoint(draft);
+  assert.ok(await store.setWallMode('full'));
+  assert.deepEqual(writes.at(-1).draft, draft);
+  const restored = context(write, writes.at(-1)).store;
+  assert.equal(restored.wallMode, 'full');
+  reject = true;
+  assert.equal(await restored.setWallMode('low'), false);
+  assert.equal(restored.wallMode, 'full');
+  reject = false;
+  assert.ok(await restored.apply(draft, { snapshot: { clock: 10 } }));
+  assert.equal(writes.at(-1).wallMode, 'full');
+  assert.equal(writes.at(-1).floors.sofa, 0);
+  assert.ok(await restored.setWallMode('low'));
+  assert.equal(context(write, writes.at(-1)).store.wallMode, 'low');
+  assert.ok(await restored.setWallMode('auto'));
+  assert.equal(context(write, writes.at(-1)).store.wallMode, 'auto');
+});
+
 test('旧布局补全楼层，跨层组合与已收纳物件可重载，不接受缺件、异常坐标或拆组', () => {
   const legacy = readHome(original());
   assert.deepEqual(legacy.floors, homeFloors());

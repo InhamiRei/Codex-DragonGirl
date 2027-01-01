@@ -235,7 +235,7 @@ export function createScene(canvas, initial, project, editPanel = null) {
       faces = { id, level: floor, set: availableFaces(id, floor, mounts, layout, floors) };
     return faces.set;
   }
-  let floors = null, realView = false;
+  let floors = null, realView = false, wallMode = 'auto';
   let floor = 1,
     editing = false,
     time = 'day',
@@ -628,6 +628,7 @@ export function createScene(canvas, initial, project, editPanel = null) {
         if (set.root.visible) {
           set.house.cutaway(camera.position, target, {
             editing: grid,
+            wallMode,
             wide: lens.wide(),
             stack: !floor,
             below: false,
@@ -796,6 +797,11 @@ export function createScene(canvas, initial, project, editPanel = null) {
   resize();
   return {
     floor: show,
+    // 设置只改变主屋剖切，保留当前楼层、观察方向和跟随目标。
+    walls(mode) {
+      wallMode = mode;
+      request();
+    },
     // 视图与模拟相互独立。共享场所对象只用于绘制、遮挡拾取和镜头定位。
     connect(life) {
       residents = life;

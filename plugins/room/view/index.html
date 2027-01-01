@@ -330,6 +330,20 @@
           </section>
           <section class="setting-row">
             <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 21V4h18v17M3 12h7m4 0h7M10 4v8m4 0v9" />
+            </svg>
+            <div>
+              <h2 id="wall-title" data-text="wallTitle"></h2>
+              <p id="wall-hint" data-text="wallHint"></p>
+            </div>
+            <div id="wall-mode" class="switches" role="group" aria-labelledby="wall-title" aria-describedby="wall-hint">
+              <button data-walls="auto" data-text="wallAuto" aria-pressed="true"></button>
+              <button data-walls="full" data-text="wallFull" aria-pressed="false"></button>
+              <button data-walls="low" data-text="wallLow" aria-pressed="false"></button>
+            </div>
+          </section>
+          <section class="setting-row">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 0-3-3M3 16h8a3 3 0 1 1-3 3" />
             </svg>
             <div>

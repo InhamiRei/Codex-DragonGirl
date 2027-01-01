@@ -267,6 +267,9 @@ dialog h2,
 .clock-options {
   display: grid;
   gap: 8px;
+}
+.clock-options,
+#wall-mode {
   min-width: 228px;
 }
 #settings .switches button {
@@ -306,10 +309,12 @@ dialog h2,
     column-gap: 10px;
     padding: 15px 0;
   }
-  .setting-row:first-child > div:first-of-type {
+  .setting-row:first-child > div:first-of-type,
+  .setting-row:has(#wall-mode) > div:first-of-type {
     grid-column: 2 / -1;
   }
-  .clock-options {
+  .clock-options,
+  #wall-mode {
     grid-column: 1 / -1;
     min-width: 0;
   }

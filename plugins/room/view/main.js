@@ -152,7 +152,7 @@ function status(code = '', error = false) {
       error ? 2400 : 1650,
     );
 }
-// 时钟、生活和装修统一提交，地图和其他场所同样保留住宅草稿。
+// 时钟、生活、隔墙和装修统一提交，地图和其他场所同样保留住宅草稿。
 function save() {
   if (initial.probe || !store || disposed) return;
   return store.save();
@@ -677,6 +677,23 @@ function refreshWallHint() {
 }
 // 隔离插件内的交互与宿主事件绑定。
 function bind() {
+  // 按存档初始化隔墙选项，保存期间避免重复提交或被旧回执覆盖。
+  const walls = $('wall-mode').children;
+  function renderWalls() {
+    scene.walls(store.wallMode);
+    for (const button of walls) {
+      button.disabled = false;
+      button.setAttribute('aria-pressed', String(button.dataset.walls === store.wallMode));
+    }
+  }
+  renderWalls();
+  // 等待宿主保存完成再切换画面，失败时保持原选项。
+  for (const button of walls) button.onclick = async () => {
+    if (button.disabled || button.dataset.walls === store.wallMode) return;
+    for (const item of walls) item.disabled = true;
+    await store.setWallMode(button.dataset.walls);
+    if (!disposed) renderWalls();
+  };
   travel.display('home', origin);
   travel.loading('home');
   panel = decorationPanel({
@@ -1000,8 +1017,9 @@ async function start() {
   scene.draw();
   scene.setVisible(visible && !document.hidden);
   curtain.visible(visible && !document.hidden);
+  // 安装试运行写入完整的新版住宅副本，同时原样保留旧档的时钟和角色进度。
   if (initial.probe && initial.save && initial.save.version !== STORE_VERSION)
-    await api.save({ ...initial.save, version: STORE_VERSION, layout });
+    await api.save({ ...initial.save, version: STORE_VERSION, layout, floors, mounts });
   await api.ready();
   if (initial.probe) {
     initializing = false;

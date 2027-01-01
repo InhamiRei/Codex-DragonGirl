@@ -11,6 +11,8 @@ import { checkRoomNavigation } from './room-dashboard.mjs';
 import { orbitCamera } from '../../plugins/room/view/camera.js';
 import * as T from '../../plugins/room/view/vendor/three.module.min.js';
 import { readLayout, defaults, RISE, onFloor, STORE_VERSION } from '../../plugins/room/view/layout.js';
+import { homeFloors } from '../../plugins/room/view/decoration/placement.js';
+import { defaultMounts } from '../../plugins/room/view/decoration/mounts.js';
 
 // 只在静音无界面内核运行，禁止继承调试器和系统桌面。
 if (process.env.PWDEBUG) throw Error('仅支持静默无头检查');
@@ -659,6 +661,14 @@ try {
     await page.click('#prefs');
     assert.equal(await page.locator('#decorate').count(), 0);
     assert.ok(await page.isVisible('#decorate-hint'));
+    // 静音无头页面操作隔墙选项，只修改显示设置，不改变家具和楼层。
+    assert.equal(await page.getAttribute('#wall-mode [aria-pressed="true"]', 'data-walls'), 'auto');
+    for (const mode of ['low', 'full']) {
+      await page.click('[data-walls="' + mode + '"]');
+      await page.waitForSelector('[data-walls="' + mode + '"][aria-pressed="true"]');
+      assert.equal((await saved()).wallMode, mode);
+      assert.deepEqual((await saved()).layout, defaults());
+    }
     await page.click('#close-settings');
     await page.waitForSelector('#room-edit');
     await page.click('#top');
@@ -701,6 +711,19 @@ try {
     await ready();
     assert.equal(await page.getAttribute('#golden', 'aria-pressed'), 'true');
     assert.deepEqual(readLayout(await saved()), defaults());
+    assert.equal(await page.getAttribute('#wall-mode [aria-pressed="true"]', 'data-walls'), 'full');
+    // 用上一版的布局和当前角色快照验证安装试运行，不能推进作息或覆盖时钟。
+    const previousRoom = { version: 2, layout: defaults(), clock: (await saved()).clock, life: (await saved()).life };
+    previousRoom.layout.telescope[2] = 1;
+    await page.evaluate((save) => {
+      window.setState({ visible: false, dark: false });
+      sessionStorage.setItem('save', JSON.stringify(save));
+      sessionStorage.setItem('probe', 'yes');
+    }, previousRoom);
+    await page.reload();
+    await ready();
+    assert.deepEqual(await saved(), { ...previousRoom, version: STORE_VERSION, floors: homeFloors(), mounts: defaultMounts() });
+    assert.equal(await page.evaluate(() => window.writeCount), 1);
     // 注入旧包测试数据后执行真实试运行协议，只有校验成功的迁移副本会写入。
     old.layout.seatE[2] = 3;
     await page.evaluate((save) => {
@@ -711,7 +734,7 @@ try {
     }, old);
     await page.reload();
     await ready();
-    assert.deepEqual(await saved(), { version: STORE_VERSION, layout: readLayout(old) });
+    assert.deepEqual(await saved(), { version: STORE_VERSION, layout: readLayout(old), floors: homeFloors(), mounts: defaultMounts() });
     assert.equal(await page.evaluate(() => window.writeCount), 1);
     await page.evaluate(() => {
       sessionStorage.removeItem('probe');
