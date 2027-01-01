@@ -1,4 +1,5 @@
 import '../require-test-desktop.mjs';
+import { visibleOptions, verifyOptionPages } from './gear-pages.mjs';
 import { installRoleFixtures } from './installed-roles.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -253,23 +254,6 @@ async function verifyOutfitThumbnails(options, artifacts) {
   await fs.writeFile(path.join(artifacts, 'dragon-outfit-thumbnails.png'), Buffer.from(png, 'base64'));
 }
 
-// 仅统计水平视口内完整显示的卡片，同时检查每件衣服都与第一件在同一行。
-async function visibleOutfits(row) {
-  const result = await row.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    const cards = [...element.children];
-    const first = cards[0].getBoundingClientRect();
-    const visible = cards.filter((card) => {
-      const bounds = card.getBoundingClientRect();
-      return bounds.left >= box.left - 1 && bounds.right <= box.right + 1;
-    });
-    return { singleRow: cards.every((card) => card.getBoundingClientRect().top === first.top),
-      names: visible.map((card) => card.textContent) };
-  });
-  assert.ok(result.singleRow, '服饰卡片发生换行');
-  return result.names;
-}
-
 // 用实际按钮、横向滚轮和键盘试穿，核对默认、最窄和全部卡片放得下时的行为。
 async function verifyOutfitPaging(page, pet, win, row, artifacts) {
   const previous = page.getByRole('button', { name: '上一页选项' });
@@ -278,14 +262,14 @@ async function verifyOutfitPaging(page, pet, win, row, artifacts) {
   const lastOutfit = DRAGON_OUTFITS.at(-1);
   const last = row.getByRole('button', { name: lastOutfit.name, exact: true });
   const slot = page.locator('.dragon-slot[data-slot="clothes"]');
-  assert.deepEqual(await visibleOutfits(row), outfitNames.slice(0, 6));
+  assert.deepEqual(await visibleOptions(row), outfitNames.slice(0, 6));
   assert.ok(await previous.isDisabled());
   const originalY = await page.locator('#content-scroll').evaluate((el) => el.scrollTop);
   for (let offset = 6; offset < outfitNames.length; offset += 6) await next.click();
   assert.ok(await next.isDisabled());
-  assert.deepEqual(await visibleOutfits(row), outfitNames.slice(-6));
+  assert.deepEqual(await visibleOptions(row), outfitNames.slice(-6));
   await verifyStableGear(page);
-  assert.deepEqual(await visibleOutfits(row), outfitNames.slice(-6), '后台刷新把衣柜拉回了首页');
+  assert.deepEqual(await visibleOptions(row), outfitNames.slice(-6), '后台刷新把衣柜拉回了首页');
   assert.equal(await pet.locator('#portrait').getAttribute('data-outfit'), 'white');
   assert.equal(await first.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('#content-scroll').evaluate((el) => el.scrollTop), originalY);
@@ -293,7 +277,7 @@ async function verifyOutfitPaging(page, pet, win, row, artifacts) {
   await row.hover();
   await page.mouse.wheel(-1600, 0);
   await page.waitForFunction(() => document.querySelector('[data-page="previous"]').ariaDisabled === 'true');
-  assert.deepEqual(await visibleOutfits(row), outfitNames.slice(0, 6));
+  assert.deepEqual(await visibleOptions(row), outfitNames.slice(0, 6));
   await first.focus();
   await page.keyboard.press('End');
   await page.keyboard.press('ArrowLeft');
@@ -305,7 +289,7 @@ async function verifyOutfitPaging(page, pet, win, row, artifacts) {
   await previous.click();
   await slot.click();
   await slot.click();
-  assert.ok((await visibleOutfits(row)).includes(outfitNames.at(-1)), '重开衣柜应能看到身上穿的服饰');
+  assert.ok((await visibleOptions(row)).includes(outfitNames.at(-1)), '重开衣柜应能看到身上穿的服饰');
   assert.equal(await last.getAttribute('aria-pressed'), 'true');
   await page.locator('.dragon-gear-picker').screenshot({ path: path.join(artifacts, 'dragon-outfit-page.png'), animations: 'disabled' });
 
@@ -319,7 +303,7 @@ async function verifyOutfitPaging(page, pet, win, row, artifacts) {
     });
     if (allFit) {
       await next.waitFor({ state: 'hidden' });
-      assert.deepEqual(await visibleOutfits(row), outfitNames);
+      assert.deepEqual(await visibleOptions(row), outfitNames);
       assert.equal(await previous.isVisible(), false);
     } else {
       assert.ok(await next.isVisible());
@@ -329,15 +313,15 @@ async function verifyOutfitPaging(page, pet, win, row, artifacts) {
     await page.waitForFunction(() => innerWidth < 900 && document.querySelector('.dragon-gear-picker[data-paged]'));
     await slot.click();
     await slot.click();
-    assert.deepEqual(await visibleOutfits(row), outfitNames.slice(-4));
+    assert.deepEqual(await visibleOptions(row), outfitNames.slice(-4));
     const lastPage = Math.ceil(outfitNames.length / 4) - 1;
     for (let pageIndex = lastPage - 1; pageIndex >= 0; pageIndex--) {
       await previous.click();
-      assert.deepEqual(await visibleOutfits(row), outfitNames.slice(pageIndex * 4, pageIndex * 4 + 4));
+      assert.deepEqual(await visibleOptions(row), outfitNames.slice(pageIndex * 4, pageIndex * 4 + 4));
     }
-    assert.deepEqual(await visibleOutfits(row), outfitNames.slice(0, 4));
+    assert.deepEqual(await visibleOptions(row), outfitNames.slice(0, 4));
     for (let pageIndex = 0; pageIndex < lastPage; pageIndex++) await next.click();
-    assert.deepEqual(await visibleOutfits(row), outfitNames.slice(-4));
+    assert.deepEqual(await visibleOptions(row), outfitNames.slice(-4));
   } finally {
     await win.evaluate((window) => { window.webContents.setZoomFactor(1); window.setSize(1160, 820); });
   }
@@ -918,25 +902,18 @@ async function verifyConfiguration() {
       && Math.abs((art.top - topLeft.bottom) - (bottomLeft.top - art.bottom)) < 1
       && wardrobe.scrollWidth <= wardrobe.clientWidth;
   }), true);
-  // 最小窗口展开画风后，六张选项卡和名称都应直接出现在视口内。
-  for (const [slot, names] of [['white-art', artStyleNames], ['hair', hairstyleNames]]) {
-    const compactOptions = await openGearOptions(dashboard, slot, ...names);
-    if (slot === 'white-art') {
-      assert.ok(await compactOptions.evaluate((row) => {
-        const viewport = document.querySelector('#content-scroll').getBoundingClientRect();
-        const buttons = [...row.querySelectorAll('button')];
-        return buttons.every((button) => button.offsetTop === buttons[0].offsetTop
-          && button.getBoundingClientRect().top >= viewport.top && button.getBoundingClientRect().bottom <= viewport.bottom);
-      }));
-    }
-    assert.ok(await compactOptions.evaluate((row) => {
-      const { left, right } = row.getBoundingClientRect();
-      return [...row.querySelectorAll('button')].every((button) => {
-        const bounds = button.getBoundingClientRect();
-        return bounds.left >= left && bounds.right <= right && button.clientWidth >= 48;
-      });
-    }));
-  }
+  // 最小窗口的画风图集仍应完整显示，发型则按整卡分两页。
+  const compactArt = await openGearOptions(dashboard, 'white-art', ...artStyleNames);
+  await verifyOptionPages(compactArt, artStyleNames, artStyleNames.length);
+  assert.ok(await compactArt.evaluate((row) => {
+    const viewport = document.querySelector('#content-scroll').getBoundingClientRect();
+    return [...row.querySelectorAll('button')].every((button) => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
+    });
+  }));
+  const hairOptions = await openGearOptions(dashboard, 'hair', ...hairstyleNames);
+  await verifyOptionPages(hairOptions, hairstyleNames, 4);
   await dashboard.getByRole('button', { name: '发型', exact: true }).click();
   await waitForGearLinks(dashboard);
   await window.evaluate((dashboardWindow) => dashboardWindow.setSize(1160, 820));

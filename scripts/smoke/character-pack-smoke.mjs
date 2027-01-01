@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pluginZip } from '../../tests/fixtures/plugin-zip.js';
+import { verifyOptionPages } from './gear-pages.mjs';
 import { pagedCharacter } from '../../tests/fixtures/character-pagination.js';
 import { readPluginFolder } from '../../src/core/plugin-package.js';
 
@@ -63,10 +64,25 @@ async function verifyOptionPaging(page, sample) {
   const row = page.locator('#dragon-gear-options');
   const options = row.getByRole('button');
   const next = page.getByRole('button', { name: '下一页选项' });
-  const previous = page.getByRole('button', { name: '上一页选项' });
+  const win = await application.browserWindow(page);
+  const names = Array.from({ length: 15 }, (_, index) => '选项 ' + (index + 1));
+  const presets = names.slice(0, 7);
+  // 窗口边框和滚动条在各平台占用的宽度不同，按实际内容区等待布局。
+  await win.evaluate(window => {
+    window.setSize(1160, 820);
+    window.webContents.setZoomFactor(0.75);
+  });
+  await page.waitForFunction(() => innerWidth > 1400);
+  await verifyOptionPages(row, presets, 7);
+  await win.evaluate(window => {
+    window.webContents.setZoomFactor(1);
+    window.setSize(880, 660);
+  });
+  await page.waitForFunction(() => innerWidth < 900 && innerHeight < 680);
+  await verifyOptionPages(row, presets, 4);
   await next.waitFor();
   assert.equal(await options.count(), 7);
-  assert.ok(await previous.isDisabled());
+  assert.ok(await page.getByRole('button', { name: '上一页选项' }).isDisabled());
   const original = await page.evaluate(async () => (await window.dragonGirl.command('snapshot')).settings.packGear);
   await next.click();
   assert.ok(await next.isDisabled());
@@ -79,6 +95,8 @@ async function verifyOptionPaging(page, sample) {
   await page.keyboard.press('Enter');
   await row.locator('[aria-pressed=true]').filter({ hasText: '选项 7' }).waitFor();
   assert.equal(await page.locator('.dragon-slot[data-slot="preset"]').getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.evaluate(async () =>
+    (await window.dragonGirl.command('snapshot')).settings.packGear['example.paged'].preset), 'series6');
   await page.locator('.dragon-slot[data-slot="style"]').click();
   assert.deepEqual(await options.allTextContents(), ['原版']);
   assert.equal(await next.isVisible(), false);
@@ -86,6 +104,7 @@ async function verifyOptionPaging(page, sample) {
   await options.first().click();
   await row.locator('[aria-pressed=true]').filter({ hasText: '选项 1' }).waitFor();
   await page.locator('.dragon-slot[data-slot="style"]').click();
+  await verifyOptionPages(row, names, 4);
   assert.equal(await options.count(), 15);
   await next.click();
   assert.ok(await row.evaluate(el => el.scrollLeft > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth));
