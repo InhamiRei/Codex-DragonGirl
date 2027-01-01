@@ -162,6 +162,8 @@ export function restoreRoutines(state) {
 }
 
 // 有家务时返回下一站的实际编号。等待洗好、晾干期间不占用日常活动。
-export function choreStation(state) {
-  return laundryAt[nextChore(state.laundry)] ?? null;
+export function choreStation(state, find) {
+  // 收起衣柜时保留折好的衣物，重新摆出后再继续，不凭空结算这一批。
+  const id = laundryAt[nextChore(state.laundry)];
+  return id && (!find || find(id)) ? id : null;
 }

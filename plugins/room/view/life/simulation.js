@@ -1,6 +1,8 @@
 import { hero, neighbors } from './roster.js';
 import { homeNavigator, homeStart } from './home.js';
+import { reviseHome, publishHome } from './home-update.js';
 import { stations, allStations } from './stations.js';
+import { defaultMounts } from '../decoration/mounts.js';
 import { holdClip, person, phase } from './movement.js';
 import { household } from './household.js';
 import { validConversation } from './gathering.js';
@@ -206,14 +208,27 @@ export function simulation(
     seed = Math.floor(Math.random() * 0xffffffff),
     notify = () => {},
     excursions,
+    floors,
+    mounts = defaultMounts(),
+    plan,
     shouldHold,
     monotonic = () => performance.now(),
   } = {},
 ) {
-  const state = readState(saved, now, seed),
-    nav = homeNavigator(layout),
-    find = stations(layout, nav);
+  const state = readState(saved, now, seed);
+  let current = plan;
+  if (!current) {
+    layout = structuredClone(layout);
+    floors = { ...floors };
+    const nav = homeNavigator(layout, floors);
+    mounts = structuredClone(mounts);
+    current = { layout, floors, mounts, nav, find: stations(layout, nav, floors, mounts) };
+  }
+  // 外部和住宅调度都持有这组稳定引用。只有写入成功才同时更换通行网和站位。
+  const nav = { grid: (level) => current.nav.grid(level), route: (...args) => current.nav.route(...args) };
+  const find = (...args) => current.find(...args);
   restoreRoutines(state);
+  publishHome(state, reviseHome(state, current));
   let silent = true;
   // 记录序列位置，重开和唤醒不会重新抽一次邻居或目的地。
   function random() {
@@ -234,6 +249,17 @@ export function simulation(
   // 仅当前人的实时子步可暂停。用子步中心判断覆盖，慢帧跨截止线时误差至多一步。
   const stepContext = { state, shifts, at: 0 };
   const release = shouldHold?.release;
+  function prepareHome(next) {
+    if (next.errors.length) throw Error('住宅必要通道受阻');
+    const prior = current, revised = reviseHome(state, next, prior);
+    const snapshot = structuredClone(revised);
+    function commit() {
+      if (current !== prior) return;
+      publishHome(state, revised, release);
+      current = next;
+    }
+    return { snapshot, commit };
+  }
   // 检查本轮暂停是否仍有效，并同步冻结对应角色的动作时钟。
   function held(p, dt) {
     if (silent) return false;
@@ -277,7 +303,8 @@ export function simulation(
       const tail = 187 + Math.floor(random() * 197);
       state.clock += dt - tail;
       state.place = state.origin = 'home';
-      state.party = [person(hero, homeStart)];
+      const floor = nav.grid(1);
+      state.party = [person(hero, floor.valid(homeStart) ? homeStart : floor.nearest(homeStart))];
       state.nextVisit = state.clock + 69 + random() * 121;
       state.outing = state.clock + 169 + random() * 205;
       state.walkers = [];
@@ -317,5 +344,9 @@ export function simulation(
   advance(now);
   silent = false;
   // 保存使用独立的数据副本，不暴露可变路线。
-  return { state, find, home, nav, town, shifts, advance, interact, snapshot: () => structuredClone(state) };
+  return {
+    state, find, home, nav, town, shifts, advance, interact, prepareHome,
+    get homePlan() { return current; },
+    snapshot: () => structuredClone(state),
+  };
 }

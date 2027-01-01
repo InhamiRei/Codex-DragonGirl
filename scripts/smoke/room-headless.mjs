@@ -59,6 +59,7 @@ assert.ok(
     'interaction-input',
     'interaction-locales',
     'follow',
+    'decoration',
     'seams',
     'timing',
     'longLife',
@@ -256,6 +257,7 @@ try {
       'interaction-input',
       'interaction-locales',
       'follow',
+      'decoration',
       'wardrobe',
     ].includes(suite),
   );
@@ -285,10 +287,15 @@ try {
   }
   // 从米制坐标投影到临时页面，再通过真实的指针接口点选；无须访问插件内的场景对象。
   async function project(floor, x, z, h = 0, editing = false, top = true) {
-    const box = await page.locator('#apartment').boundingBox();
-    const lens = orbitCamera({ clientWidth: box.width, clientHeight: box.height }, () => {});
-    lens.camera.aspect = box.width / box.height;
+    const box = await page.locator('#apartment').evaluate((canvas) => {
+      const { x, y, width, height } = canvas.getBoundingClientRect();
+      return { x, y, width, height, clientWidth: canvas.clientWidth, clientHeight: canvas.clientHeight,
+        panel: document.getElementById('room-edit-panel').offsetHeight };
+    });
+    const lens = orbitCamera(box, () => {});
+    lens.camera.aspect = box.clientWidth / box.clientHeight;
     lens.floor(floor);
+    if (editing) lens.previewHeight(box.clientHeight - box.panel);
     lens.edit(editing);
     if (top) lens.top();
     const p = new T.Vector3(x, Math.max(0, floor - 1) * RISE + h, z).project(lens.camera);
@@ -301,7 +308,7 @@ try {
     assert.equal(await page.getAttribute('body', 'data-floor'), String(id));
     assert.equal(await page.getAttribute('[data-level="' + id + '"]', 'aria-pressed'), 'true');
     assert.equal(await page.locator('#piece,#edit,#turn,#undo,#motion').count(), 0);
-    assert.ok(await page.locator('#decorate').isDisabled());
+    assert.equal(await page.locator('#decorate').count(), 0);
   }
   // 同屏验证画布确实占满底部，键盘和点击都不会再产生紫色描边。
   async function verifyEdges() {
@@ -404,6 +411,20 @@ try {
     await checkFollow({ page, ready, saved });
     assert.deepEqual(errors, []);
     console.log('跟随选择、跨层定位、店员交班及闲置回归通过', pkg.info.sha256);
+  }
+  if (suite === 'decoration') {
+    const measure = process.env.DG_ROOM_EDIT_ENTRY === '1';
+    if (measure) {
+      const { measureEntry } = await import('./room-decoration-entry.mjs');
+      await measureEntry({ page, project });
+    } else {
+      const { checkDecoration } = await import('./room-decoration.mjs');
+      const { checkEditView } = await import('./room-edit-view.mjs');
+      await checkDecoration({ page, ready, project, saved, verifyFloor, capture: directory && capture,
+        checkEditView: (page) => checkEditView(page, directory && capture) });
+    }
+    assert.deepEqual(errors, []);
+    console.log(measure ? '主屋装修入场测量完成' : '装修、跨层、草稿、保存失败恢复、新布局试用与通行检查通过', pkg.info.sha256);
   }
   if (['profiles', 'residents', 'wardrobe'].includes(suite)) {
     const results = await page.evaluate(() => window.modelReport);
@@ -634,11 +655,12 @@ try {
       await verifyFloor(to);
     }
     assert.deepEqual(readLayout(await saved()), defaults());
-    // 用户要求封存自由装修。原三层旋转、组合键、移动、撤销和还原均不能写回位置。
+    // 普通浏览状态下，旋转、组合键、移动、撤销和还原均不能写回位置。
     await page.click('#prefs');
-    assert.equal(await page.isEnabled('#decorate'), false);
-    assert.equal(await page.getAttribute('#decorate', 'aria-checked'), 'false');
+    assert.equal(await page.locator('#decorate').count(), 0);
+    assert.ok(await page.isVisible('#decorate-hint'));
     await page.click('#close-settings');
+    await page.waitForSelector('#room-edit');
     await page.click('#top');
     const start = await project(1, 1.11, 1.75, 0.46);
     const end = await project(1, 0.06, 1.53, 0.46);
@@ -735,7 +757,7 @@ try {
     assert.equal((await saved()).version, 999);
     assert.equal(await page.evaluate(() => window.writeCount ?? 0), 0);
     assert.deepEqual(errors, []);
-    console.log('小屋验签、三层和整栋、楼梯、日夜、焦点、装修锁定、拖动、迁移和重载通过', pkg.info.sha256);
+    console.log('小屋验签、三层和整栋、楼梯、日夜、焦点、装修入口、拖动、迁移和重载通过', pkg.info.sha256);
   }
   // 每个入口要等到目标场景的首帧就绪和导航遮罩消失。
   async function arrived(id) {

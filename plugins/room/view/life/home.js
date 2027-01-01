@@ -1,4 +1,4 @@
-import { entrance, flights, RISE, levels, LEFT, RIGHT, REAR, footprint, onFloor } from '../layout.js';
+import { entrance, flights, RISE, levels, LEFT, RIGHT, REAR, footprint, pieces } from '../layout.js';
 import { steps } from '../stairs.js';
 import { distance, point, walkGrid } from './routes.js';
 
@@ -53,20 +53,34 @@ export function furnitureBarriers(item, pose) {
   if (['plant', 'citrus', 'maple', 'fern', 'blossom', 'arcLamp', 'lamp'].includes(item.kind)) {
     return [[x, z, Math.min(w * 0.84, 0.68), Math.min(d * 0.84, 0.68)]];
   }
-  if (item.kind === 'weights' && pose[2] === 0) {
-    return [
-      [x, z - 0.37, 1.41, 1.62],
-      [x, z + 0.68, 0.56, 0.71],
-      [x, z - 0.251, 2.13, 0.46],
-    ];
+  if (item.kind === 'weights') {
+    const turn = pose[2], sign = turn < 2 ? 1 : -1;
+    const part = (dz, a, b) => turn % 2 ? [x + sign * dz, z, b, a] : [x, z + sign * dz, a, b];
+    return [part(-0.37, 1.41, 1.62), part(0.68, 0.56, 0.71), part(-0.251, 2.13, 0.46)];
   }
   const margin = ['loungeSeat', 'deckChair', 'sofa', 'swing', 'wardrobe', 'guestBed', 'bed'].includes(item.kind)
     ? 0.022
     : 0.048;
   return [[x, z, w - margin, d - margin]];
 }
+// 一米方格仅作粗筛。代价只受 53 厘米内的障碍影响，桶内仍按原顺序精算每个轮廓。
+const clearance = 0.53;
+function obstacleBins(obstacles, right, edge) {
+  const width = Math.ceil(right - LEFT), height = Math.ceil(edge - REAR);
+  const bins = Array.from({ length: width * height }, () => []);
+  for (const rect of obstacles) {
+    const [x, z, w, d] = rect;
+    const first = Math.max(0, Math.floor(x - LEFT - w / 2 - clearance));
+    const last = Math.min(width - 1, Math.floor(x - LEFT + w / 2 + clearance));
+    const top = Math.max(0, Math.floor(z - REAR - d / 2 - clearance));
+    const bottom = Math.min(height - 1, Math.floor(z - REAR + d / 2 + clearance));
+    for (let j = top; j <= bottom; j++)
+      for (let i = first; i <= last; i++) bins[j * width + i].push(rect);
+  }
+  return (x, z) => bins[Math.floor(z - REAR) * width + Math.floor(x - LEFT)];
+}
 // 按地板材质计算鞋底标高，地毯和瑜伽垫可踩，卡在玻璃后的墙角不作为目的地。
-export function homeGrid(layout, level) {
+export function homeGrid(layout, level, floors) {
   const obstacles = walls[level - 1].slice();
   const rugs = [];
   const upper = level > 1,
@@ -77,29 +91,37 @@ export function homeGrid(layout, level) {
     }
   // 楼梯背面与电梯走廊之间的角落没有通往室内的出口。
   if (level === 1) obstacles.push([8.48, -2.15, 1.39, 4.68]);
-  for (const p of onFloor(level)) {
+  const barriers = obstacles.map((rect) => ({ id: null, rect }));
+  for (const p of pieces) {
+    if ((floors?.[p.id] ?? p.level) !== level) continue;
     const pose = layout[p.id];
-    obstacles.push(...furnitureBarriers(p, pose));
+    for (const rect of furnitureBarriers(p, pose)) {
+      obstacles.push(rect);
+      barriers.push({ id: p.id, rect });
+    }
     if (flat.has(p.kind)) {
       const [x, z, w, d] = footprint(p, pose);
       rugs.push({ x, z, w, d, y: p.kind === 'yoga' ? 0.052 : 0.033 });
     }
   }
+  const nearby = obstacleBins(obstacles, upper ? RIGHT : entrance.right, edge);
   // 路线通过成本随净空变化，使墙体拐角留有转身空间。
   function cost(x, z) {
     if (x < LEFT + 0.34 || x > (upper ? RIGHT : entrance.right) - 0.34 || z < REAR + 0.34 || z > edge - 0.34)
       return 0;
     if (!upper && x > RIGHT - 0.31 && (z < entrance.doorZ + 0.308 || z > entrance.front - 0.31)) return 0;
-    let gap = 0.53;
-    for (const [a, b, w, d] of obstacles) {
-      const dx = Math.abs(x - a) - w * 0.5,
-        dz = Math.abs(z - b) - d * 0.5;
+    const boxes = nearby(x, z);
+    let gap = clearance;
+    for (let i = 0; i < boxes.length; i++) {
+      const box = boxes[i];
+      const dx = Math.abs(x - box[0]) - box[2] * 0.5,
+        dz = Math.abs(z - box[1]) - box[3] * 0.5;
       if (dx > gap || dz > gap) continue;
       const g = dx > 0 && dz > 0 ? Math.sqrt(dx * dx + dz * dz) : Math.max(dx, dz);
       if (g < 0.253) return 0;
       gap = Math.min(gap, g);
     }
-    return 1 + (0.53 - gap) ** 2 * 8;
+    return 1 + (clearance - gap) ** 2 * 8;
   }
   // 颜色和贴图不会影响真实接触面。
   function height(x, z) {
@@ -109,13 +131,27 @@ export function homeGrid(layout, level) {
     return 0.005;
   }
   const grid = walkGrid({
-    bounds: [-7.9, -5.65, upper ? RIGHT : entrance.right, edge],
+    bounds: [LEFT, REAR, upper ? RIGHT : entrance.right, edge],
     step: 0.075,
     level,
     cost,
     seed: level === 1 ? point(7.15, 0.82) : level === 2 ? point(7.15, -4.98) : point(8.5, 0.81),
   });
-  return { ...grid, height, obstacles };
+  return { ...grid, height, obstacles, barriers };
+}
+// 回家队伍要在室内留出彼此独立的落脚点。完成装修前也按同一规则检查。
+export function returnStops(floor, count) {
+  const stops = [];
+  for (let i = 0; i < count; i++) {
+    const dest = floor.nearest(
+      point(3.16 + i * 0.823, 3.01),
+      Infinity,
+      (v) => v.x < 7.5 && v.z < 3.36 && stops.every((q) => distance(v, q) > 0.767),
+    );
+    if (!dest) break;
+    stops.push(dest);
+  }
+  return stops;
 }
 // 上楼和下楼引用同一块实际踏面，每一步对准踏面中心，两个方向的末端都延伸到平台。
 export function stairPath(f, up) {
@@ -135,12 +171,37 @@ export function stairPath(f, up) {
   ];
   return up ? path : path.reverse();
 }
+// 最后一个踏面中心尚未完全走出扶手，平台安全点由寻路、改道和装修校验共用。
+export function stairLanding(end) {
+  const f = flights[end.stair - 1];
+  return point(f.x, end.z + Math.sign(end.z - (f.start + f.end) / 2) * 0.323, end.level);
+}
+// 跨层搬运同时改变出发层和到达层。收纳中的坐标不占地。
+export function changedFloors(layout, floors, previous) {
+  const changed = new Set();
+  for (const { id, level } of pieces) {
+    const before = previous.floors?.[id] ?? level, after = floors?.[id] ?? level;
+    if (before !== after || (after && layout[id].some((v, i) => v !== previous.layout[id][i]))) {
+      if (before) changed.add(before);
+      if (after) changed.add(after);
+    }
+  }
+  return changed;
+}
 // 跨层路线只能经过指定踏面。临时有人占道时先尝试绕行，窄路留给通行调度排队。
-export function homeNavigator(layout) {
+export function homeNavigator(layout, floors, previous) {
   const grids = new Map();
+  if (previous) {
+    const changed = changedFloors(layout, floors, previous);
+    for (const { id } of levels) if (!changed.has(id)) grids.set(id, previous.nav.grid(id));
+  }
+  return navigation(layout, floors, grids);
+}
+// 只传本轮需要的网格，不让导航闭包持有整条历史方案。
+function navigation(layout, floors, grids) {
   // 延迟建立尚未访问的楼层，避免拉长第一帧。
   function grid(level) {
-    if (!grids.has(level)) grids.set(level, homeGrid(layout, level));
+    if (!grids.has(level)) grids.set(level, homeGrid(layout, level, floors));
     return grids.get(level);
   }
   // 精确楼梯中心和普通地面之间的连接使用同一套坐标。
@@ -164,8 +225,7 @@ export function homeNavigator(layout) {
       if (!walk(path[0])) return null;
       if (result.length && distance(result.at(-1), path[0]) < 0.095) result.pop();
       result.push(...path);
-      const last = path.at(-1);
-      cursor = point(f.x, last.z + Math.sign(last.z - path.at(-2).z) * 0.323, last.level);
+      cursor = stairLanding(path.at(-1));
       result.push(cursor);
     }
     if (!walk(to)) return null;

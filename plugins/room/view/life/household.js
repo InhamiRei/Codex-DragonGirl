@@ -1,7 +1,7 @@
-import { entrance, pieces } from '../layout.js';
+import { entrance, itemById } from '../layout.js';
 import { hero, neighbors } from './roster.js';
 import { point, distance, clearFirstStep } from './routes.js';
-import { homeStart } from './home.js';
+import { homeStart, returnStops } from './home.js';
 import { meetingPlace, shareActivity, conversations } from './gathering.js';
 import { advanceLift, canBoard, comeUp, toLobby, requestLift, cabinSpot } from './lift.js';
 import { beginRoutine, pourDrink, sips, endRoutine, handleClothes, isChore, choreStation } from './routines.js';
@@ -74,11 +74,18 @@ const aside = point(9.883, 1.071);
 export function household(state, { nav, find, random, event, depart, shifts, held, release }) {
   // 未占用的家具或灯。坐具和对应设备的编号可以不同，预留的是实际使用的位置。
   function owner(p, site) {
+    if (!site) return false;
     return state.party.find((q) => {
       if (q === p || q.hidden) return false;
       const s = find(q.site ?? q.job?.site);
       return s && (s.slot === site.slot || (s.level === site.level && distance(s.goal, site.goal) < 0.694));
     });
+  }
+  // 桌和吧台只在分配时选座。路上、使用和起身期间固定占用同一把椅子。
+  function available(p, id) {
+    if (id === 'table' || id === 'bar') return find(id, (s) => !owner(p, s));
+    const s = find(id);
+    return s && !owner(p, s) ? s : null;
   }
   // 两跑楼梯和二楼回转平台共用通行权。等在原房间，不能站在对面出口堵住正在上楼的人。
   function climbing(other) {
@@ -136,15 +143,18 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
   // 只有正式进屋后的邻居才能使用家具。
   function randomStation(p) {
     const level = random() < 0.52 ? p.level : 1 + Math.floor(random() * 3);
-    const list = random() < 0.76 ? interests[level - 1] : allStations;
-    const start = Math.floor(random() * list.length);
-    for (let i = 0; i < list.length; i++) {
-      const id = list[(start + i) % list.length];
-      if (id === p.last || (!pieces.some((v) => v.id === id) && p.id !== hero && random() < 0.26)) continue;
-      const s = find(id);
-      if (s.hall || isChore(s) || owner(p, s)) continue;
-      if (s.level !== p.level && state.party.some(climbing)) continue;
-      return id;
+    const preferred = random() < 0.76;
+    for (const list of preferred ? [interests[level - 1], allStations] : [allStations]) {
+      const start = Math.floor(random() * list.length);
+      for (let i = 0; i < list.length; i++) {
+        const id = list[(start + i) % list.length];
+        if (id === p.last || (!itemById.has(id) && p.id !== hero && random() < 0.26)) continue;
+        const s = available(p, id);
+        if (!s || s.slot === p.last || s.hall || isChore(s)) continue;
+        if (list !== allStations && s.level !== level) continue;
+        if (s.level !== p.level && state.party.some(climbing)) continue;
+        return id;
+      }
     }
     return null;
   }
@@ -191,7 +201,10 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
       idle(p, 4.75);
       return;
     }
-    const s = find(site);
+    const service = job.service ?? site;
+    const choose = service === 'table' || service === 'bar';
+    const s = choose ? available(p, service) ?? find(service) : find(site);
+    if (choose && s) job = { ...job, service, site: s.slot };
     if (kind === 'activity' && !s) {
       idle(p, 1);
       return;
@@ -276,14 +289,14 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
   }
   // 访客走进室内才分配家具，避免对门外队伍启动跨层寻路。
   function welcome(p, index) {
-    const seat = meetingPlace(state.visit, index + 1);
-    const site = !owner(p, find(seat)) ? seat : randomStation(p);
+    const seat = meetingPlace(state.visit, index + 1, find);
+    const site = available(p, seat) ? seat : randomStation(p);
     assign(p, { kind: 'activity', site, shared: true });
   }
   // 行程完成后依据目标切换到动作或下一段行走。
   function arrived(p) {
     const job = p.job,
-      s = find(job?.site);
+      s = find(job?.site, job);
     switch (job?.kind) {
       case 'redirect':
         assign(p, job.next);
@@ -296,7 +309,8 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
         }
         break;
       case 'activity':
-        if (s.hall && !job.outside) {
+        if (!s) idle(p, 1);
+        else if (s.hall && !job.outside) {
           walk(p, [passing, threshold, waiting, s.access], { ...job, outside: true, cross: true });
         } else if (s.action === 'out') {
           idle(p, 0.5);
@@ -420,7 +434,7 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
     idle(lead, 0.6);
     // 迎客期间积压的电梯指令仍要让全队排队下楼，不能在抵达电梯按钮时跳到地图。
     if (v.after?.site === 'lift') leave(true, true);
-    else assign(lead, v.after ?? { kind: 'activity', site: meetingPlace(v, 0), shared: true });
+    else assign(lead, v.after ?? { kind: 'activity', site: meetingPlace(v, 0, find), shared: true });
     v.after = null;
     event('welcome');
     for (const p of state.party) event('emotion', { id: p.id, event: 'welcome' });
@@ -443,9 +457,12 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
       state.visit.after = job;
       return true;
     }
-    if (p.site === id && p.mode === 'use') {
-      // 连点只保留本轮操作，不能把已经喝下的茶倒回杯子或重复洗同一批。
-      if (!s.cup && !isChore(s)) p.time = 0;
+    const seated = (id === 'table' || id === 'bar') && find(p.site)?.match === id;
+    if (p.mode === 'use' && (p.site === id || seated)) {
+      if (p.site !== id) p.job.service = id;
+      else delete p.job.service;
+      // 已拨动的球、唱片不倒转，同一轮不重复摘果。换物件后再来仍从头开始。
+      if (!s.cup && !isChore(s) && !['spin', 'listen', 'pick'].includes(s.action)) p.time = 0;
       return true;
     }
     if (s.action === 'out') return leave(true, true);
@@ -507,20 +524,15 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
     comeUp(state, true);
     const entry = point(...entrance.landing),
       floor = nav.grid(1),
-      stops = [];
+      stops = returnStops(floor, ids.length);
     for (const [i, p] of state.party.entries()) {
       // 客厅的脚凳和盆栽可能沿用旧存档中的位置。先找互不重叠的空位，再按当前布局走过去。
-      const dest = floor.nearest(
-        point(3.16 + i * 0.823, 3.01),
-        Infinity,
-        (v) => stops.every((q) => distance(v, q) > 0.767) && v.x < 7.5 && v.z < 3.36,
-      );
+      const dest = stops[i] ?? floor.nearest(entry) ?? entry;
       const part = nav.route(
         entry,
         dest,
-        () => (x, z) => stops.some((q) => Math.hypot(x - q.x, z - q.z) < 0.677),
-      );
-      stops.push(dest);
+        () => (x, z) => stops.some((q, n) => n < i && Math.hypot(x - q.x, z - q.z) < 0.677),
+      ) ?? [];
       p.hidden = true;
       walk(p, [lift, waiting, threshold, passing, through, entry, ...part], {
         kind: 'homeEntry',
@@ -711,7 +723,12 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
     if (held?.(p, dt)) return;
     const previous = p.time;
     p.time += dt;
-    const site = p.site ? find(p.site) : null;
+    const site = p.site ? find(p.site, p.job) : null;
+    if (p.site && !site) {
+      for (const key of ['chore', 'handed', 'carry', 'pour']) delete p[key];
+      idle(p, 1);
+      return;
+    }
     switch (p.mode) {
       case 'walk': {
         // 第一位客人需要先从门铃走到门中线。下一位等前一位跨过门槛后再进来。
@@ -747,9 +764,10 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
         break;
       case 'idle':
         if (p.time >= p.until && !state.leaving && !state.homecoming) {
-          const next = p.id === hero ? choreStation(state) : null;
-          const id = next ?? (!p.last && p.id === hero ? 'sofa' : randomStation(p));
+          const next = p.id === hero ? choreStation(state, find) : null;
+          const id = next ?? (!p.last && p.id === hero && available(p, 'sofa') ? 'sofa' : randomStation(p));
           if (id) assign(p, { kind: 'activity', site: id });
+          else idle(p, 1);
         }
         break;
       case 'enter':
@@ -811,16 +829,15 @@ export function household(state, { nav, find, random, event, depart, shifts, hel
     }
     // 取衣后短暂停留和正确的搬运路线上保持提篮，优先响应玩家改道。
     const basket = state.laundry.stage === 'basket' || state.laundry.stage === 'folded';
+    const target = p.id === hero && basket && !p.chore && choreStation(state, find);
     if (
-      p.id === hero &&
-      basket &&
-      !p.chore &&
-      (p.job?.site === choreStation(state) ||
+      target &&
+      (p.job?.site === target ||
         (p.mode === 'idle' && (p.last === 'clothesline' || p.last === 'washer')))
     )
       p.carry = true;
     else if (p.carry) delete p.carry;
-    p.pose = p.site ? activityPoint(p, site ?? find(p.site)) : null;
+    p.pose = p.site ? activityPoint(p, site ?? find(p.site, p.job)) : null;
   }
   // 单人告别只移走该成员。整点读入旧档时也能修复按铃、入场和电梯队列的索引。
   function dismiss(index) {

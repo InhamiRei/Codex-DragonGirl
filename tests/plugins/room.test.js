@@ -51,7 +51,7 @@ test('探头横条的四个目的地覆盖六种语言，住宅入口文案与�
 });
 
 // 无界面测试只检查三层区域、相机与语言，不启动 Electron 或调用系统设备。
-test('三层住房区域、家具编号、禁用装修与六语名称齐全', async () => {
+test('三层住房区域、家具编号和六语名称齐全，主屋装修入口与设置说明分离', async () => {
   const names = levels.flatMap((row) => row.rooms);
   assert.deepEqual(names, [
     'bed',
@@ -80,10 +80,13 @@ test('三层住房区域、家具编号、禁用装修与六语名称齐全', as
   const tags = [...text.matchAll(/data-(?:label|text)="([^"]+)"/g)].map((m) => m[1]);
   assert.doesNotMatch(text, /<footer|data-area|<nav/);
   assert.doesNotMatch(text, /id="(?:edit|motion|turn|undo|restore|actions|piece)"|aria-keyshortcuts="R"/);
-  assert.match(text, /id="decorate"[^>]*disabled|disabled[^>]*id="decorate"/);
-  assert.match(text, /data-text="locked"/);
+  assert.doesNotMatch(text, /id="decorate"|data-text="locked"/);
+  assert.match(text, /id="decorate-hint" data-text="editSetting"/);
+  for (const id of ['room-edit', 'room-edit-exit', 'room-piece']) assert.ok(text.includes('id="' + id + '"'));
   for (const { locale } of languageOptions()) {
     const translation = labels(locale);
+    for (const key of ['editHint', 'editNudge', 'editSelect', 'editPick', 'editPlace', 'editExit', 'editTransfer', 'editTransferGroup'])
+      assert.ok(translation[key], locale + ' ' + key);
     assert.ok(translation.clockAuto && translation.locate && translation.people);
     for (const key of tags) assert.ok(translation[key], locale + ' ' + key);
     for (const p of pieces) assert.ok(translation.names[p.kind], locale + ' ' + p.id);
@@ -267,6 +270,7 @@ test('小屋独立签名、版本限制、侧栏启停、升级和保留存档�
   // 两个进程不能共享页面上下文，签名插件必须自带同一份样式和两张轻量图片。
   const loadingCss = await fs.readFile(new URL('../../src/renderer/room-loading.css', import.meta.url));
   assert.deepEqual(opened.view.get('room-loading.css'), loadingCss);
+  assert.equal(opened.view.get('decoration/furniture.webp').toString('ascii', 8, 12), 'WEBP');
   for (const file of ['loading/dragon.webp', 'loading/blink.webp']) {
     assert.equal(opened.view.get(file).toString('ascii', 8, 12), 'WEBP');
     assert.ok(opened.view.get('room.css').toString().includes(file));

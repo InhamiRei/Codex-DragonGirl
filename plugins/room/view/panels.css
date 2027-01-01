@@ -289,9 +289,6 @@ dialog h2,
   background: var(--active);
   justify-content: flex-end;
 }
-#decorate {
-  cursor: not-allowed;
-}
 #settings [role='switch']::before {
   content: '';
   width: 17px;

@@ -1,6 +1,9 @@
 import * as T from './vendor/three.module.min.js';
 import { random } from './materials.js';
 import { pottery } from './craft.js';
+import { mechanism } from './life/mechanisms.js';
+import { controls } from './life/contact.js';
+import { fruitPose } from './life/object-actions.js';
 
 // 为不同植物建立共享的拱形叶片，叶脉、弯曲和叶尖不会随观察方向消失。
 export function botanics(kit) {
@@ -181,8 +184,33 @@ export function botanics(kit) {
             maple ? 1.43 : 0.931,
           );
         }
-        if (!maple && k === 2) oval(p, tip[0], tip[1] - 0.056, tip[2], 0.051, 0.076, 0.056, '#e7ad26');
+        if (!maple && i >= 4 && k === 2) oval(p, tip[0], tip[1] - 0.056, tip[2], 0.051, 0.076, 0.056, '#e7ad26');
       }
+    }
+    if (!maple) lowFruit(g, p, bark);
+  }
+  // 原有十四枚果子中的四枚移至低枝。取最靠近角色的一枚，树上与手里没有两份网格。
+  function lowFruit(owner, parent, bark) {
+    const quarter = Math.PI / 2, rest = fruitPose(0, 0);
+    const { distance: depth, x: stance } = controls.citrus;
+    const bunch = mechanism(owner, group(parent), (part, { t, weight }, actor) => {
+      const side = actor ? (Math.round((actor.yaw - owner.rotation.y) / quarter) + 6) % 4 : -1;
+      const q = weight ? fruitPose(t, weight) : rest;
+      part.children.forEach((branch, i) => {
+        const pose = i === side ? q : rest;
+        const fruit = branch.children[0];
+        fruit.position.set(stance - pose.x, pose.y, depth - pose.z);
+        fruit.rotation.set(-pose.turn * 0.31, pose.turn, pose.turn * 0.45);
+      });
+    }, false);
+    for (let i = 0; i < 4; i++) {
+      const a = i * quarter, branch = group(parent, 0, 0, 0, a);
+      const x = stance - rest.x, z = depth - rest.z;
+      rod(branch, [0, 0.95, 0], [x, 0.847, z - 0.104], 0.015, bark, 0.008);
+      rod(branch, [x, 0.847, z - 0.104], [x, rest.y + 0.064, z], 0.009, bark, 0.004);
+      leaf(branch, x, rest.y + 0.076, z, 1.8, 0.34, 0.121, greens[i]);
+      const holder = group(bunch, 0, 0, 0, a);
+      oval(holder, x, rest.y, z, 0.051, 0.076, 0.056, '#e7ad26');
     }
   }
   // 垂挂绿萝可以沿着书架和窗框下垂。

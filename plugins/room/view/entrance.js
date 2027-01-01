@@ -310,6 +310,7 @@ export function buildEntrance(parent, kit, decor, house) {
     motion = null;
   }
   return {
+    jamb,
     toggle,
     settle,
     // 门扇、门铃和门垫可以开门，先命中墙板时禁止穿透。

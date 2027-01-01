@@ -6,6 +6,7 @@
     <link rel="stylesheet" href="room-loading.css" />
     <link rel="stylesheet" href="room.css" />
     <link rel="stylesheet" href="panels.css" />
+    <link rel="stylesheet" href="decoration/panel.css" />
     <link rel="preload" href="loading/dragon.webp" as="image" />
     <link rel="preload" href="loading/blink.webp" as="image" />
     <title>龙娘小屋</title>
@@ -17,6 +18,11 @@
         <svg viewBox="0 0 24 24"><path d="M19 12H5m6 6-6-6 6-6" /></svg>
       </button>
       <h1 id="title" data-text="title">龙娘小屋</h1>
+      <div id="room-edit-note" hidden>
+        <strong data-text="editEntry"></strong>
+        <span data-text="editReset" role="status"></span>
+        <span id="room-transfer" hidden></span>
+      </div>
       <div id="floors" class="switches" role="group" data-label="floors">
         <button data-level="1" data-label="first" aria-pressed="true">1F</button>
         <button data-level="2" data-label="second" aria-pressed="false">2F</button>
@@ -33,6 +39,15 @@
         <button data-villa="all" data-text="villaAll"></button>
       </div>
       <div class="header-spacer"></div>
+      <button id="room-view" data-label="editReal" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span data-text="editReal"></span>
+      </button>
+      <button id="room-edit-exit" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+        <span data-text="editExit"></span>
+      </button>
+      <button id="room-apply" data-text="editApply" hidden></button>
       <div hidden id="lighting" class="switches" role="group" data-label="lighting">
         <button id="day" data-light="day" data-label="day" aria-pressed="true">
           <svg viewBox="0 0 24 24">
@@ -112,6 +127,84 @@
         </button>
       </div>
       <div id="residents" aria-hidden="true"></div>
+      <button id="room-trial" hidden></button>
+      <button id="room-alert" aria-haspopup="dialog" hidden></button>
+      <button id="room-edit" data-label="editEntry" aria-controls="room-edit-panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="3" width="15" height="6" rx="2" />
+          <path d="M18 6h3v7H11v3" /><rect x="9" y="16" width="4" height="6" rx="1" />
+        </svg>
+        <span data-text="editTry"></span>
+      </button>
+      <div id="room-edit-panel" role="group" data-label="editEntry" aria-describedby="room-edit-note" hidden>
+        <div class="edit-controls">
+          <select id="room-piece" data-label="editPick"></select>
+          <button data-edit-action="move" data-label="editMove" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3" />
+            </svg>
+            <span data-text="editMove"></span>
+          </button>
+          <button data-edit-action="cancel" data-label="editCancel" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+            <span data-text="editCancel"></span>
+          </button>
+          <button data-edit-action="rotate" data-label="editRotate" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" /></svg>
+            <span data-text="editRotate"></span>
+          </button>
+          <button data-edit-action="store" data-label="editStore" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18v11H3zM9 14h6M12 2v6M9 5l3 3 3-3"/></svg>
+            <span data-text="editStore"></span>
+          </button>
+          <button class="icon" data-edit-action="undo" data-label="editUndo" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h10a6 6 0 0 1 6 6v2M10 16l-6-6 6-6" /></svg>
+          </button>
+          <button class="icon" data-edit-action="redo" data-label="editRedo" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10H10a6 6 0 0 0-6 6v2M14 16l6-6-6-6" /></svg>
+          </button>
+          <button data-edit-action="snap" data-label="editSnap" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>
+            <span data-text="editSnap"></span>
+          </button>
+          <button class="icon" id="room-bulk" data-label="editBulk" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+          </button>
+          <span id="room-edit-state" role="status"></span>
+        </div>
+        <div id="room-drawer">
+          <div class="drawer-side">
+            <button id="room-expand" aria-controls="room-cards" aria-expanded="false" data-label="editExpand">
+              <span data-text="editShelf"></span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+            </button>
+            <button id="room-stored" aria-pressed="false"><span data-text="editStock"></span><b>0</b></button>
+          </div>
+          <div class="drawer-list">
+            <div id="room-classes" role="group" data-label="editClass" hidden></div>
+            <div id="room-cards" role="group" data-label="editShelf"></div>
+            <div id="room-variants" role="group" data-label="editPick" hidden></div>
+          </div>
+        </div>
+      </div>
+      <dialog id="room-confirm" aria-labelledby="room-confirm-title">
+        <h2 id="room-confirm-title" data-text="editBulk"></h2>
+        <div id="room-operations">
+          <button data-batch="clear" data-text="editClear"></button>
+          <button data-batch="reset" data-text="editResetAll"></button>
+          <button data-batch="discard" data-text="draftDiscard"></button>
+        </div>
+        <p hidden></p>
+        <div class="confirm-buttons">
+          <button id="room-dismiss" data-text="editDismiss"></button>
+          <button id="room-accept" data-text="editAccept" hidden></button>
+        </div>
+      </dialog>
+      <dialog id="room-review" aria-labelledby="room-review-title">
+        <h2 id="room-review-title"></h2>
+        <div></div>
+        <form method="dialog" class="confirm-buttons"><button data-text="editDismiss"></button></form>
+      </dialog>
       <div id="tools">
         <button id="locate" class="icon" aria-pressed="false" data-label="locate">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -254,12 +347,8 @@
             </svg>
             <div>
               <h2 data-text="decorate"></h2>
-              <p id="decorate-hint" data-text="locked"></p>
+              <p id="decorate-hint" data-text="editSetting"></p>
             </div>
-            <button
-              id="decorate" role="switch" aria-checked="false" data-label="decorate" aria-describedby="decorate-hint"
-              disabled
-            ></button>
           </section>
           <section class="interaction-options" data-label="interactionEnabled">
             <div class="interaction-option">

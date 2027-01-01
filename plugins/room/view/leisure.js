@@ -1,4 +1,5 @@
 import { mechanism } from './life/mechanisms.js';
+import { bench, benchTop } from './life/support.js';
 import { bike as dimensions, beltSpeed, pedal, press } from './life/poses.js';
 import * as T from './vendor/three.module.min.js';
 import { texture, random, fabric } from './materials.js';
@@ -120,17 +121,20 @@ export function leisure(kit, decor) {
       across(bar, s * 0.489, press.start, press.z, 0.021, 0.083, soft);
     }
     across(g, 0, 2.092, -0.348, 0.036, 1.294, steel);
-    across(bar, 0, press.start, press.z, 0.026, 2.181, steel);
+    across(bar, 0, press.start, press.z, press.radius, 2.181, steel);
     block(g, 0, 0.184, 0.051, 0.085, 0.082, 2, coal, 0.021);
+    // 背板调到能托住后脑与腰背的浅坡。两根斜撑分别接在背板和短垫的下表面。
+    const thickness = 0.136 / Math.cos(bench.angle);
     for (const z of [-0.839, 0.892]) {
       block(g, 0, 0.071, z, 0.517, 0.081, 0.114, coal, 0.012);
-      rod(g, [0, 0.071, z], [0, 0.381, z * 0.73], 0.039, steel);
+      const underside = z < 0 ? benchTop(z * 0.73) - thickness : bench.foot - 0.135;
+      rod(g, [0, 0.071, z], [0, underside + 0.01, z * 0.73], 0.039, steel);
     }
-    const back = group(g, 0, 0.506, -0.236);
-    back.rotation.x = 0.21;
+    const back = group(g, 0, benchTop(-0.236) - thickness / 2, -0.236);
+    back.rotation.x = bench.angle;
     block(back, 0, 0, 0, 0.432, 0.136, 1.332, vinyl, 0.051);
     block(back, 0, -0.061, 0, 0.394, 0.036, 1.319, accent, 0.014);
-    block(g, 0, 0.408, 0.741, 0.443, 0.135, 0.58, vinyl, 0.055);
+    block(g, 0, bench.foot - 0.0675, 0.741, 0.443, 0.135, 0.58, vinyl, 0.055);
     for (const x of [-0.148, 0.148]) block(back, x, 0.068, 0, 0.005, 0.006, 1.18, '#9d8b81');
   }
   // 跑带和脚踏侧条的纹理密度不同，弯曲的双扶手与仪表一起转动。
@@ -196,7 +200,8 @@ export function leisure(kit, decor) {
       across(crank, s * 0.091, s * dimensions.lever, 0, 0.012, 0.057, soft);
       const tread = mechanism(g, group(g), (part, { angle }) => part.position.set(...pedal(s, angle)));
       block(tread, 0, 0, 0, 0.094, 0.034, 0.113, soft, 0.012);
-      for (const u of [-1, 0, 1]) block(tread, 0, 0.018, u * 0.031, 0.087, 0.005, 0.009, '#858585');
+      for (const u of [-1, 0, 1])
+        block(tread, 0, dimensions.tread - 0.0025, u * 0.031, 0.087, 0.005, 0.009, '#858585');
       block(tread, s * 0.046, 0.004, 0, 0.006, 0.019, 0.069, accent, 0.002);
       const dot = mechanism(g, group(g, 0, 0.431, -0.421), (part, { angle }) => {
         part.rotation.x = angle * 2;
@@ -228,14 +233,14 @@ export function leisure(kit, decor) {
         g,
         [s * dimensions.grip, dimensions.bar, end - 0.067],
         [s * dimensions.grip, dimensions.bar, end + 0.047],
-        0.029,
+        dimensions.radius,
         soft,
       );
       rod(
         g,
         [s * dimensions.grip, dimensions.bar, end + 0.046],
         [s * dimensions.grip, dimensions.bar, end + 0.056],
-        0.029,
+        dimensions.radius,
         accent,
       );
     }

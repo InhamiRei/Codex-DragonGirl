@@ -4,6 +4,7 @@ import { office, workspace } from './life/keys.js';
 import { bedding } from './life/bedding.js';
 import { virtualDisplay } from './life/computer.js';
 import { mechanism } from './life/mechanisms.js';
+import { tonearm, rotationFromRest } from './life/object-actions.js';
 import * as T from './vendor/three.module.min.js';
 import { artwork, fabric, texture } from './materials.js';
 
@@ -455,16 +456,23 @@ export function furnish(kit) {
       ring(g, 0.847 * s, y + 0.413, 0.19, 0.043, 0.011, brass, false);
     }
     block(g, 0, y + 0.043, 0, 0.727, 0.085, 0.424, '#4b4042', 0.019);
+    // 柜台前沿的启奏钮。唱臂由机座自行抬落，手不碰唱针。
+    tube(g, 0.235, y - 0.001, 0.246, 0.018, 0.006, brass);
     tube(g, -0.073, y + 0.099, 0, 0.191, 0.034, ink);
-    const vinyl = mechanism(g, group(g, -0.073, y + 0.123, 0), (part, { t, weight }) => {
-      part.rotation.y = t * 3.49 * weight;
-    });
+    const vinyl = mechanism(g, group(g, -0.073, y + 0.123, 0),
+      rotationFromRest(t => Math.max(0, t - 0.24) * 3.49));
     tube(vinyl, 0, 0, 0, 0.054, 0.013, mauve);
     block(vinyl, 0.029, 0.008, 0, 0.026, 0.002, 0.017, cream);
     for (let j = 0; j < 4; j++) block(vinyl, 0.112 + j * 0.013, -0.004, 0, 0.01, 0.001, 0.023, '#747385');
-    rod(g, [0.262, y + 0.164, -0.155], [0.084, y + 0.143, 0.07], 0.009, brass);
+    // 唱臂绕原铜座抬起和落针，回架时不拖着唱片一起倒转。
+    const arm = mechanism(g, group(g, 0.262, y + 0.164, -0.155), (part, { t, weight }) => {
+      const { yaw, lift } = tonearm(t, weight);
+      part.rotation.set(-lift, yaw, 0, 'YXZ');
+    });
+    arm.rotation.y = tonearm(0, 0).yaw;
+    rod(arm, [0, 0, 0], [-0.178, -0.021, 0.225], 0.009, brass);
     tube(g, 0.262, y + 0.13, -0.155, 0.045, 0.086, brass);
-    block(g, 0.084, y + 0.141, 0.07, 0.024, 0.027, 0.041, ink, 0.005).rotation.y = -0.514;
+    block(arm, -0.178, -0.023, 0.225, 0.024, 0.027, 0.041, ink, 0.005).rotation.y = -0.514;
     for (let i = 0; i < 9; i++) ring(g, -0.073, y + 0.118, 0, 0.065 + i * 0.014, 0.0027, '#3c3944');
     tube(g, -0.073, y + 0.135, 0, 0.007, 0.019, brass);
     for (const s of [-1, 1]) {

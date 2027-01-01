@@ -1,10 +1,11 @@
 import * as T from '../vendor/three.module.min.js';
 import { RISE } from '../layout.js';
 import { fittings } from './stations.js';
+import { mountById } from '../decoration/mounts.js';
 
 // 固定物用独立体积与真实家具射线比较。墙、玻璃和顶部吊灯剖开时不拦截画面中背后的家具。
 export function furnitureHit(scene) {
-  const entries = fittings.map(({ id, x, y, z, w, h, d, level }) => ({
+  const entries = fittings.filter(f => !mountById.has(f.id)).map(({ id, x, y, z, w, h, d, level }) => ({
     id,
     level,
     box: new T.Box3().setFromCenterAndSize(
@@ -26,19 +27,10 @@ export function furnitureHit(scene) {
       return !high && scene.sets.get(scene.level).house.overhead.some((g) => g.visible);
     if (id === 'shower' && scene.sets.get(scene.level).house.screens.some(({ node }) => !node.visible))
       return false;
-    if (['bedArt', 'bathMirror', 'guestArt', 'gymMirror', 'libraryLight', 'lift'].includes(id))
+    if (['bathMirror', 'gymMirror', 'libraryLight', 'lift'].includes(id))
       return !high && z > -5.65;
     if (id === 'corridorLightL' || id === 'corridorLightR') return scene.sets.get(1).house.lampWall.visible;
-    if (id === 'diningArt') return !high && x > -7.9;
-    if (['billiardArt', 'loungeArt'].includes(id)) {
-      const wall = id === 'loungeArt' ? -1.17 : -0.91;
-      return !high && !lens.wide() && z > wall && target.z > wall;
-    }
-    if (id === 'guestClock') return !high && !lens.wide() && x < -1.35 && target.x < -1.35;
-    if (['gymArt', 'libraryArt', 'frontDesk'].includes(id)) {
-      const wall = id === 'frontDesk' ? 1.5 : id === 'libraryArt' ? -1.11 : -1.35;
-      return !high && !lens.wide() && x > wall && target.x > wall;
-    }
+    if (id === 'frontDesk') return !high && !lens.wide() && x > 1.5 && target.x > 1.5;
     return true;
   }
   // 先测试家具本身，再找更靠镜头的固定物。近处实体墙不可隔墙指挥。
@@ -47,7 +39,8 @@ export function furnitureHit(scene) {
     const lens = scene.active.lens,
       cast = lens.cast(x, y);
     const set = scene.sets.get(level);
-    const nearest = cast.intersectObjects(set.pickable, false)[0];
+    const nearest = cast.intersectObjects(set.pickable, false)
+      .find(({ object }) => !object.userData.piece.mount || scene.groups.get(object.userData.piece.id).visible);
     let found = nearest?.object.userData.piece?.id ?? null;
     let best = nearest?.distance ?? Infinity;
     for (const { id, box, level: n } of entries) {
@@ -82,7 +75,7 @@ export function clearPortrait(scene, rig, preferred, automatic = false, underQui
     Math.atan2(base.x, base.z),
     T.MathUtils.clamp(Math.asin(base.y / base.length()), 0.42, 0.98),
   ];
-  const mesh = room.pickable.slice();
+  const mesh = room.pickable.filter(m => !m.userData.piece?.mount || scene.groups.get(m.userData.piece.id).visible);
   // 楼梯扶手也会遮挡镜头。剖开后消失的墙体和透明玻璃不作为实心遮挡物。
   for (const flight of scene.stairs)
     flight.root.traverseVisible((obj) => {

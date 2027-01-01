@@ -1,6 +1,7 @@
 import * as T from '../vendor/three.module.min.js';
 import { RISE } from '../layout.js';
 import { smooth } from './movement.js';
+import { handleRadius, cupWall } from './contact.js';
 import { expressionLayer } from './emotion.js';
 import { eyelidsFor } from './blink.js';
 
@@ -8,6 +9,12 @@ import { eyelidsFor } from './blink.js';
 const vector = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 // 逐节求解时使用独立旋转对象。
 const rotation = () => new T.Quaternion();
+// 握把、卧推和捧杯的手腕局部角，左右镜像。掌面顺着前臂，杯子另随杯口倾斜。
+const wrist = {
+  cycle: [-1.39, -0.28, -0.46],
+  press: [-2.02, -0.14, -0.74],
+  cup: [-1.21, -0.42, -0.6],
+};
 // 原始角色只有站、走和几种坐姿。手脚接触解算在原剪辑采样后执行，完全不更改角色包。
 export function characterRig(actor) {
   const root = new T.Group(),
@@ -19,7 +26,8 @@ export function characterRig(actor) {
   });
   const dirty = new Map(),
     originals = new WeakMap(),
-    hands = new Map();
+    hands = new Map(),
+    soles = new Map();
   let clip,
     timeInfo,
     closed = 0;
@@ -76,6 +84,18 @@ export function characterRig(actor) {
     const bone = bones[name];
     return root.worldToLocal(bone.getWorldPosition(vector()));
   }
+  // 只在首次看画或看钟时从该角色的绑定眼部测一次中心，之后随头骨换算。
+  let eyeCenter;
+  function sight() {
+    if (!eyeCenter) {
+      const eyes = actor.model.getObjectByName('Eyes');
+      const i = eyes?.skeleton?.bones.indexOf(bones.Head) ?? -1;
+      if (i < 0) return joint('Head').add(vector(0, 0.2));
+      eyeCenter = new T.Box3().setFromBufferAttribute(eyes.geometry.attributes.position).getCenter(vector())
+        .applyMatrix4(eyes.bindMatrix).applyMatrix4(eyes.skeleton.boneInverses[i]);
+    }
+    return root.worldToLocal(bones.Head.localToWorld(eyeCenter.clone()));
+  }
   // 世界空间的定向转回父骨骼空间。描边壳和真正的皮肤共用骨架。
   function aim(bone, end, target, weight = 1) {
     remember(bone);
@@ -94,9 +114,10 @@ export function characterRig(actor) {
     const a = joint(start),
       b = joint(mid),
       c = joint(end);
-    if (weight < 1) goal = c.lerp(goal, weight);
     const l = a.distanceTo(b),
       r = b.distanceTo(c);
+    // lerp 原地改变 c，必须先量取末节的真实长度。
+    if (weight < 1) goal = c.lerp(goal, weight);
     const unit = goal.clone().sub(a);
     const d = T.MathUtils.clamp(unit.length(), Math.abs(l - r) + 0.0002, l + r - 0.0002);
     unit.normalize();
@@ -117,14 +138,12 @@ export function characterRig(actor) {
       weight,
     );
   }
-  // 九人的手套、袖口和指节长度不同。每只手首次使用按键时从实际蒙皮上测出指腹的接触中心。
-  function fingertip(sign) {
+  // 每只手只在首次触碰时取一次绑定顶点，指腹和握持共用，保留原皮肤权重门限。
+  function handSurface(sign) {
     if (hands.has(sign)) return hands.get(sign);
     const bone = bones[sign > 0 ? 'HandL' : 'HandR'];
-    const orient = rotation().setFromEuler(new T.Euler(-0.49, 0, -sign * 0.21));
     const points = [],
       v = vector();
-    let low = Infinity;
     actor.model.traverse((mesh) => {
       if (!mesh.isSkinnedMesh) return;
       const at = mesh.skeleton.bones.indexOf(bone);
@@ -136,12 +155,49 @@ export function characterRig(actor) {
         v.fromBufferAttribute(position, i)
           .applyMatrix4(mesh.bindMatrix)
           .applyMatrix4(bind)
-          .applyQuaternion(orient)
           .multiplyScalar(model.scale.x);
-        low = Math.min(low, v.y);
         points.push(v.clone());
       }
     });
+    // 喇叭袖外沿可能也完全跟随手骨。按绑定姿势从手腕沿前臂向前取掌心，
+    // 覆盖掌体、拇指与指节，排除两侧外扩的袖边。按键仍使用原来的完整指腹采样。
+    const axis = bone.position.clone().multiplyScalar(model.scale.x);
+    const radius = axis.length() * 0.4;
+    const center = axis.multiplyScalar(0.25);
+    const palm = points.filter(p => p.distanceToSquared(center) <= radius ** 2);
+    // 弯举时器械随手走。取朝向指节和拇指的掌缘内侧，留半个杆径给圆手包握。
+    const toward = vector(0, -1, 1).normalize(), hold = vector();
+    let edge = -Infinity, count = 0;
+    for (const p of palm) edge = Math.max(edge, p.dot(toward));
+    for (const p of palm)
+      if (p.dot(toward) >= edge - 0.014) {
+        hold.add(p);
+        count++;
+      }
+    if (count) hold.multiplyScalar(1 / (count * model.scale.x));
+    const surface = {
+      bone,
+      hold,
+      cycle: gripPad(sign, palm, 'cycle'),
+      press: gripPad(sign, palm, 'press'),
+      cup: gripPad(sign, palm, 'cup'),
+      tip: fingerPad(bone, sign, points),
+    };
+    hands.set(sign, surface);
+    return surface;
+  }
+  function heldAt(sign) {
+    const { bone, hold } = handSurface(sign);
+    return root.worldToLocal(bone.localToWorld(hold.clone()));
+  }
+  // 从实际蒙皮上测出敲键角度下的指腹中心。
+  function fingertip(sign) {
+    return handSurface(sign).tip;
+  }
+  function fingerPad(bone, sign, points) {
+    const orient = rotation().setFromEuler(new T.Euler(-0.49, 0, -sign * 0.21));
+    let low = Infinity;
+    for (const point of points) low = Math.min(low, point.applyQuaternion(orient).y);
     const pad = vector();
     let used = 0;
     for (const point of points)
@@ -151,15 +207,57 @@ export function characterRig(actor) {
       }
     if (used) pad.multiplyScalar(1 / used);
     if (used) pad.y = low;
-    const result = { bone, orient, pad };
-    hands.set(sign, result);
-    return result;
+    return { bone, orient, pad };
+  }
+  // 车把沿 Z 轴，手从上方压住；横杠沿 X 轴，手从下方托住。先将掌面中心对准轴线，
+  // 再沿每个顶点所在的圆柱截面反推腕高。只保留腕偏移和朝向，不缓存顶点云。
+  function gripPad(sign, points, kind) {
+    const over = kind === 'cycle';
+    const [pitch, yaw, roll] = wrist[kind];
+    const orient = rotation().setFromEuler(new T.Euler(pitch, sign * yaw, sign * roll));
+    const pad = vector(), v = vector();
+    if (!points.length) return { orient, pad };
+    for (const p of points) pad.add(p);
+    pad.multiplyScalar(1 / points.length).applyQuaternion(orient);
+    // 从两侧捧靠近身体的一半杯壁，留出杯柄所在的中线。
+    const cup = kind === 'cup';
+    if (cup) pad.z += 0.021;
+    const [[r0, y0], [r1, y1]] = cupWall;
+    let extent = 0;
+    for (const p of points) {
+      v.copy(p).applyQuaternion(orient);
+      let radius = handleRadius[kind];
+      if (cup) {
+        const h = v.y - pad.y;
+        if (h < y0 || h > y1) continue;
+        radius = r0 + (r1 - r0) * (h - y0) / (y1 - y0);
+      }
+      const d = over ? v.x - pad.x : v.z - pad.z;
+      if (Math.abs(d) > radius) continue;
+      const depth = cup ? -sign * v.x : over ? -v.y : v.y;
+      extent = Math.max(extent, Math.sqrt(radius * radius - d * d) + depth);
+    }
+    if (cup) pad.x = -sign * extent;
+    else pad.y = over ? -extent : extent;
+    return { orient, pad };
+  }
+  function grip(sign, kind, x, y, z, weight, pitch = 0) {
+    if (weight <= 0) return;
+    const surface = handSurface(sign);
+    let { orient, pad } = surface[kind];
+    if (pitch) {
+      const turn = rotation().setFromAxisAngle(vector(1, 0, 0), pitch);
+      pad = pad.clone().applyQuaternion(turn);
+      orient = turn.multiply(orient);
+    }
+    hand(sign, x - pad.x, y - pad.y, z - pad.z, weight);
+    orientHand(surface.bone, orient, weight);
   }
   // 先把手腕放在按键上方，再把手掌转到敲击角度，返回的触点可直接用来验收。
   function touch(sign, x, y, z, weight = 1) {
-    if (weight <= 0) return;
-    const { bone, orient, pad } = fingertip(sign);
-    hand(sign, x - pad.x, y - pad.y, z - pad.z, weight);
+    grip(sign, 'tip', x, y, z, weight);
+  }
+  function orientHand(bone, orient, weight) {
     remember(bone);
     const q = bone.parent
       .getWorldQuaternion(rotation())
@@ -167,6 +265,31 @@ export function characterRig(actor) {
       .multiply(root.getWorldQuaternion(rotation()))
       .multiply(orient);
     bone.quaternion.slerp(q, weight);
+  }
+  // 踏板和躺椅都固定脚掌俯仰角。鞋跟与前掌在脚踝局部投影，左右鞋各角度只测一次。
+  function sole(sign, pitch = 0) {
+    const key = sign + ':' + pitch;
+    if (soles.has(key)) return soles.get(key);
+    const shoe = actor.model.getObjectByName('Shoes');
+    const { position, skinIndex } = shoe?.geometry?.attributes ?? {};
+    // 无标准鞋楦时，踏面加上此值仍是原来的 78mm 脚踝高度。
+    const fallback = 0.0575;
+    if (!shoe?.isSkinnedMesh || !position || !skinIndex || !shoe.skeleton) return fallback;
+    const side = sign > 0 ? 'L' : 'R';
+    const foot = shoe.skeleton.bones.indexOf(bones['Foot' + side]);
+    const toe = shoe.skeleton.bones.indexOf(bones['Toe' + side]);
+    const bind = shoe.skeleton.boneInverses[foot];
+    if (!bind) return fallback;
+    const v = vector(), c = Math.cos(pitch), s = Math.sin(pitch);
+    let support = 0;
+    for (let i = 0; i < position.count; i++) {
+      const bone = skinIndex.getX(i);
+      if (bone !== foot && bone !== toe) continue;
+      v.fromBufferAttribute(position, i).applyMatrix4(shoe.bindMatrix).applyMatrix4(bind);
+      support = Math.max(support, (v.z * s - v.y * c) * model.scale.x);
+    }
+    soles.set(key, support || fallback);
+    return soles.get(key);
   }
   // 小腿跟随踏步和脚踏。最后把脚掌还原到水平面，脚尖不会扎入踏板。
   function foot(sign, x, y, z, weight = 1, pitch = 0, yaw = 0) {
@@ -217,10 +340,14 @@ export function characterRig(actor) {
     expression,
     sample,
     joint,
+    sight,
     hand,
+    grip,
+    heldAt,
     fingertip,
     touch,
     foot,
+    sole,
     bend,
     pelvis,
     dispose,

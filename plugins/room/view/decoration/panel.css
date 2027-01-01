@@ -1,0 +1,463 @@
+/* 快捷入口独立于原顶栏，主屋装载完毕后才可点选。 */
+#room-edit {
+  position: absolute;
+  z-index: 2;
+  top: 14px;
+  right: 14px;
+  color: var(--active);
+  background: color-mix(in srgb, var(--paper) 96%, transparent);
+  box-shadow: 0 2px 16px #29234525;
+  border-radius: 12px;
+  font-weight: 600;
+  font-size: 13px;
+}
+#room-edit[data-draft]::before {
+  content: '';
+  position: absolute;
+  background: #ec7447;
+  width: 8px;
+  height: 8px;
+  top: 2px;
+  right: 3px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+}
+#room-trial, #room-alert {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  max-width: 50%;
+  font-size: 13px;
+  background: var(--paper);
+  box-shadow: 0 2px 14px #32245222;
+  color: var(--active);
+  font-weight: 600;
+}
+#room-alert, #room-review div button {
+  background: #fff0da;
+  color: #894104;
+}
+#room-alert[data-blocked] { color: var(--danger); background: var(--paper); border: 1px solid; }
+#room-edit-note span[data-error] { color: var(--danger); }
+#room-review div button {
+  margin-block: 3px;
+  width: 100%;
+  height: auto;
+  padding: 9px 11px;
+  display: grid;
+  gap: 3px;
+  justify-content: start;
+  text-align: start;
+  font-size: 13px;
+}
+#room-review div button:disabled { opacity: 1; background: var(--lav); color: var(--muted); }
+/* 一条通道可能连带多件家具不可达。只滚动明细，标题和返回按钮始终留在屏内。 */
+#room-review[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: min(80dvh, 580px);
+  overflow: hidden;
+}
+#room-review > div {
+  overflow: auto;
+  min-width: 0;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+#room-review > div button { white-space: normal; }
+#room-review form { display: flex; }
+#room-review form button { background: var(--lav); }
+body:not([data-location='home']) #room-trial,
+body[data-editing='true'] #room-trial {
+  display: none;
+}
+body:not([data-location='home']) #room-edit,
+#scene:has(#travel:not([hidden]), #warning:not([hidden]), #trip-error:not([hidden])) #room-edit,
+body[data-editing='true'] :is(#room-edit, #title, #lighting, #locate, #residents),
+body[data-editing='true'] #scene-bar .tool,
+body[data-editing='true'] #floors [data-level='0'] {
+  display: none;
+}
+#room-edit-state[data-warning] { color: #964608; }
+:root[data-dark='true'] #room-edit-state[data-warning] { color: #ffca7c; }
+#room-review button small { display: block; font-weight: 400; white-space: normal; }
+
+#room-edit-note {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+  line-height: 1.4;
+}
+#room-edit-note strong {
+  font-size: 16px;
+  white-space: nowrap;
+}
+#room-edit-note span,
+#room-edit-state {
+  font-size: 13px;
+  color: var(--muted);
+}
+#room-edit-note strong, #room-edit-note span, #room-edit-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#room-edit-note span {
+  grid-area: 1 / 2;
+}
+/* 固定提示所占空间，选中家具时不推移楼层按钮和画布。 */
+#room-edit-note:has(#room-transfer:not([hidden])) [data-text='editReset'] {
+  visibility: hidden;
+}
+#room-edit-note #room-transfer {
+  justify-self: end;
+  font-weight: 650;
+  color: var(--active);
+}
+#room-transfer::after { content: ' →'; }
+#floors button[data-transfer] {
+  color: var(--paper);
+  background: var(--active);
+  font-weight: 650;
+  box-shadow: 0 0 0 1px var(--paper), 0 2px 7px #6147a535;
+}
+#floors button[data-transfer]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--active) 78%, var(--ink));
+  outline-color: var(--paper);
+}
+#room-edit-exit, #room-apply {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 画布延伸到抽屉下方，右侧工具只在上方可用区域居中。切换效果预览不改变行高。 */
+body[data-editing='true'] #scene {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+body[data-editing='true'] #apartment {
+  grid-area: 1 / 1 / -1 / -1;
+  min-height: 0;
+  min-width: 0;
+}
+body[data-editing='true'] #tools {
+  grid-row: 1 / 2;
+}
+#scene:has(#travel:not([hidden]), #warning:not([hidden])) #room-edit-panel {
+  visibility: hidden;
+}
+#room-view {
+  background: var(--lav);
+  color: var(--active);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+}
+#room-view[aria-pressed='true'],
+#room-apply {
+  background: var(--active);
+  color: var(--paper);
+}
+#room-apply:hover:not(:disabled),
+#room-view[aria-pressed='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--active) 87%, var(--ink));
+}
+#room-edit-panel[data-preview='true'] {
+  visibility: hidden;
+  pointer-events: none;
+}
+#room-edit-panel {
+  grid-area: 2 / 1;
+  min-width: 0;
+  position: relative;
+  z-index: 3;
+  padding: 5px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  background: color-mix(in srgb, var(--paper) 74%, transparent);
+  font-size: 13px;
+}
+.edit-controls,
+#room-drawer,
+#room-cards,
+#room-classes,
+#room-variants,
+.confirm-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.edit-controls {
+  padding-bottom: 4px;
+}
+.edit-controls button, #room-piece, .drawer-side button {
+  min-height: 30px;
+}
+#room-piece {
+  width: clamp(105px, 18vw, 208px);
+  min-width: 0;
+  padding: 0 9px;
+  background: var(--lav);
+  text-overflow: ellipsis;
+}
+#room-piece option {
+  background: var(--paper);
+}
+.edit-controls button {
+  padding-inline: 8px;
+  flex: none;
+}
+.edit-controls button:disabled {
+  opacity: 0.45;
+}
+.edit-controls [data-edit-action='move'],
+.edit-controls [data-edit-action='cancel'],
+#room-edit-panel button[aria-pressed='true'],
+#room-stored {
+  color: var(--active);
+  background: var(--lav);
+  font-weight: 600;
+}
+.edit-controls [data-edit-action='move'],
+.edit-controls [data-edit-action='cancel'] {
+  min-width: 91px;
+}
+#room-edit-panel button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--active) 14%, var(--paper));
+  color: var(--active);
+}
+#room-edit-state {
+  min-width: 0;
+  margin-left: auto;
+  line-height: 17px;
+  text-align: end;
+  color: var(--ink);
+  text-shadow: 0 0 3px var(--paper);
+}
+#room-edit-state[data-blocked] { color: var(--danger); }
+#room-drawer {
+  --card-height: 60px;
+  --card-width: 96px;
+  gap: 8px;
+}
+.drawer-side {
+  min-width: 96px;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+}
+.drawer-side button {
+  justify-content: space-between;
+  padding-inline: 9px;
+}
+#room-expand { font-weight: 650; }
+#room-expand[aria-expanded='true'] svg { transform: rotate(180deg); }
+#room-stored { font-size: 12px; }
+#room-edit-panel #room-stored[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--paper);
+}
+.drawer-list {
+  min-width: 0;
+  flex: 1;
+  position: relative;
+}
+#room-classes, #room-variants, #room-cards {
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--active) 36%, transparent) transparent;
+  overscroll-behavior: contain;
+  padding: 1px 1px 2px;
+}
+#room-classes { height: 38px; }
+#room-classes button { min-height: 26px; padding-inline: 8px; }
+#room-cards {
+  height: calc(var(--card-height) + 13px);
+  gap: 6px;
+  align-content: start;
+  align-items: start;
+  touch-action: pan-x;
+}
+#room-cards > span {
+  margin: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+#room-drawer[data-expanded='true'] #room-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-width), 1fr));
+  height: clamp(calc(var(--card-height) + 4px), 20dvh, calc(2 * var(--card-height) + 12px));
+  overflow: hidden auto;
+  touch-action: pan-y;
+}
+#room-drawer[data-expanded='true'] #room-cards > span {
+  grid-column: 1/-1;
+  padding-top: 16px;
+}
+#room-cards > button {
+  flex: 0 0 var(--card-width);
+  min-width: 0;
+  height: var(--card-height);
+  display: grid;
+  grid-template-rows: minmax(0,1fr) auto;
+  grid-template-columns: minmax(0,1fr);
+  position: relative;
+  justify-items: center;
+  gap: 1px;
+  padding: 2px 4px 3px;
+  background: color-mix(in srgb, var(--lav) 58%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 11px;
+  font-size: 12px;
+}
+#room-cards > button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--active);
+  background: color-mix(in srgb, var(--lav) 84%, transparent);
+}
+#room-cards > button[data-take], #room-variants [data-take] { cursor: grab; }
+#room-drawer[data-expanded='true'] [data-take] { touch-action: none; }
+#room-cards canvas {
+  pointer-events: none;
+  object-fit: contain;
+  min-height: 0;
+  max-height: 100%;
+}
+#room-cards button span {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  line-height: 15px;
+  font-weight: 550;
+  text-shadow: 0 0 2px var(--paper);
+}
+#room-cards small,
+#room-cards em {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 1px 3px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--paper) 86%, transparent);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#room-cards em {
+  right: auto;
+  left: 3px;
+  font-style: normal;
+  color: var(--active);
+}
+#room-cards [data-take] small {
+  color: var(--paper);
+  background: var(--active);
+}
+#room-variants {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 1;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: 0 4px 24px #29234520;
+}
+#room-variants [data-take] { color: var(--active); background: var(--lav); }
+#room-confirm, #room-review {
+  width: min(352px, 92vw);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 20px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 18px 60px #22193b25;
+}
+#room-confirm::backdrop, #room-review::backdrop { background: #26203844; }
+#room-confirm h2, #room-review h2 { font-size: 17px; margin: 0 0 14px; }
+#room-confirm p, #room-review p { font-size: 14px; color: var(--muted); }
+#room-operations [data-batch='discard'] { color: var(--danger); }
+#room-operations button {
+  background: var(--lav);
+  color: var(--active);
+  width: 100%;
+  margin-block: 5px;
+  white-space: normal;
+}
+.confirm-buttons { margin-top: 14px; justify-content: end; }
+#room-accept { background: var(--active); color: var(--paper); }
+
+@media (max-width: 970px) {
+  #room-edit-note {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  #room-edit-note span { grid-area: 2 / 1; }
+  #room-edit-note #room-transfer { justify-self: start; }
+  #room-edit-note span, #room-edit-state { font-size: 12px; }
+  .edit-controls { gap: 3px; }
+  .edit-controls button { padding-inline: 6px; }
+  .edit-controls button:not(.icon) { min-width: 35px; }
+  .edit-controls [data-edit-action='snap'] span { display: none; }
+}
+@media (max-width: 800px) {
+  .edit-controls button span { display: none; }
+  .edit-controls button { width: 35px; }
+  .edit-controls button svg { flex: none; }
+  #room-piece { flex: 1; max-width: 190px; }
+  #room-edit-panel { padding: 5px 8px; }
+  #room-drawer { gap: 6px; --card-width: 90px; --card-height: 57px; }
+  .drawer-side { min-width: 0; }
+}
+@media (max-width: 695px) {
+  #room-edit { top: 8px; right: 6px; }
+  body[data-editing='true'] #scene-bar { padding-block: 6px; }
+  #room-edit-note { flex: 1; }
+  #room-view, #room-edit-exit, #room-apply { padding-inline: 8px; gap: 4px; }
+  #room-edit-note strong { font-size: 14px; }
+  #room-edit-state { max-width: 31%; }
+}
+@media (max-width: 580px) {
+  #room-transfer::after { content: ' ↓'; }
+  #room-edit-state {
+    width: 100%;
+    max-width: none;
+    text-align: center;
+    height: 17px;
+  }
+  .edit-controls { flex-wrap: wrap; }
+  #room-piece { max-width: none; }
+  #room-drawer { --card-width: 86px; --card-height: 55px; }
+  #room-edit-panel { font-size: 12px; }
+}
+@media (max-width: 480px) {
+  #room-view, #room-edit-exit, #room-apply { padding-inline: 5px; }
+  #room-view svg, #room-edit-exit svg { display: none; }
+  .edit-controls button, .edit-controls button:not(.icon) {
+    width: 29px;
+    min-width: 29px;
+    min-height: 30px;
+    padding: 0;
+  }
+  #room-piece { width: 0; padding-inline: 4px; }
+  .drawer-side button { padding-inline: 5px; gap: 3px; }
+}
+@media (max-width: 390px) {
+  body[data-editing='true'] .header-spacer { display: none; }
+}
+@media (max-height: 480px) {
+  #room-edit { right: 62px; top: 8px; }
+  body[data-editing='true'] #scene-bar { padding-block: 4px; }
+  #room-drawer { --card-height: 51px; --card-width: 84px; }
+  #room-edit-state { display: none; }
+  #room-edit-state[data-wall] { display: block; }
+  .drawer-side button { min-height: 27px; }
+  body[data-editing='true'] #tools button { min-height: 26px; width: 28px; }
+}

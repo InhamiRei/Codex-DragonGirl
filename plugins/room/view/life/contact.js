@@ -1,5 +1,18 @@
 import { smooth } from './movement.js';
 
+// 软握把和卧推横杆的实体半径，模型与手掌测量共用。
+export const handleRadius = { cycle: 0.029, press: 0.026 };
+// 杯壁的下、上截面 [半径, 高度]，握持和旋制陶器由同一段轮廓确定。
+export const cupWall = [[0.05, -0.061], [0.065, 0.05]];
+
+// 家具正面到最后站定位置的距离。树与球可从各侧操作，唱机和床头柜取前沿。
+export const controls = {
+  globe: { distance: 0.465, x: -0.224, step: 0.51, y: 1.137, radius: 0.305 },
+  citrus: { distance: 0.645, x: -0.11 },
+  record: { distance: 0.449, x: 0.14 },
+  bedside: { distance: 0.531 },
+};
+
 // 原本摆在桌面上的杯子和角色手部共用局部坐标。杯子高度取杯身中点，人物朝向桌面负 Z。
 export const cups = {
   console: { x: -0.021, z: 0.155, y: 0.974, stand: 0.36, reach: 0.219, pull: 0.179 },

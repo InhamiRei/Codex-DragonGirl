@@ -1,8 +1,13 @@
-import { artStand, cups } from './contact.js';
+import { artStand, cups, controls } from './contact.js';
+import { defaultMounts, furnitureHeight, mountById, mountWorld } from '../decoration/mounts.js';
 import { pieces, itemById, entrance } from '../layout.js';
 import { office, grand, writing } from './keys.js';
+import { bench, cradle } from './support.js';
 import { sleeper, bedSide } from './movement.js';
-import { distance, point, offset } from './routes.js';
+import { point, offset } from './routes.js';
+import {
+  approach, billiardPoint, facesSurface, matPoint, openSegment, roomDistance, workspacePair,
+} from './activity-space.js';
 
 // 每一类都对应具体动作。主物和附属小件一起响应，例如餐边柜的咖啡机、床头灯和桌面的键盘。
 const gestures = {
@@ -150,14 +155,10 @@ export const fittings = fixed.map(([id, level, action, x, y, z, w, h, d, a, b]) 
 const fitted = new Map(fittings.map((f) => [f.id, f]));
 const hall = new Set(['foyerSeat', 'liftPlant', 'lift', 'corridorLightL', 'corridorLightR']);
 export const allStations = [...pieces.map((p) => p.id), ...fitted.keys()];
-// 每组同一时间只能由一位角色使用。桌、椅、琴凳的目标使用同一把椅子预留。
-const pairs = {
-  desk: 'officeSeat',
-  grand: 'stoolGrand',
-  studyTable: 'studyChair',
-  table: 'seatB',
-  bar: 'barA',
-};
+// 只在同类候选中选座。顺序使默认布局的第一轮聚餐仍保留原先座次。
+const seating = { table: ['seatB', 'seatD', 'seatC', 'seatA'], bar: ['barA', 'barB'] };
+const frontOnly = new Set(['shelf', 'nightBooks', 'library', 'wardrobe', 'locker', 'record', 'cues']);
+const fixedContact = new Set(['airClothes', 'laundry', 'shower', 'wash', 'notes', 'stretch', 'water']);
 const heights = {
   bench: 0.4895,
   pouf: 0.442,
@@ -167,43 +168,35 @@ const heights = {
   sofa: 0.599,
   loungeSeat: 0.599,
   deckChair: 0.47,
-  swing: 0.866,
+  swing: cradle.seat,
   gymBench: 0.445,
   barSeat: 0.827,
   studyChair: 0.649,
   pianoSeat: 0.625,
   outdoorSofa: 0.574,
 };
-// 小屋大多数物件可以从几侧触碰，坐具优先正面或侧面，避开背板和前面的桌子。
-function pick(grid, origin, locations) {
-  let best,
-    score = Infinity;
-  for (const [i, candidate] of locations.entries()) {
-    const p = grid.nearest(candidate, 1.12);
-    if (!p) continue;
-    const diff = distance(candidate, p) + i * 0.041 + Math.min(1.4, grid.costAt(p) - 1) * 0.027;
-    if (diff < score) {
-      best = p;
-      score = diff;
-    }
-  }
-  return best ?? grid.nearest(origin);
-}
-// 绑定到实际布局，路线和动画共享座面位置。玩家保存过的家具按当前方向重新计算。
-export function stations(layout, navigator) {
-  const cache = new Map();
+// 缓存仅属于一份布局。收纳和跨层后由新的布局与通行网共同生成站点。
+const originals = defaultMounts();
+export function stations(layout, navigator, floors, mounts = originals) {
+  const cache = new Map(), seats = new Map();
+  const levelOf = (id) => floors?.[id] ?? itemById.get(id)?.level;
   // 在站姿落脚点和坐姿目标之间保留完整入座动作，不能瞬间吸附至坐垫。
   function build(id) {
     const fixed = fitted.get(id);
     const source = itemById.get(id);
     if (!fixed && !source) return null;
-    const level = fixed?.level ?? source.level,
-      grid = navigator.grid(level);
-    const slot = pairs[id] ?? id;
+    const hanging = mountById.has(id);
+    const location = hanging && mountWorld(mounts[id]);
+    if (hanging && !location) return null;
+    const level = location?.level ?? fixed?.level ?? levelOf(id);
+    if (!level) return null;
+    const slot = fixed ? id : workspacePair(id, layout, levelOf);
+    if (!slot) return null;
+    const grid = navigator.grid(level);
     const p = itemById.get(slot);
     const [x, z, r] = p ? layout[slot] : [fixed.x, fixed.z, 0];
     const yaw = (r * Math.PI) / 2;
-    const center = { ...point(x, z, level), yaw };
+    const center = location || { ...point(x, z, level), yaw };
     const action = fixed?.action ?? gestures[source.kind];
     if (!action) throw Error('未登记的互动 ' + id);
     const kind = p?.kind ?? id;
@@ -212,6 +205,7 @@ export function stations(layout, navigator) {
     const at = (right, forward) => offset(center, right, forward);
     // 站在家具旁，转向实际触点。
     function stand(access, look = center) {
+      if (!access) return;
       s.access = access;
       s.goal = access;
       s.yaw = Math.atan2(look.x - access.x, look.z - access.z);
@@ -220,10 +214,45 @@ export function stations(layout, navigator) {
     function settle(access, goal, height, angle = yaw, clip = 'Bench') {
       Object.assign(s, { access, goal, height, yaw: angle, clip });
     }
-    if (fixed) {
+    // 站立操作检查通往物件的接触线，坐卧检查整个进出动作，连通网格以外不回退。
+    function pick(locations, target = center) {
+      return approach(grid, locations, (q) => openSegment(grid, q, target, slot));
+    }
+    if (hanging) {
+      // 原位沿用作者选好的观赏区域；改变墙面后，以挂件正前方为首选。
+      // 视线可以越过矮桌，但不能穿过实体墙或门窗在另一间房观看。
+      const original = originals[id], at = mounts[id];
+      const unchanged = original.wall === at.wall && original.side === at.side && original.u === at.u;
+      const target = unchanged ? point(fixed.a, fixed.b, level) : offset(center, 0, 1.26);
+      // 同一层的高柜即便没有碰到画框也可能挡住它。按站立视线高度裁掉柜顶上方的那段。
+      const sight = { barriers: [] };
+      for (const obstacle of grid.barriers) {
+        if (!obstacle.id) sight.barriers.push(obstacle);
+        else {
+          const h = furnitureHeight(itemById.get(obstacle.id));
+          if (h > 1.48) sight.barriers.push({ ...obstacle, until: h < center.y ? (h - 0.84) / (center.y - 0.84) : 1 });
+        }
+      }
+      const dx = Math.sin(center.yaw), dz = Math.cos(center.yaw);
+      stand(grid.nearest(target, 3.35, q => {
+        const depth = (q.x - center.x) * dx + (q.z - center.z) * dz;
+        return depth > 0.36 && roomDistance(q, center, level) < 4 &&
+          openSegment(sight, q, center, null, null, 0);
+      }));
+      if (!s.access) return null;
+      s.mount = true;
+    } else if (fixed) {
       const target = point(fixed.a, fixed.b, level);
       s.hall = hall.has(id);
-      stand(s.hall ? target : grid.nearest(target));
+      if (s.hall) stand(target);
+      else {
+        // 固定挂画和灯可以隔着矮桌看。地面家务和接触动作则要能走到实际操作面。
+        const touch = fixedContact.has(action);
+        stand(grid.nearest(target, touch ? 0.58 : 0.91, (q) =>
+          Number.isFinite(roomDistance(q, target, level)) &&
+          (!touch || openSegment(grid, q, target, id, undefined, 0.085))));
+      }
+      if (!s.access) return null;
       if (id === 'foyerSeat') settle(target, center, 0.55, -Math.PI / 2);
       if (id === 'shower') {
         s.goal = point(0.78, -4.8, 1, 0.096);
@@ -253,79 +282,123 @@ export function stations(layout, navigator) {
         }
         if (kind === 'studyChair') sit = at(0, writing.seat);
       } else if (kind === 'barSeat') {
+        // 凳面和小靠背在模型内部又转了半圈，优先从两侧上凳。
         angle = yaw + Math.PI;
+        goals = [at(side, -0.061), at(-side, -0.061), at(0, -front)];
         sit = at(0, -0.055);
       } else if (kind === 'deckChair') sit = at(0, 0.306);
-      else if (kind === 'swing') sit = at(0, 0.336);
+      else if (kind === 'swing') sit = at(0, cradle.hipZ);
       else if (kind === 'gymBench') sit = at(0.036, 0.143);
-      const access = pick(grid, center, goals);
+      if (['chair', 'officeSeat', 'studyChair', 'deckChair', 'loungeSeat', 'swing'].includes(kind))
+        goals.pop(); // 有靠背的座椅只从侧面或正面进入。
+      const access = pick(goals, sit);
+      if (!access) return null;
       if (kind === 'stool' || kind === 'pouf') angle = Math.atan2(access.x - x, access.z - z);
       settle(access, sit, heights[kind], angle, sofa ? 'Sofa' : 'Bench');
+      if (kind === 'barSeat' || kind === 'chair') {
+        const match = kind === 'barSeat' ? 'bar' : 'table';
+        if (facesSurface(s, match, layout, levelOf, grid)) s.match = match;
+        else s.action = 'sit';
+      }
     } else if (action === 'run') {
-      settle(pick(grid, center, [at(0, 1.415), at(0.86, 0.74)]), at(0, 0.17), 0.196, yaw + Math.PI, 'Walk');
+      const goal = at(0, 0.17);
+      settle(pick([at(0, 1.415), at(0.86, 0.74)], goal), goal, 0.196, yaw + Math.PI, 'Walk');
     } else if (action === 'press') {
       settle(
-        pick(grid, center, [at(0, 1.403), at(0.65, 1.114), at(-0.65, 1.114)]),
-        at(0, 0.37),
-        0.607,
+        pick([at(0, 1.403), at(0.65, 1.114), at(-0.65, 1.114)], at(0, bench.hipZ)),
+        at(0, bench.hipZ),
+        bench.seat,
         yaw,
         'Lie',
       );
     } else if (action === 'cycle') {
       settle(
-        pick(grid, center, [at(0.756, 0.29), at(-0.756, 0.29), at(0, 1.125)]),
+        pick([at(0.756, 0.29), at(-0.756, 0.29), at(0, 1.125)], at(0, 0.262)),
         at(0, 0.262),
         0.632,
         yaw + Math.PI,
         'Bike',
       );
     } else if (action === 'curl') {
-      stand(pick(grid, center, [at(0.1, 0.88), at(-0.48, 0.86)]));
+      stand(pick([at(0.1, 0.88), at(-0.48, 0.86)]));
       s.yaw = yaw;
     } else if (action === 'sleep' || action === 'recline') {
       const side = p.w / 2 + 0.362;
-      const entry = pick(grid, center, [at(side, 0.094), at(-side, 0.094), at(0, p.d * 0.5 + 0.31)]);
       const bed = action === 'sleep';
+      const entry = bed
+        ? approach(grid, [at(side, 0.094), at(-side, 0.094)], (q) => {
+            const edge = bedSide(q, center) * 1.222;
+            return openSegment(grid, q, at(edge, -0.077), slot) &&
+              openSegment(grid, at(edge, -0.077), at(edge, 0.317), slot);
+          })
+        : pick([at(side, 0.094), at(-side, 0.094), at(0, p.d * 0.5 + 0.31)], at(0, 0.212));
+      if (!entry) return null;
       settle(
         entry,
-        bed ? at(bedSide(entry, center) * sleeper.x, sleeper.z) : at(0, 0.325),
-        bed ? sleeper.height : 0.504,
+        bed ? at(bedSide(entry, center) * sleeper.x, sleeper.z) : at(0, 0.212),
+        bed ? sleeper.height : 0.5005,
         yaw,
         'Lie',
       );
     } else if (action === 'reach') {
-      stand(pick(grid, center, [at(0, 0.753)]));
+      stand(pick([at(0, 0.753)], at(0, 0.286)));
       s.goal = at(0, 0.286);
       s.yaw = yaw + Math.PI;
+      s.match = ['libraryA', 'libraryB'].find((key) => facesSurface(s, key, layout, levelOf, grid));
+      if (!s.match) return null;
     } else if (action === 'stars') {
-      stand(pick(grid, center, [offset(center, 0, -0.771, yaw + 0.43)]));
+      stand(pick([offset(center, 0, -0.771, yaw + 0.43)], offset(center, 0.103, -0.705, yaw + 0.43)));
       // 镜筒偏向露台外侧，目镜对准角色右眼，双脚仍落在三脚架外。
       s.yaw = yaw + 0.43;
       s.goal = offset(center, 0.103, -0.705, s.yaw);
+    } else if (action === 'billiards') {
+      const shot = billiardPoint(grid, center, slot, p.d);
+      if (!shot) return null;
+      s.goal = s.access = shot.access;
+      s.yaw = shot.yaw;
     } else if (['yoga', 'stretch', 'dance'].includes(action)) {
-      const target = grid.nearest(
-        at(0, action === 'yoga' ? -0.052 : 0.048),
-        Infinity,
-        (q) => grid.costAt(q) < 1.27,
-      );
-      stand(target ?? grid.nearest(center));
+      stand(matPoint(grid, center, p));
       s.yaw = yaw;
       if (action !== 'dance') s.clip = 'Floor';
     } else {
       const d = p.d / 2 + 0.361,
         w = p.w / 2 + 0.361;
-      const locations = [at(0, d), at(-p.w * 0.306, d), at(p.w * 0.306, d), at(w, 0), at(-w, 0), at(0, -d)];
+      const locations = [at(0, d), at(-p.w * 0.306, d), at(p.w * 0.306, d)];
+      if (!frontOnly.has(kind)) locations.push(at(w, 0), at(-w, 0), at(0, -d));
       if (kind === 'easel') locations.unshift(at(0, 0.576));
-      if (kind === 'poolTable') locations.unshift(at(-1.276, d));
-      if (kind === 'cues' || kind === 'bar') locations.unshift(at(0.04, d));
-      const contact = pick(grid, center, locations);
+      if (kind === 'cues') locations.unshift(at(0.04, d));
+      const control = controls[kind];
+      // 踏凳半宽 0.228m，沿本件轴线留 0.25m。候选格点同时验证最后半步，
+      // 正面被占时树和地球仪可从其它三侧操作。床头柜够不到时仍可远控灯。
+      function operation(q) {
+        const side = Math.round((Math.atan2(q.x - x, q.z - z) - yaw) / (Math.PI / 2));
+        if (side % 4 && kind !== 'globe' && kind !== 'citrus') return null;
+        const angle = yaw + side * Math.PI / 2;
+        const goal = offset(center, control.x ?? 0, control.distance, angle);
+        if (Math.hypot(goal.x - q.x, goal.z - q.z) > 0.55 ||
+            !openSegment(grid, q, goal, slot, undefined, control.step ? 0.25 : 0.19)) return null;
+        return { goal, yaw: angle + Math.PI, height: control.step ?? 0 };
+      }
+      const cup = cups[kind];
+      const target = cup ? at(cup.x, cup.z + cup.reach + cup.pull) :
+        kind === 'easel' ? at(artStand.x, artStand.z) : center;
+      const contact = approach(grid, locations, (q) => {
+        if (frontOnly.has(kind) && (q.z - z) * Math.cos(yaw) + (q.x - x) * Math.sin(yaw) < p.d / 2) return false;
+        if (target !== center && (Math.hypot(q.x - target.x, q.z - target.z) > 0.68 ||
+            !openSegment(grid, q, target, slot))) return false;
+        if (control && kind !== 'bedside' && !operation(q)) return false;
+        return openSegment(grid, q, center, slot, undefined, 0.09);
+      });
+      if (!contact) return null;
       const rx = (contact.x - x) * Math.cos(yaw) - (contact.z - z) * Math.sin(yaw),
         rz = (contact.z - z) * Math.cos(yaw) + (contact.x - x) * Math.sin(yaw);
       stand(
         contact,
         at(Math.max(-p.w * 0.47, Math.min(p.w * 0.47, rx)), Math.max(-p.d * 0.47, Math.min(p.d * 0.47, rz))),
       );
+      if (control) Object.assign(s, operation(contact));
     }
+    if (!s.access) return null;
     // 保留原本可达的接近点，站定后的精细动作则对准实际的机器、桌沿或颜料。
     if (Object.hasOwn(cups, kind)) {
       const cup = cups[kind];
@@ -339,18 +412,28 @@ export function stations(layout, navigator) {
       s.height = artStand.rise;
       s.yaw = yaw + Math.PI;
     }
-    if (s.action === 'billiards') {
-      const white = at(-0.403, 0.594);
-      s.yaw = Math.atan2(white.x - s.access.x, white.z - s.access.z);
-    }
     // 公开走廊先经过门外中轴，存档中只记录站点编号。
     if (s.hall) s.outside = point(...entrance.waiting);
     return s;
   }
   // 路线与动作各引用一份只读站点，避免重复生成路径网。
-  function find(id) {
-    if (!cache.has(id)) cache.set(id, build(id));
-    return cache.get(id);
+  function find(id, request) {
+    if (!id) return null;
+    if (Object.hasOwn(seating, id)) {
+      if (!seats.has(id)) {
+        const choices = seating[id].map((key) => find(key)).filter((s) => s?.match === id);
+        seats.set(id, choices.map((s) => ({ ...s, id, action: id === 'bar' ? 'mix' : 'dine' })));
+      }
+      const choices = seats.get(id);
+      return (typeof request === 'function' ? choices.find(request) : choices[0]) ?? null;
+    }
+    if (!cache.has(id)) {
+      const site = build(id);
+      if (site?.match === 'bar') site.mixing = { ...site, action: 'mix' };
+      cache.set(id, site);
+    }
+    const site = cache.get(id);
+    return request?.service === 'bar' && site?.mixing ? site.mixing : site;
   }
   return find;
 }

@@ -1,4 +1,5 @@
 import { placeLabels } from './city/places.js';
+import { decorationLabels } from './decoration/copy.js';
 // 文案随插件更新，不把家具词条写进主程序或其他插件。
 const languages = ['zh-CN', 'zh-TW', 'zh-HK', 'en-US', 'ja-JP', 'ko-KR'];
 const copy = {
@@ -98,7 +99,7 @@ const copy = {
   clockAuto: ['随时间变化', '隨時間變化', '隨時間變化', 'Local time', '時刻に合わせる', '현지 시간'],
   custom: ['自定义', '自訂', '自訂', 'Custom', 'カスタム', '직접 설정'],
   decorate: ['自由装修', '自由裝修', '自由裝修', 'Decorate', '模様替え', '자유 꾸미기'],
-  locked: ['暂未开放', '暫未開放', '暫未開放', 'Coming soon', '準備中', '준비 중'],
+  ...decorationLabels,
   // 查看只向龙娘开放。名称和部位分开，便于后续在同一栏位展示其他服装。
   viewHero: ['查看', '查看', '查看', 'View', '見る', '보기'],
   wardrobe: ['服装栏', '服裝欄', '服裝欄', 'Outfit', 'コーデ', '의상'],
@@ -256,20 +257,20 @@ const copy = {
     '네! 또 누구를 집에 초대하고 싶은지 알려 주세요.',
   ],
   furnitureQuestion: [
-    '以后可以自己布置家具吗？',
-    '以後可以自己佈置傢俱嗎？',
-    '以後可以自己佈置傢俬嗎？',
-    'Will I be able to arrange furniture?',
-    '今後、家具を自由に配置できますか？',
-    '나중에 가구를 직접 배치할 수 있나요?',
+    '可以自己布置家具吗？',
+    '可以自己佈置傢俱嗎？',
+    '可以自己佈置傢俬嗎？',
+    'Can I arrange the furniture?',
+    '家具を自由に配置できますか？',
+    '가구를 직접 배치할 수 있나요?',
   ],
   furnitureAnswer: [
-    '当然可以！布置家具的功能其实已经做好了。个人精力有限，购买家具的功能还没做完，所以暂时没有开放布置。',
-    '當然可以！佈置傢俱的功能其實已經做好了。我一個人精力有限，購買傢俱的功能還沒完成，所以暫時沒有開放佈置。',
-    '當然可以！佈置傢俬的功能其實已經做好了。我一個人精力有限，購買傢俬的功能還沒完成，所以暫時未開放佈置。',
-    'Yes! Furniture placement is already built. I’m working on this on my own, so I’ve kept it disabled until I finish the furniture shop.',
-    'もちろんです！家具の配置機能はすでに完成しています。一人で開発しているので、家具を購入する機能ができるまで、配置はお休みしています。',
-    '물론이에요! 가구 배치 기능은 이미 만들었어요. 혼자 개발하다 보니 가구 구매 기능은 아직 완성하지 못해서 배치 기능도 잠시 닫아 두었어요.',
+    '当然可以！点主屋右上角的「装修」。选中家具后点亮起的楼层就能跨层搬运。退出保留草稿，点「完成」应用布局。购买家具暂时还没有开放。',
+    '當然可以！點主屋右上角的「裝修」。選取傢俱後點亮起的樓層即可搬運。退出保留草稿，點「完成」套用佈置。暫未開放購買傢俱。',
+    '當然可以！按主屋右上角的「裝修」。選取傢俬後按亮起的樓層即可搬運。離開保留草稿，按「完成」套用佈置。暫未開放購買傢俬。',
+    'Yes! Choose Decorate at the top right at home. Select furniture and choose a highlighted floor to move it. Exit to keep a draft or Apply to save the layout. Furniture purchases are not available yet.',
+    'はい！自宅の右上から模様替えを選び、家具を選んで光っている階を押すと移動できます。戻ると下書きを保存し、完了で反映します。家具の購入は準備中です。',
+    '네! 집 오른쪽 위에서 꾸미기를 선택하세요. 가구를 선택하고 강조된 층을 누르면 옮길 수 있어요. 나가면 임시 저장되고 완료하면 적용됩니다. 가구 구매는 준비 중입니다.',
   ],
   // 城市活动与养成玩法继续扩充。
   plans: ['后续更新', '後續更新', '後續更新', 'What’s next', '今後のアップデート', '업데이트 계획'],
@@ -474,11 +475,19 @@ export function labels(locale) {
   l.names = Object.fromEntries(kinds.map((key, j) => [key, names[j]]));
   for (const [key, row] of Object.entries(newNames)) l.names[key] = row[i] ?? row[3];
   for (const [group, ...row] of fittingNames) for (const id of group.split(' ')) l[id] = row[i] ?? row[3];
+  l.names.guestClock = l.guestClock;
   return Object.assign(l, placeLabels(i));
 }
 
 // 新楼层的家具按稳定品类编号查名，同款家具用序号区分。
 const newNames = {
+  bedArt: ['主卧双画', '主臥雙畫', '主人房雙畫', 'Bedroom pair', '寝室の二枚組', '침실 그림 세트'],
+  diningArt: ['餐厅双画', '餐廳雙畫', '飯廳雙畫', 'Dining pair', '食堂の二枚組', '식당 그림 세트'],
+  guestArt: ['客房山景画', '客房山景畫', '客房山景畫', 'Guest room hills', '客室の山景画', '손님방 산 그림'],
+  loungeArt: ['客厅海景画', '客廳海景畫', '客廳海景畫', 'Lounge seascape', '居間の海景画', '거실 바다 그림'],
+  gymArt: ['健身区海景画', '健身區海景畫', '健身區海景畫', 'Gym seascape', 'ジムの海景画', '운동실 바다 그림'],
+  billiardArt: ['台球区海报', '撞球區海報', '桌球區海報', 'Billiards poster', 'ビリヤードポスター', '당구장 포스터'],
+  libraryArt: ['书房风景画', '書房風景畫', '書房風景畫', 'Study landscape', '書斎の風景画', '서재 풍경화'],
   patioMat: ['黄麻地毯', '黃麻地毯', '黃麻地氈', 'Jute rug', 'ジュートラグ', '황마 러그'],
   swing: ['藤编吊椅', '藤編吊椅', '藤編吊椅', 'Hanging chair', 'ハンギングチェア', '행잉 체어'],
   citrus: ['柠檬树', '檸檬樹', '檸檬樹', 'Lemon tree', 'レモンの木', '레몬나무'],

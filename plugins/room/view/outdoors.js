@@ -1,5 +1,6 @@
 import { teaService } from './life/tea.js';
 import { mechanism } from './life/mechanisms.js';
+import { cradle, swingPose } from './life/support.js';
 import { texture, fabric, random } from './materials.js';
 import { cushion, curve, glimmer, pottery, throwCloth } from './craft.js';
 
@@ -31,13 +32,12 @@ export function outdoors(kit, decor) {
     );
     for (let i = 0; i < 5; i++)
       ring(g, 0, 2.31 - 0.046 * i, 0.034, 0.036, 0.009, brass, false).rotation.y = ((i % 2) * Math.PI) / 2;
-    const seat = group(g, 0, 1.222, 0.036);
+    const seat = group(g, 0, cradle.y, cradle.z);
     // 摇篮和角色共用摆幅，细链上端保持在吊钩下。
     mechanism(g, seat, (part, { t, weight }) => {
-      const motion = 0.086 * weight * Math.sin(1.84 * t);
-      part.rotation.x = -motion * 0.754;
-      part.position.z = 0.036 + motion * 0.72;
-      part.position.y = 1.222 + motion * motion * 0.31;
+      const { pitch, y, z } = swingPose(t, weight);
+      part.rotation.x = pitch;
+      part.position.set(0, y, z);
     });
     // 球壳的开口朝外，顶部比底部略收，后侧有足够的座深。
     function shell(a, v, wobble = 0) {

@@ -41,6 +41,7 @@ export function residents(scene, layout, initial, ui) {
   const props = propLibrary(scene.kit);
   let lastPick = null,
     on = false,
+    editing = false,
     started = false,
     disposed = false,
     follow = false,
@@ -50,7 +51,9 @@ export function residents(scene, layout, initial, ui) {
     vol = 0,
     lastSave = 0,
     generation = 0;
-  const life = simulation(layout, initial.save?.life, { excursions, notify, shouldHold: controller.shouldHold });
+  const life = simulation(layout, initial.save?.life, {
+    excursions, notify, floors: ui.floors, mounts: ui.mounts, shouldHold: controller.shouldHold,
+  });
   const { state, find, town } = life;
   const selected = followTargets(state, life.shifts, () => {
     follow = zoomTo = false;
@@ -124,7 +127,7 @@ export function residents(scene, layout, initial, ui) {
       const floor = home ? scene.level : 0, ride = home ? liftReading(state) : null;
       if (!p || !residentVisible(p, place === state.place, floor, scene.villaLevel(), ride)) return null;
     }
-    const site = !p ? null : home ? (p.site ? find(p.site) : null) : town.site(p);
+    const site = !p ? null : home ? (p.site ? find(p.site, p.job) : null) : town.site(p);
     return interactionContext({
       id, p, site, place, staff, state, shifts: life.shifts, generation, rig,
       camera: scene.active.lens.camera,
@@ -183,6 +186,7 @@ export function residents(scene, layout, initial, ui) {
   }
   // 房间与地图单位不同，角色在街区按统一比例缩小，名字保留屏幕字号。
   function pose(current, floor, light, active) {
+    if (editing) return;
     const map = current === 'map',
       home = current === 'home',
       same = state.place === current;
@@ -254,7 +258,7 @@ export function residents(scene, layout, initial, ui) {
         if (!label.hidden) label.hidden = true;
         continue;
       }
-      const site = home && p.site ? find(p.site) : town.site(p);
+      const site = home && p.site ? find(p.site, p.job) : town.site(p);
       if (site) {
         use.set(site.slot, p);
         use.set(site.id, p);
@@ -298,7 +302,7 @@ export function residents(scene, layout, initial, ui) {
   function framing(p, place) {
     if (!p.site) return null;
     if (place !== 'home') return experienceAngle(place);
-    const site = find(p.site),
+    const site = find(p.site, p.job),
       yaw = site.yaw;
     // 靠墙的柜门、球仪和书梯从侧面看才同时看得到手和操作面，优先角度跟着家具转动。
     const sides = {
@@ -388,7 +392,7 @@ export function residents(scene, layout, initial, ui) {
     if (p.hidden && !(home && inOpenCabin(p, liftReading(state)))) return;
     const spot = p.pose ?? p;
     if (home && scene.level !== p.level) show(p.level, false, true);
-    const detail = home && p.site ? find(p.site) : null;
+    const detail = home && p.site ? find(p.site, p.job) : null;
     const seated = detail && ['play', 'type', 'write'].includes(detail.action);
     const raised =
       detail?.action === 'paint' || detail?.action === 'coffee' || detail?.action === 'billiards';
@@ -397,7 +401,7 @@ export function residents(scene, layout, initial, ui) {
     let frame = zoomTo ? framing(p, place) : null;
     if (zoomTo && p.site && home) {
       const automatic = zoomTo === 'uncover';
-      const underQuilt = find(p.site)?.action === 'sleep';
+      const underQuilt = find(p.site, p.job)?.action === 'sleep';
       // 工作和弹奏时沿手臂侧面取景，采用实测座高，避免头发、椅背或身后的楼梯挡住双手。
       if (!seated && detail?.action !== 'airClothes')
         frame = clearPortrait(
@@ -511,13 +515,50 @@ export function residents(scene, layout, initial, ui) {
     }
     scene.request();
   }
+  // 角色站位只在新住宅和生活快照共同写入后切换。
+  function prepareHome(plan) {
+    const prepared = life.prepareHome(plan);
+    return {
+      snapshot: { ...prepared.snapshot, updated: Date.now() },
+      commit() {
+        prepared.commit();
+        invalidate();
+        use.clear();
+        scene.circuits(state.lights);
+        scene.toggleDoor(state.door);
+      },
+    };
+  }
+  // 装修只操作住宅副本。保留人物任务和姿势，暂停期间器械按无人使用绘制。
+  function setEditing(value) {
+    if (value === editing) return;
+    editing = value;
+    ensemble.visible = !editing;
+    bell.set(on && !editing ? vol : 0);
+    if (editing) {
+      use.clear();
+      publish('visibleActors', '0');
+      publish('reaction', undefined);
+    } else {
+      // 装修会话已统一保存精确快照。重置墙钟和定时保存基准，避免首帧重复写入。
+      state.updated = Date.now();
+      lastSave = state.clock;
+      dirty = false;
+    }
+  }
   // 关闭人物预览或重新挂载时按真实离开时间推进。隐藏时没有渲染和补铃。
   function visible(value, volume) {
     vol = volume;
-    bell.set(value ? vol : 0);
+    bell.set(value && !editing ? vol : 0);
     if (value === on) return;
     on = value;
     if (started) {
+      if (editing) {
+        // 失焦或隐藏也不能推进试摆前的任务。只保存原布局和冻结的生活快照。
+        state.updated = Date.now();
+        if (!on) flush();
+        return;
+      }
       life.advance(Date.now(), false);
       if (selected.id !== hero) selected.current();
       scene.toggleDoor(state.door);
@@ -559,6 +600,9 @@ export function residents(scene, layout, initial, ui) {
     prepare,
     start,
     visible,
+    setEditing,
+    prepareHome,
+    get homePlan() { return life.homePlan; },
     dispose,
     update,
     pose,
@@ -585,13 +629,17 @@ export function residents(scene, layout, initial, ui) {
     get lift() {
       return liftReading(state);
     },
-    drinks: state.drinks,
-    laundry: state.laundry,
+    get drinks() { return state.drinks; },
+    get laundry() { return state.laundry; },
     // 洗衣机开始之后不再依赖角色站在洗衣机旁。
     get clock() {
       return state.clock;
     },
-    snapshot: life.snapshot,
+    snapshot() {
+      const value = life.snapshot();
+      if (editing) value.updated = Date.now();
+      return value;
+    },
     hit: cast,
     prime: bell.prime,
     // 迎客及通行期间用户不能把门合在客人身上。

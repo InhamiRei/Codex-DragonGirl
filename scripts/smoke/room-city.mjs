@@ -147,7 +147,7 @@ async function stop(ctx, id, i, input = i % 4 === 3 ? 'keyboard' : 'label') {
   }
   assert.equal(await page.isVisible('#villa-floors'), houses.includes(id));
   assert.equal(await page.isVisible('#floors'), id === 'home');
-  assert.equal(await page.isEnabled('#decorate'), false);
+  assert.equal(await page.locator('#decorate').count(), 0);
   console.log(
     '走到',
     id,

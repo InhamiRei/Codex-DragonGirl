@@ -1,0 +1,2 @@
+// 由 scripts/tools/room-furniture-atlas.mjs 生成，按类别固定索引。
+export const atlas = "arcLamp bar barSeat bed bedside bench bike blossom chair chaise citrus console cues deckChair deckTable desk dumbbells easel fern globe guestBed guestMat gymBench ladder lamp lantern library locker loungeSeat maple musicRug nightBooks officeSeat outdoorSofa patioMat piano pianoSeat plant planter poolTable pouf record roundTable rug scope shelf sofa stool studyChair suitcase swing table tea treadmill vessel wardrobe weights writing yoga".split(' ');

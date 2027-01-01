@@ -8,7 +8,7 @@ import { LEFT, REAR, RIGHT } from './layout.js';
 const half = Math.PI / 2;
 
 // 细金属边框、木质护墙板和漫反射灯槽形成连续的卧室背景。
-function headboard(kit, decor, parent, width, guest) {
+function headboard(kit, parent, width, guest) {
   const { block, wood, darkWood, marble, bulb, brass } = kit;
   const center = guest ? -0.277 : -0.119;
   for (const s of [-1, 1]) {
@@ -23,11 +23,6 @@ function headboard(kit, decor, parent, width, guest) {
   block(parent, center, 1.427, 0.108, 3.589, 2.767, 0.12, marble, 0.031);
   block(parent, center, 2.825, 0.154, 3.645, 0.024, 0.047, bulb);
   block(parent, center, 1.183, 0.164, 3.537, 0.022, 0.018, brass);
-  // 双联画和客房的横向风景形成不同的视觉重心。
-  if (guest) decor.picture(parent, center, 2.111, 0.183, 1.713, 0.823, 'hills');
-  else
-    for (const s of [-1, 1])
-      decor.picture(parent, center + s * 0.471, 2.135, 0.195, 0.801, 0.938, s === 1 ? 'crane' : 'fern');
 }
 
 // 推拉门固定在两侧，正中间留出净宽，露台没有楼板遮顶。
@@ -65,22 +60,20 @@ function planters(kit, decor, parent, x, z, w, warm) {
 
 // 首层外墙、主卧、办公室和客餐厅，保留老户型的三个通道和卫浴位置。
 function firstFloor(kit, decor, house) {
-  const { wall, glazing, suspended, fixed } = house;
+  const { mountWall: wall, glazing, suspended, fixed } = house;
   const { wood, darkWood, brass, bulb, ink, cream, group, block, tube, rod, oval, ring } = kit;
-  const panel = wall(-4.76, REAR, 6.28, 0, 'back', '#95745f');
-  headboard(kit, decor, panel, 6.28, false);
+  const panel = wall('bed-back', 'back', '#95745f');
+  headboard(kit, panel, 6.28, false);
   glazing(LEFT, -3.408, 4.486, half, 'left', 3, true);
   glazing(3.99, REAR, 4.98, 0, 'back', 4, true);
-  const dining = wall(LEFT, 1.24, 4.824, half, 'left', '#d3bea8');
+  const dining = wall('dining-side', 'left', '#d3bea8');
   for (let i = 0; i < 25; i++) block(dining, -2.274 + i * 0.19, 0.567, 0.081, 0.155, 1.074, 0.034, wood);
   block(dining, 0, 1.111, 0.1, 4.784, 0.044, 0.071, brass);
-  decor.picture(dining, -0.552, 1.956, 0.11, 0.935, 1.219, 'terrace');
-  decor.picture(dining, 0.667, 1.95, 0.11, 0.952, 1.212, 'still');
   // 侧墙上的物件跟随墙体一起剖切，背面视角不会看见漂浮的灯和画。
-  const stairSide = wall(6.48, -3.402, 4.48, half, 'divider', '#bea588', 2.99, 1.01);
+  const stairSide = wall('office-stairs', 'divider', '#bea588', 2.99, 1.01);
   for (let i = 0; i < 32; i++) block(stairSide, -2.129 + i * 0.135, 1.5, 0.073, 0.077, 2.939, 0.03, darkWood);
   for (const x of [-1.62, 1.5]) {
-    const divider = wall(x, -3.409, 4.482, half, 'divider', '#dbd3c6', 2.995, 1.091);
+    const divider = wall(x < 0 ? 'bath-bed' : 'bath-office', 'divider', '#dbd3c6', 2.995, 1.091);
     block(divider, 0, 2.97, 0, 4.48, 0.064, 0.146, darkWood);
     if (x < 0) continue;
     const board = group(divider, 0.228, 0.031, 0.067);
@@ -97,10 +90,10 @@ function firstFloor(kit, decor, house) {
     decor.plant(board, 0.726, 1.257, 0.091, 0.283);
     decor.books(board, -0.818, 1.257, 0.1, 6);
   }
-  wall(-5.45, -1.17, 4.9, Math.PI, 'inside', '#dbc8b4');
-  wall(-1.045, -1.17, 1.13, Math.PI, 'inside', '#c1cfc6');
-  wall(1.045, -1.17, 0.902, Math.PI, 'inside', '#c1cfc6');
-  const tv = wall(3.078, -1.17, 3.156, 0, 'inside', '#b4987f');
+  wall('bed-dining', 'inside', '#dbc8b4');
+  wall('bath-entry-left', 'inside', '#c1cfc6');
+  wall('bath-entry-right', 'inside', '#c1cfc6');
+  const tv = wall('lounge-tv', 'inside', '#b4987f');
   // 客厅近景在石膏板两侧收细木格栅，窗外亮度变化时仍保留柔和的轮廓光。
   block(tv, 0, 1.934, 0.064, 2.203, 2.015, 0.071, kit.marble, 0.031);
   for (const s of [-1, 1]) {
@@ -110,7 +103,6 @@ function firstFloor(kit, decor, house) {
   }
   block(tv, 0, 2.417, 0.163, 0.839, 0.027, 0.053, brass, 0.012);
   block(tv, 0, 2.398, 0.174, 0.777, 0.016, 0.027, bulb);
-  decor.picture(tv, 0, 1.826, 0.125, 1.789, 0.823, 'coast');
   glazing(6.138, -1.17, 0.68, 0, 'inside', 1);
   slidingDoors(kit, house, 3.65, -1.362, 1.948);
   bathroom(kit, decor, house);
@@ -185,21 +177,19 @@ function gymMirrors(kit, g) {
 
 // 二楼有完整的训练带、客房、台球休闲区和连接上下两跑的后平台。
 function secondFloor(kit, decor, house) {
-  const { wall, glazing, suspended } = house;
-  const { block, rod, ring, brass, bulb, ink, wood, marble } = kit;
-  gymMirrors(kit, wall(-4.625, REAR, 6.55, 0, 'back', '#63544f'));
+  const { mountWall: wall, glazing, suspended } = house;
+  const { block, rod, ring, brass, bulb, ink, wood } = kit;
+  gymMirrors(kit, house.solidWall('gym-mirror', -4.625, REAR, 6.55, 0, 'back', '#63544f'));
   glazing(LEFT, -1, 9.3, half, 'left', 6);
   glazing(-4.625, 3.65, 6.55, Math.PI, 'front', 4);
-  const corner = wall(-1.35, -3.912, 3.475, half, 'divider', '#b9b5aa', 2.99, 0.727);
-  decor.picture(corner, 0, 1.712, 0.109, 1.52, 0.95, 'coast');
+  wall('gym-guest', 'divider', '#b9b5aa', 2.99, 0.727);
   glazing(-1.35, 1.35, 4.599, half, 'divider', 4);
-  headboard(kit, decor, wall(1.813, REAR, 6.328, 0, 'back', '#8c7056'), 6.328, true);
-  wall(4.98, -3.28, 4.727, half, 'divider', '#ede1cb');
-  const screen = wall(1.04, -0.91, 4.784, 0, 'inside', '#987863');
+  headboard(kit, wall('guest-back', 'back', '#8c7056'), 6.328, true);
+  wall('guest-side', 'divider', '#ede1cb');
+  const screen = wall('guest-billiards', 'inside', '#987863');
   // 延续客房门套的格栅，用黄铜饰条区分球房的深色胡桃木。
   for (let i = 0; i < 43; i++) block(screen, -2.285 + i * 0.108, 1.481, 0.091, 0.065, 2.9, 0.04, wood);
-  decor.picture(screen, 0.312, 1.721, 0.167, 1.896, 0.969, 'poster');
-  wall(4.79, -0.91, 0.395, 0, 'inside', '#a18d70');
+  house.solidWall('guest-entry', 4.79, -0.91, 0.395, 0, 'inside', '#a18d70');
   glazing(5.718, REAR, 1.48, 0, 'back', 1);
   glazing(3.925, 3.65, 10.55, Math.PI, 'front', 7, true);
   // 球桌上方的三盏珐琅吊灯。
@@ -212,8 +202,15 @@ function secondFloor(kit, decor, house) {
     kit.tube(lights, x, 2.184, 0, 0.248, 0.017, bulb);
   }
   lampCircuit(kit, lights, 'billiardLights');
-  // 低矮茶水台后的展示装饰固定在墙内侧。
-  const clock = kit.group(corner, 1.11, 2.385, -0.154, Math.PI);
+}
+
+// 挂件单独合批，迁移时连同画芯、框线或钟针一并移动，不留旧墙投影。
+export function buildMount(root, kit, decor, piece) {
+  if (piece.frames.length) {
+    for (const [x, y, w, h, style] of piece.frames) decor.picture(root, x, y, 0, w, h, style);
+    return;
+  }
+  const clock = root, { marble, ring, brass, rod, ink } = kit;
   kit.mesh(clock, new T.CircleGeometry(0.306, 40), marble, 0, 0, 0);
   ring(clock, 0, 0, 0.023, 0.311, 0.019, brass, false);
   for (let j = 0; j < 12; j++) {
@@ -232,15 +229,14 @@ function secondFloor(kit, decor, house) {
 
 // 三楼书墙和琴房共享城市落地窗，南侧挑出一块无顶的空中花园。
 function thirdFloor(kit, decor, house) {
-  const { wall, glazing, fixed } = house;
+  const { mountWall: wall, glazing, fixed } = house;
   const { block, wood, brass, bulb } = kit;
-  const back = wall(-4.505, REAR, 6.79, 0, 'back', '#624535');
+  const back = wall('library-back', 'back', '#624535');
   block(back, 0, 2.824, 0.17, 6.592, 0.216, 0.355, wood);
   block(back, 0, 2.709, 0.259, 6.338, 0.023, 0.107, bulb);
   lampCircuit(kit, back, 'libraryLight');
   glazing(LEFT, -2.97, 5.36, half, 'left', 4, true);
-  const divider = wall(-1.11, -3.59, 4.125, half, 'divider', '#ded2be', 2.995, 0.754);
-  decor.picture(divider, -0.333, 1.774, 0.091, 1.319, 1.287, 'terrace');
+  wall('library-music', 'divider', '#ded2be', 2.995, 0.754);
   glazing(2.684, REAR, 7.588, 0, 'back', 5, true);
   // 琴房外墙与书房各有一组推拉门，走廊可从两侧通向露台。
   glazing(-4.99, -0.29, 5.82, Math.PI, 'front', 4);

@@ -16,6 +16,7 @@ import { point, distance } from '../../plugins/room/view/life/routes.js';
 import { homeNavigator, homeStart, stairPath, altitude } from '../../plugins/room/view/life/home.js';
 import { allStations, fittings, stations } from '../../plugins/room/view/life/stations.js';
 import { characterRig } from '../../plugins/room/view/life/rig.js';
+import { serving } from '../../plugins/room/view/life/contact.js';
 import { poseActor, activityTiming, bike, pedal, press } from '../../plugins/room/view/life/poses.js';
 import { simulation } from '../../plugins/room/view/life/simulation.js';
 import { excursions } from '../../plugins/room/view/life/excursions.js';
@@ -115,17 +116,47 @@ test('本地时钟跨越黎明、白天、黄昏和夜间，错误时段安全�
   assert.equal(readClock({ mode: 'auto', period: 'day' }).period, 'day');
   assert.equal(readClock({ mode: 'other' }).mode, 'auto');
 });
-// 精确记录单个模型每只手脚的接触位置，测试不创建 WebGL 或外接显示设备。
+// 只登记一次手和鞋的网格顶点。实际接触从每帧最终蒙皮回读，不能用腕骨代替掌面。
+function contactVertices(rig) {
+  const vertices = { HandL: [], HandR: [], FootL: [], FootR: [] };
+  rig.actor.model.traverse((mesh) => {
+    if (!mesh.isSkinnedMesh) return;
+    const { skinIndex, skinWeight } = mesh.geometry.attributes;
+    for (let i = 0; i < skinIndex.count; i++) {
+      const at = skinIndex.getX(i), bone = mesh.skeleton.bones[at], name = bone.name;
+      if (mesh.name === 'Shoes' && /^(Foot|Toe)[LR]$/.test(name))
+        vertices['Foot' + name.at(-1)].push([mesh, i]);
+      if ((name === 'HandL' || name === 'HandR') && skinWeight.getX(i) >= 0.83) {
+        // 同一网格还含跟随手腕的宽袖褶边，只验收腕前掌体与指节。
+        const p = new T.Vector3().fromBufferAttribute(mesh.geometry.attributes.position, i)
+          .applyMatrix4(mesh.bindMatrix).applyMatrix4(mesh.skeleton.boneInverses[at]);
+        if (p.addScaledVector(bone.position, -0.25).length() <= 0.4 * bone.position.length())
+          vertices[name].push([mesh, i]);
+      }
+    }
+  });
+  return vertices;
+}
+
 function exercise(rig, id) {
   let worst = 0;
-  // 直接从最终骨骼世界矩阵回读，验证局部坐标以外的家具朝向和楼高。
-  function contact(key, local) {
-    const visible = rig.bones[key].getWorldPosition(new T.Vector3());
-    worst = Math.max(worst, visible.distanceTo(rig.root.localToWorld(local)));
+  const vertices = contactVertices(rig), v = new T.Vector3();
+  function contact(key, local, distanceToSurface) {
+    let min = Infinity, near = 0;
+    for (const [mesh, i] of vertices[key]) {
+      mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).applyMatrix4(local);
+      const gap = distanceToSurface(v);
+      min = Math.min(min, gap);
+      if (Math.abs(gap) < 0.005) near++;
+    }
+    assert.ok(near > 1 && Math.abs(min) < 0.0012, id + ' ' + key + ' 近接触点 ' + near + '，偏差 ' + min + ' m');
+    worst = Math.max(worst, Math.abs(min));
   }
   for (const name of ['cycle', 'station', 'runner', 'rack', 'yoga']) {
     const s = find(name),
       p = person(id, s.access, s.yaw);
+    const local = new T.Matrix4().makeRotationY(s.center.yaw)
+      .setPosition(s.center.x, altitude(s.center), s.center.z).invert();
     p.mode = 'use';
     p.phase = 1;
     p.site = name;
@@ -138,17 +169,36 @@ function exercise(rig, id) {
         const suffix = sign > 0 ? 'L' : 'R';
         const [x, y, z] = pedal(-sign, angle);
         if (name === 'cycle') {
-          contact('Foot' + suffix, new T.Vector3(-x, y + 0.078, bike.z - z));
-          contact('Hand' + suffix, new T.Vector3(sign * bike.grip, bike.bar, bike.reach));
-        } else if (name === 'station')
-          contact(
-            'Hand' + suffix,
-            new T.Vector3(sign * press.grip, press.start - press.drop * lift, press.z - 0.37),
-          );
-        else if (name === 'runner') assert.ok(rig.joint('Foot' + suffix).y > 0.044, '跑带脚掌穿透');
+          contact('Foot' + suffix, local, v =>
+            Math.abs(v.x - x) <= 0.047 && Math.abs(v.z - z) <= 0.0565 ? v.y - y - 0.0205 : Infinity);
+          contact('Hand' + suffix, local, v => {
+            const d = v.z - (bike.z - bike.reach);
+            return d < -0.067 || d > 0.056 || v.y < bike.bar ? Infinity :
+              Math.hypot(v.x + sign * bike.grip, v.y - bike.bar) - 0.029;
+          });
+        } else if (name === 'station') {
+          const height = press.start - press.drop * lift;
+          contact('Hand' + suffix, local, v =>
+            Math.abs(v.x - sign * press.grip) > 0.05 || v.y > height ? Infinity :
+              Math.hypot(v.z - press.z, v.y - height) - 0.026);
+        } else if (name === 'runner') assert.ok(rig.joint('Foot' + suffix).y > 0.044, '跑带脚掌穿透');
         else if (name === 'rack') assert.ok(rig.joint('Hand' + suffix).x * sign > 0.17);
         else if (name === 'yoga') assert.ok(rig.joint('Pelvis').y < 0.133);
       }
+    }
+  }
+  // 端杯、抬杯和轻抿，覆盖转向的咖啡机踏凳与三楼茶几。回到杯身坐标量两侧杯壁。
+  for (const name of ['console', 'gardenTable']) {
+    const s = find(name), p = Object.assign(person(id, s.access, s.yaw), { mode: 'use', site: name, phase: 1 });
+    const local = new T.Matrix4().makeRotationY(s.center.yaw)
+      .setPosition(s.center.x, altitude(s.center), s.center.z).invert();
+    for (const time of [0, 0.84, 1.65]) {
+      p.time = time;
+      poseActor(rig, p, s, time);
+      const q = serving(s.cup, 1, time);
+      const mug = new T.Matrix4().makeRotationX(q.tilt).setPosition(s.cup.x, q.y, q.z).invert().multiply(local);
+      for (const key of ['HandL', 'HandR']) contact(key, mug, v =>
+        v.y < -0.061 || v.y > 0.05 ? Infinity : Math.hypot(v.x, v.z) - (0.05 + (v.y + 0.061) * 0.015 / 0.111));
     }
   }
   assert.ok(worst < 0.0012, id + ' 器械最大接触偏差 ' + worst + ' m');

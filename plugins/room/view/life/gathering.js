@@ -1,5 +1,6 @@
 import { hero, neighbors } from './roster.js';
 import { distance } from './routes.js';
+import { roomDistance } from './activity-space.js';
 import { smooth } from './movement.js';
 import { outings } from './outings.js';
 
@@ -49,11 +50,32 @@ export function validConversation(s) {
   );
 }
 
-// 已安排的玩家指令优先，进门的访客分别去聚会位置，主人留在玄关直到最后一人进屋。
-export function meetingPlace(v, index) {
-  if (v?.meeting === 1) return ['sofa', 'seatE', 'tea', 'stool'][index];
-  if (v?.meeting === 2) return ['outB', 'outA', 'deckTea', 'porchRug'][index];
-  return tables[index];
+const meetings = [tables, ['sofa', 'seatE', 'tea', 'stool'], ['outB', 'outA', 'deckTea', 'porchRug']];
+function companions(group, primary, find) {
+  return group.filter((id) => {
+    const site = find(id);
+    return site && site.level === primary.level &&
+      (site.kind !== 'chair' && site.kind !== 'barSeat' || site.match) &&
+      roomDistance(primary.goal, site.goal, site.level) <= 3.55;
+  });
+}
+
+// 保留聚餐、客厅、露台轮次。家具挪动后只邀请同室近邻，优先找能让大家坐在一起的一组。
+export function meetingPlace(v, index, find) {
+  const start = v?.meeting ?? 0;
+  if (!find) return meetings[start][index];
+  let best = [];
+  for (let i = 0; i < meetings.length; i++) {
+    const group = meetings[(start + i) % meetings.length];
+    for (const id of group) {
+      const primary = find(id);
+      if (!primary || (primary.kind === 'chair' && !primary.match)) continue;
+      const nearby = companions(group, primary, find);
+      if (nearby.length > best.length) best = [id, ...nearby.filter((key) => key !== id)];
+      if (best.length === 4) return best[index];
+    }
+  }
+  return best[index];
 }
 
 // 只看实际同层、相距合适的朋友，隔墙、睡眠、浴室和工作告别时不隔空聊天。
@@ -63,18 +85,7 @@ function socialDistance(a, b, find) {
     y = find(b.site);
   if (!x || !y || x.hall || y.hall || privateActions.has(x.action) || privateActions.has(y.action))
     return Infinity;
-  const ap = a.pose ?? a,
-    bp = b.pose ?? b;
-  // 卧室与洗手间、健身房与客房、琴房与书房都在分隔墙的不同一侧。
-  if (a.level === 1) {
-    if (ap.z < -1.17 !== bp.z < -1.17 || ap.z > 3.65 !== bp.z > 3.65) return Infinity;
-    if (ap.z < -1.17 && [-1.62, 1.5].some((x) => ap.x < x !== bp.x < x)) return Infinity;
-  }
-  if (a.level === 2 && (ap.x < -1.35 !== bp.x < -1.35 || (ap.x > -1.35 && ap.z < -0.91 !== bp.z < -0.91)))
-    return Infinity;
-  if (a.level === 3 && (ap.z < -0.29 !== bp.z < -0.29 || (ap.z < -0.29 && ap.x < -1.11 !== bp.x < -1.11)))
-    return Infinity;
-  return distance(ap, bp);
+  return roomDistance(a.pose ?? a, b.pose ?? b, a.level);
 }
 
 // 主人选择一项活动时邀请一位邻居用旁边的空位。共同锻炼或听琴时不占用同一件家具。
@@ -89,8 +100,10 @@ export function shareActivity(state, lead, find, owner, schedule) {
   )
     return;
   const primary = find(lead.site);
-  const group = companionSites.get(primary.slot) ?? companionSites.get(primary.id);
-  if (!group) return;
+  if (!primary || (primary.kind === 'chair' || primary.kind === 'barSeat') && !primary.match) return;
+  const preset = companionSites.get(primary.slot) ?? companionSites.get(primary.id);
+  if (!preset) return;
+  const group = companions(preset, primary, find);
   const guests = state.party
     .slice(1)
     .filter((p) => !p.hidden && !p.chore && !p.job?.shift && !p.next?.shift && !p.job?.next?.shift);

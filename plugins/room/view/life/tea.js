@@ -1,6 +1,6 @@
 import { pottery } from '../craft.js';
 import { mechanism } from './mechanisms.js';
-import { cups, serving } from './contact.js';
+import { cups, cupWall, serving } from './contact.js';
 import { brewing } from './routines.js';
 import { smooth } from './movement.js';
 
@@ -21,8 +21,7 @@ export function teaService(kit, owner, kind) {
     [
       [0.002, -0.068],
       [0.046, -0.068],
-      [0.05, -0.061],
-      [0.065, 0.05],
+      ...cupWall,
       [0.064, 0.066],
       [0.058, 0.066],
       [0.056, 0.049],

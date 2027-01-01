@@ -6,7 +6,7 @@ import { elevatorPanels } from './life/lift-view.js';
 import { bathroomEffects } from './life/water.js';
 import { movingFurniture } from './life/mechanisms.js';
 import { workshop, interiorLight, batchDetails } from './materials.js';
-import { architecture } from './apartment.js';
+import { architecture, buildMount } from './apartment.js';
 import { finishes } from './shell.js';
 import { staircase } from './stairs.js';
 import { skyline, storeyWindows } from './city.js';
@@ -14,7 +14,11 @@ import { furnish } from './furniture.js';
 import { optics, studioLight } from './optics.js';
 import { orbitCamera } from './camera.js';
 import { softwareRenderer } from './motion.js';
-import { RISE, levels, flights, onFloor, footprint } from './layout.js';
+import { editBoard } from './decoration/board.js';
+import { placementGhost } from './decoration/ghost.js';
+import { availableFaces, defaultMounts, mountById, mountLevel, mountWorld, mountWalls } from './decoration/mounts.js';
+import { facing, projectWall, wallGuides, wallHint } from './decoration/wall-view.js';
+import { RISE, levels, flights, pieces, itemById, footprint } from './layout.js';
 
 // 方向光产生连续的建筑投影；局部光源根据所选楼层跟随真实灯具及家具移动。
 function lighting(scene, renderer, kit, skyline, interior, software) {
@@ -32,11 +36,17 @@ function lighting(scene, renderer, kit, skyline, interior, software) {
   fill.position.set(-6, 5, -8);
   scene.add(sky, key, key.target, fill);
   const direction = new T.Vector3();
-  const local = Array.from({ length: 14 }, () => {
-    const light = new T.PointLight('#ffcc92', 0, 5.6, 2);
-    scene.add(light);
-    return light;
-  });
+  const local = [];
+  // 常规住宅保留原光源数。集中搬入多盏灯时按批扩容，切回普通楼层后复用原着色器。
+  function reserve(count) {
+    const capacity = 14 + 4 * Math.max(0, Math.ceil((count - 14) / 4));
+    while (local.length < capacity) {
+      const light = new T.PointLight('#ffcc92', 0, 5.6, 2);
+      scene.add(light);
+      local.push(light);
+    }
+    local.forEach((light, i) => { light.visible = i < capacity; });
+  }
   const fixed = [
     [
       [-4.37, 1.943, 1.18, 1.06],
@@ -70,7 +80,7 @@ function lighting(scene, renderer, kit, skyline, interior, software) {
     [-4.336, 8.776, -2.268],
     [2.497, 8.95, -2.65],
   ];
-  // 单层包含三到四盏可移动的灯，整栋使用分层的照明网格。
+  // 单层使用实际摆出的灯具，整栋使用分层的照明网格。
   function configure(floor, time, groups, switches) {
     const night = time === 'night',
       golden = time === 'golden';
@@ -104,12 +114,13 @@ function lighting(scene, renderer, kit, skyline, interior, software) {
         ])
       : sceneLights;
     if (floor)
-      for (const piece of onFloor(floor)) {
-        const g = groups.get(piece.id);
-        if (!g?.userData.lamp || switches[piece.id] === false) continue;
+      for (const [id, g] of groups) {
+        if (!g.userData.lamp || g.userData.placementGhost || g.parent.userData.level !== floor || switches[id] === false) continue;
+        const piece = itemById.get(id);
         const spot = g.localToWorld(new T.Vector3(...g.userData.lamp));
         lights.push([spot.x, spot.y, spot.z, piece.kind === 'lantern' ? 0.558 : 0.721]);
       }
+    reserve(lights.length);
     local.forEach((lamp, i) => {
       const [x, y, z, amount = 1] = lights[i] ?? [0, 0, 0, 0];
       lamp.position.set(x, y, z);
@@ -120,8 +131,8 @@ function lighting(scene, renderer, kit, skyline, interior, software) {
     interior.set(time, direction);
     skyline.set(time, direction);
   }
-  // 释放方向光生成的阴影贴图。
-  return { configure, dispose: () => key.shadow.dispose() };
+  // 网格不更新阴影，避免搬走的家具在原位留下投影。退出时重绘一次。
+  return { configure, shadows: (on) => { key.shadow.intensity = on ? 1 : 0; }, dispose: () => key.shadow.dispose() };
 }
 
 // 单层查看时只保留下部的玻璃外皮和承接踏步的地板，楼梯井内没有假封顶。
@@ -167,7 +178,7 @@ function marker(scene, kit) {
     m.renderOrder = 99;
   });
   // 物件的正面有朝向标识，即使是方形家具也能看清按 R 后的朝向。
-  function show(piece, pose, valid = true) {
+  function show(piece, pose, valid = true, warning = false) {
     root.visible = !!piece;
     if (!piece) return;
     const [x, z, w, d] = footprint(piece, pose);
@@ -180,13 +191,13 @@ function marker(scene, kit) {
       0,
       Math.cos(arrow.rotation.y) * (piece.d * 0.5 + 0.041),
     );
-    material.color.set(valid ? '#60f8ce' : '#ff594e');
+    material.color.set(!valid ? '#ff594e' : warning ? '#ffae43' : '#60f8ce');
   }
   return { show };
 }
 
 // 独立插件持有自己的 WebGL 上下文，首次进入某一层才构建对应几何。
-export function createScene(canvas, initial, project) {
+export function createScene(canvas, initial, project, editPanel = null) {
   const renderer = new T.WebGLRenderer({
     canvas,
     antialias: true,
@@ -202,7 +213,8 @@ export function createScene(canvas, initial, project) {
     interior = interiorLight(),
     environment = studioLight(scene);
   const post = optics(renderer, scene, kit),
-    city = skyline(scene);
+    exterior = kit.group(scene),
+    city = skyline(exterior);
   const decor = furnish(kit),
     surfaces = finishes(kit),
     lights = lighting(scene, renderer, kit, city, interior, software);
@@ -211,7 +223,19 @@ export function createScene(canvas, initial, project) {
     stairs = flights.map((route) => staircase(scene, kit, route));
   for (const s of stairs) interior.extend(s.root);
   const below = [1, 2].map((id) => lowerFacade(scene, kit, id, city.sky));
-  const selection = marker(scene, kit);
+  const markers = kit.group(scene), selection = marker(markers, kit), companion = marker(markers, kit);
+  const spare = kit.group(scene), meshes = new Map();
+  spare.visible = false;
+  const board = editBoard(surfaces), paper = new T.Color('#ebeaf4');
+  const guides = wallGuides(markers, canvas, board, candidates);
+  const mounts = defaultMounts();
+  let faces;
+  function candidates(id) {
+    if (faces?.id !== id || faces.level !== floor)
+      faces = { id, level: floor, set: availableFaces(id, floor, mounts, layout, floors) };
+    return faces.set;
+  }
+  let floors = null, realView = false;
   let floor = 1,
     editing = false,
     time = 'day',
@@ -229,9 +253,12 @@ export function createScene(canvas, initial, project) {
   lightKey.position.set(6, 9, 10);
   actors.add(ambient, lightKey);
   actors.environment = environment;
-  const machines = movingFurniture(actors),
+  const devices = kit.group(actors);
+  const machines = movingFurniture(devices),
     elevator = elevatorPanels(kit, actors),
     water = bathroomEffects(actors, kit);
+  const ghost = placementGhost((id) => [groups.get(id), machines.root(id)]);
+  let ghostId = null;
   const places = new Map([['home', { world: scene, lens, life: { world: actors } }]]);
   let residents = null,
     switches = {};
@@ -243,6 +270,7 @@ export function createScene(canvas, initial, project) {
   // 仅在屏幕上可见的城市里调度日常交通，回住宅、最小化、切走和主动暂停均停止。
   function canPlay() {
     return (
+      !editing &&
       (running || residents?.enabled()) &&
       !!active.life &&
       visible &&
@@ -413,45 +441,100 @@ export function createScene(canvas, initial, project) {
     shadow = true;
     request();
   }
-  // 家具在局部楼面上执行平移与四分之一圈旋转，父组负责世界标高。
-  function position(piece, pose, preview = true) {
-    const g = groups.get(piece.id);
+  // 模型和可动件始终按实例编号复用，进入试摆不提前构建别层家具。
+  function ensure(piece) {
+    if (groups.has(piece.id)) return groups.get(piece.id);
+    const g = kit.group(spare), pickable = [];
+    g.name = piece.id;
+    groups.set(piece.id, g);
+    if (piece.mount) buildMount(g, kit, decor, piece);
+    else decor.makers[piece.kind](g);
+    if (g.userData.lamp) lampCircuit(kit, g, piece.id);
+    machines.collect(g, { ...piece, level: 0 }, pickable);
+    batchDetails(g);
+    g.traverse((obj) => {
+      if (obj.isMesh && !obj.material.transparent) pickable.push(obj);
+    });
+    meshes.set(piece.id, pickable);
+    if (!piece.mount && !['rug', 'musicRug', 'guestMat', 'patioMat'].includes(piece.kind))
+      kit.shade(g, 0, 0.037, 0, piece.w * 1.58, piece.d * 1.63, 0.88);
+    interior.extend(g);
+    return g;
+  }
+  // 切换所属楼层时，同时迁移可动部件、灯和拾取对象。尚未打开的楼层按需挂载。
+  function attach(piece) {
+    const dest = sets.get(piece.level);
+    const g = dest ? ensure(piece) : groups.get(piece.id);
     if (!g) return;
-    const [x, z, r] = pose;
-    if (g.position.x === x && g.position.z === z && g.rotation.y === (r * Math.PI) / 2) return;
+    const parent = dest?.furniture ?? spare;
+    if (g.parent !== parent) {
+      const source = sets.get(g.parent.userData.level);
+      if (source) source.pickable = source.pickable.filter((m) => m.userData.piece.id !== piece.id);
+      parent.add(g);
+      if (dest) {
+        for (const obj of meshes.get(piece.id)) {
+          obj.userData.piece = piece;
+          dest.pickable.push(obj);
+        }
+      }
+      return { g, changed: true };
+    }
+    return { g, changed: false };
+  }
+  function position(piece, pose, preview = true) {
+    const { g, changed } = attach(piece) ?? {};
+    if (!g) return;
+    const [x, z, r] = pose, angle = r * Math.PI / 2;
+    if (!changed && g.position.x === x && g.position.z === z && g.rotation.y === angle) return;
     g.position.set(x, 0, z);
-    g.rotation.y = (r * Math.PI) / 2;
+    g.rotation.y = angle;
     g.updateWorldMatrix(true, true);
+    machines.position(sets.has(piece.level) ? piece : { ...piece, level: 0 }, g);
     if (g.userData.lamp) reposition = true;
     shadow = true;
     if (preview) request();
   }
-  // 根据物件编号建立拾取表，仅把本层可移动部分交给家具操作。
+  // 编辑拖动只改显示层的单个位置。正式布局和生活站点等应用时一起发布。
+  function mount(id, pose, preview = true) {
+    mounts[id] = pose;
+    const level = mountLevel(pose);
+    const { g } = attach({ ...mountById.get(id), level }) ?? {};
+    if (!g) return;
+    const center = mountWorld(pose);
+    if (center) {
+      g.position.set(center.x, center.y, center.z);
+      g.rotation.y = center.yaw;
+      g.updateWorldMatrix(true, true);
+    }
+    shadow = true;
+    if (preview) request();
+  }
+  function cutMounts() {
+    for (const [id, pose] of Object.entries(mounts)) {
+      const g = groups.get(id), set = sets.get(mountLevel(pose));
+      if (!g || !set?.root.visible) continue;
+      const section = set.house.sections.find(w => w.id === pose.wall);
+      g.visible = section.full.visible && facing(mountWalls.get(pose.wall), lens.camera.position) === pose.side;
+    }
+  }
+  function located(piece) {
+    const level = floors?.[piece.id] ?? piece.level;
+    return level === piece.level ? piece : { ...piece, level };
+  }
   function build(level) {
     if (sets.has(level)) return;
     const root = kit.group(scene, 0, (level - 1) * RISE, 0);
     const house = architecture(root, kit, decor, level, surfaces);
-    const pickable = [];
-    for (const piece of onFloor(level)) {
-      const g = kit.group(root);
-      g.name = piece.id;
-      groups.set(piece.id, g);
-      decor.makers[piece.kind](g);
-      position(piece, layout[piece.id], false);
-      if (g.userData.lamp) lampCircuit(kit, g, piece.id);
-      machines.collect(g, piece, pickable);
-      batchDetails(g);
-      g.traverse((obj) => {
-        if (!obj.isMesh || obj.material.transparent) return;
-        obj.userData.piece = piece;
-        pickable.push(obj);
-      });
-      if (!['rug', 'musicRug', 'guestMat', 'patioMat'].includes(piece.kind))
-        kit.shade(g, 0, 0.037, 0, piece.w * 1.58, piece.d * 1.63, 0.88);
+    const furniture = kit.group(root);
+    furniture.userData.level = level;
+    sets.set(level, { root, house, furniture, pickable: [] });
+    for (const original of pieces) {
+      const piece = located(original);
+      if (piece.level === level) position(piece, layout[piece.id], false);
     }
+    for (const [id, pose] of Object.entries(mounts)) if (mountLevel(pose) === level) mount(id, pose, false);
     interior.extend(root);
     root.updateWorldMatrix(true, true);
-    sets.set(level, { root, house, pickable });
   }
   // 切层或展开整栋时，保留能通向当前层的上下两跑。
   function show(next, preserve = false) {
@@ -464,23 +547,32 @@ export function createScene(canvas, initial, project) {
       root.visible = !floor || floor === route.from || floor === route.to;
       landing.visible = floor === route.from;
     }
-    for (let j = 0; j < below.length; j++) below[j].visible = floor > j + 1;
+    editSurface();
     shadow = true;
     reposition = true;
     lens.floor(floor, preserve);
     canvas.dataset.doorOpen = String(sets.get(1)?.house.door?.open ?? false);
   }
   // 更新全部已有模型时跳过未变的位置。新楼层在第一次显示时直接读取最新布局。
-  function place(next) {
+  function place(next, locations = null, hanging = defaultMounts()) {
+    faces = null;
     layout = next;
-    for (const id of sets.keys()) for (const piece of onFloor(id)) position(piece, next[piece.id], false);
+    floors = locations;
+    for (const piece of pieces) position(located(piece), next[piece.id], false);
+    for (const id of mountById.keys()) mount(id, hanging[id] ?? null, false);
     request();
   }
-  // 拾取按距离就近处理，角标、地面阴影和透明装饰不会挡住物件。
+  // 一次射线同时取得实例和手抓高度。半透明待放件即使与已有家具重叠，也可从原处抓起。
+  function grab(x, y, preferredIds) {
+    if (!floor) return null;
+    const hits = lens.cast(x, y).intersectObjects(sets.get(floor).pickable, false)
+      .filter(({ object }) => !object.userData.piece.mount || groups.get(object.userData.piece.id).visible);
+    const preferred = preferredIds?.length && hits.find((h) => preferredIds.includes(h.object.userData.piece.id));
+    const hit = preferred || hits[0];
+    return hit ? { piece: hit.object.userData.piece, point: hit.point } : null;
+  }
   function pick(x, y) {
-    return floor
-      ? (lens.cast(x, y).intersectObjects(sets.get(floor).pickable, false)[0]?.object.userData.piece ?? null)
-      : null;
+    return grab(x, y)?.piece ?? null;
   }
   // 楼梯的上行使用踏板和扶手几何，下行只在真实洞口范围内触发。
   function destination(x, y) {
@@ -523,6 +615,8 @@ export function createScene(canvas, initial, project) {
     const { camera, target } = currentLens;
     const moving = currentLens.advance(now);
     currentLens.update();
+    const grid = editing && !realView;
+    const sweeping = grid && board.advance(now, camera.aspect);
     let swinging = false;
     if (current === 'home') {
       const door = sets.get(1)?.house.door;
@@ -533,13 +627,15 @@ export function createScene(canvas, initial, project) {
       for (const set of sets.values())
         if (set.root.visible) {
           set.house.cutaway(camera.position, target, {
-            editing,
+            editing: grid,
             wide: lens.wide(),
             stack: !floor,
             below: false,
           });
-          set.house.casters.visible = shadow;
+          set.house.casters.visible = shadow && !grid;
         }
+      cutMounts();
+      guides.update(lens, grid && floor);
       if (reposition) {
         ambient.intensity = time === 'night' ? 0.945 : 1.77;
         lightKey.color.set(time === 'night' ? '#bcb9ff' : time === 'golden' ? '#fdc884' : '#fff0dc');
@@ -552,9 +648,9 @@ export function createScene(canvas, initial, project) {
       active.update?.(camera, target, project);
       if (active.casters) active.casters.visible = shadow;
     }
-    if (shadow) renderer.shadowMap.needsUpdate = true;
+    if (shadow && !grid) renderer.shadowMap.needsUpdate = true;
     pose();
-    post.render(camera, current === 'home' ? floor : 1, time, world, active.life?.world);
+    post.render(camera, current === 'home' ? floor : 1, time, world, active.life?.world, grid);
     if (shadow) {
       if (current === 'home') for (const set of sets.values()) set.house.casters.visible = false;
       if (active.casters) active.casters.visible = false;
@@ -562,7 +658,7 @@ export function createScene(canvas, initial, project) {
     shadow = reposition = false;
     if (!moving) delete canvas.dataset.moving;
     if (!swinging) delete canvas.dataset.swing;
-    if (moving || swinging) request();
+    if (moving || swinging || sweeping) request();
   }
   // 静止时不运行计时器，连续操作合并到下一帧。
   function request() {
@@ -583,6 +679,12 @@ export function createScene(canvas, initial, project) {
     const width = Math.max(2, Math.round(w * ratio)),
       height = Math.max(2, Math.round(h * ratio));
     lens.camera.aspect = active.lens.camera.aspect = w / h;
+    // 底栏展开时画布本身尺寸不变，仅调整取景区；拾取前同步逆矩阵。
+    if (editing && editPanel) {
+      lens.previewHeight(Math.max(1, h - editPanel.offsetHeight));
+      lens.update();
+      request();
+    }
     if (canvas.width !== width || canvas.height !== height) {
       renderer.setSize(width, height, false);
       post.resize(width, height);
@@ -610,14 +712,44 @@ export function createScene(canvas, initial, project) {
     time = mode;
     request();
   }
+  // 试摆、真实预览和普通模式共享原主屋，统一恢复外景和面层。切层不重播入场动画。
+  function editSurface(animate = false) {
+    const grid = editing && !realView && !!floor;
+    exterior.visible = !grid;
+    lights.shadows(!grid);
+    scene.background = grid ? paper : null;
+    for (let j = 0; j < below.length; j++) below[j].visible = !grid && floor > j + 1;
+    board.show(grid ? sets.get(floor).house : null, animate);
+  }
   // 结束编辑后立即恢复吊灯和正常的墙体剖切。
   function setEditing(value) {
+    if (editing === value) return;
     editing = value;
+    realView = false;
+    if (!editing) {
+      showGhost(null);
+      guides.select(null);
+    }
+    pauseLife();
+    residents?.setEditing(value);
+    editSurface(value);
+    resize();
+    shadow = true;
     lens.edit(value);
   }
+  function showGhost(piece, paired) {
+    const id = piece?.id ?? null;
+    if (id === ghostId) return;
+    ghostId = id;
+    ghost.show(id ? (paired ? [id, paired.piece.id] : [id]) : []);
+    reposition = shadow = true;
+  }
   // 选中角标不参与阴影计算。
-  function highlight(piece, pose, valid) {
-    selection.show(piece, pose, valid);
+  function highlight(piece, pose, valid, paired, warning) {
+    showGhost(piece && valid === false ? piece : null, paired);
+    guides.select(piece, pose, valid, warning);
+    selection.show(piece?.mount ? null : piece, pose, valid, warning);
+    companion.show(paired?.piece, paired?.pose, valid, warning);
     request();
   }
   // 上下文恢复后重新编译遮挡与光照，无需重新写入存档。
@@ -636,6 +768,8 @@ export function createScene(canvas, initial, project) {
     cancelAnimationFrame(frame);
     window.removeEventListener('resize', resize);
     document.removeEventListener('visibilitychange', visibility);
+    board.dispose();
+    ghost.dispose();
     const assets = new Set([environment]);
     const worlds = Array.from(places.values()).flatMap((place) =>
       place.life ? [place.world, place.life.world] : [place.world],
@@ -656,6 +790,7 @@ export function createScene(canvas, initial, project) {
   }
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
+  if (editPanel) observer.observe(editPanel);
   window.addEventListener('resize', resize);
   document.addEventListener('visibilitychange', visibility);
   resize();
@@ -695,8 +830,23 @@ export function createScene(canvas, initial, project) {
     },
     place,
     position,
+    mount,
+    wallAt: (x, y, id, lock) => projectWall(lens, floor, x, y, id, lock),
+    wallHint: id => wallHint(lens, floor, candidates(id)),
+    hoverWall(x, y) {
+      if (guides.point(lens, floor, x, y)) request();
+    },
     highlight,
     setEditing,
+    editView(real) {
+      interrupt();
+      realView = real;
+      if (real) showGhost(null);
+      editSurface();
+      resize();
+      shadow = reposition = true;
+      request();
+    },
     draw,
     // 外层加载页等待的是真实尺寸下的已绘制场景。
     present() {
@@ -728,6 +878,7 @@ export function createScene(canvas, initial, project) {
     toggleDoor,
     playback,
     point: lens.point,
+    grab,
     pick,
     destination,
     // 输入只交给正在显示的镜头。

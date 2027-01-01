@@ -3,8 +3,12 @@ import { turnFeet } from '../interaction/facing.js';
 import { basketWeight } from './linen.js';
 import { brewing } from './routines.js';
 import { outingGesture } from './outing-poses.js';
+import { objectGesture } from './object-actions.js';
+import { leisureGesture } from './leisure-actions.js';
+import { beat, rise } from './action-timing.js';
 import { heldQuilt } from './quilt.js';
-import { artStand, serving, brushStroke } from './contact.js';
+import { bench, cradle, swingPose } from './support.js';
+import { artStand, serving, brushStroke, handleRadius } from './contact.js';
 import { office, grand, writing, workspace, computerHands, keyContact, journalStroke } from './keys.js';
 import { altitude } from './home.js';
 import { entrance } from '../layout.js';
@@ -21,8 +25,10 @@ export const bike = {
   grip: 0.166,
   reach: 0.169,
   bar: 0.907,
+  radius: handleRadius.cycle,
+  tread: 0.0205,
 };
-export const press = { z: 0.272, start: 0.995, drop: 0.103, grip: 0.164 };
+export const press = { z: 0.272, start: 0.995, drop: 0.103, grip: 0.164, radius: handleRadius.press };
 export const cycleRate = 4.62;
 export const beltSpeed = 1.735;
 // 进入和离开时只在器械上发力，不能一接近就拿起器械。
@@ -41,19 +47,20 @@ export function pedal(sign, angle) {
 }
 // 室内行为和商铺停留共用手部动作。水平为肩宽，纵深为离躯干的前向距离。
 function gestures(rig, p, site, t, w) {
+  if (site.outing) return outingGesture(rig, site, t, w);
+  // 只有住宅站点含家具中心。别墅的参观同样叫 watch，保留原场所动作。
+  if (site.center) {
+    if (objectGesture(rig, p, site, t, w)) return;
+    if (leisureGesture(rig, site, t, w)) return;
+  }
   const s = Math.sin(t * 3.47),
     c = Math.cos(t * 3.47),
     a = site.action;
-  if (site.outing) return outingGesture(rig, site, t, w);
-  const chest = rig.joint('Chest');
+  let chest;
   // 根据当前角色胸口的位置调整触点，不按某一位邻居的身高硬套。
   function reach(sign, x, y, z) {
+    chest ??= rig.joint('Chest');
     rig.hand(sign, x, chest.y + y, chest.z + z, w);
-  }
-  // 端起杯子、翻书和整理双手时使用同一握持宽度。
-  function both(width, y, z) {
-    reach(1, width, y, z);
-    reach(-1, -width, y, z);
   }
   // 让视线随互动强度转移，起身时回正。
   const glance = (pitch = 0.11, yaw = 0, tilt = 0) => rig.bend('Head', pitch * w, yaw * w, tilt * w);
@@ -95,7 +102,8 @@ function gestures(rig, p, site, t, w) {
       const pen = journalStroke(t);
       rig.hand(-1, pen.x, pen.y, pen.z, w);
       rig.touch(1, 0.105, 0.881, rig.joint('Pelvis').z + 0.164, w);
-      glance(0.135, pen.x * 0.76);
+      const reread = beat(t % 10.87, 4.89, 5.46, 5.7, 6.25);
+      glance(0.135 - 0.094 * reread, pen.x * 0.76, 0.091 * reread);
       break;
     }
     case 'curl':
@@ -103,32 +111,12 @@ function gestures(rig, p, site, t, w) {
         const lift = (1 + Math.sin(t * 3.1 + (sign * Math.PI) / 2)) * 0.5;
         reach(sign, sign * 0.224, -0.132 + 0.227 * lift, 0.072 + 0.051 * Math.sin(Math.PI * lift));
       }
-      glance(-0.03, 0, 0.026 * c);
-      break;
-    case 'yoga':
-    case 'stretch':
-      for (const sign of [-1, 1]) reach(sign, sign * (0.219 + 0.08 * c), 0.069 - 0.147 * c, 0.048);
-      rig.bend('Spine', 0.047 * w, 0, Math.sin(t * 1.63) * 0.228 * w);
-      glance(-0.045, 0, -0.124 * Math.sin(t * 1.63));
-      break;
-    case 'dance':
-    case 'listen':
-      rig.bend('Spine', 0.046 * w, s * 0.157 * w, 0.098 * c * w);
-      for (const sign of [-1, 1]) reach(sign, sign * (0.227 + 0.035 * c), -0.028 + sign * 0.142 * s, 0.061);
-      glance(-0.027, 0.171 * s, -0.096 * c);
-      break;
-    case 'read':
-    case 'readSeat':
-      both(0.128, -0.052, 0.154);
-      reach(-1, -0.085 + 0.052 * c, -0.056 + 0.055 * s, 0.161);
-      glance(0.19, 0.107 * Math.sin(t * 1.49));
+      glance(-0.03, 0.143 * Math.cos(t * 3.1) * beat(t % 9.4, 0, 0.38, 2.08, 2.81), 0.026 * c);
       break;
     case 'dine':
     case 'noodles':
     case 'sip':
-    case 'coffee':
-    case 'barDrink':
-    case 'mix': {
+    case 'coffee': {
       if (site.cup) {
         if (!site.cup.stand && brewing(p) && p.phase < 0.604) {
           const power = smooth((p.phase - 0.094) / 0.129) * (1 - smooth((p.phase - 0.506) / 0.107));
@@ -140,24 +128,20 @@ function gestures(rig, p, site, t, w) {
         const lean = (1 - q.lift) * q.grip;
         rig.bend('Spine', 0.309 * lean);
         for (const sign of [-1, 1]) {
-          rig.hand(sign, 0.071 * sign, q.y - site.cup.stand, q.distance - 0.042, q.grip);
+          rig.grip(sign, 'cup', 0, q.y - site.cup.stand, q.distance, q.grip, -q.tilt);
         }
-        glance(0.143 - 0.157 * q.high, 0.026 * s);
+        // 只在放低杯子时点头品味，握杯姿势、杯沿和倾斜角仍由 serving 管。
+        const taste = beat(t % 9.92, 1.53, 1.99, 2.24, 2.78) * (1 - q.high);
+        glance(0.143 - 0.157 * q.high + 0.095 * taste, 0.026 * s, (a === 'coffee' ? 0.107 : -0.083) * taste);
+        rig.rest(0.49 * taste * w);
         break;
       }
       const high = (1 + Math.sin(t * 2.51)) * 0.5;
-      const meal = a === 'dine' || a === 'noodles';
-      if (meal) {
-        reach(1, 0.097, -0.042, 0.155);
-        reach(-1, -0.11 + 0.023 * c, -0.079 + 0.172 * high, 0.16);
-      } else if (a === 'mix') {
-        reach(-1, -0.072 + 0.04 * s, 0.023 + 0.061 * c, 0.153);
-        reach(1, 0.082 + 0.04 * s, 0.021 + 0.061 * c, 0.149);
-      } else {
-        reach(-1, -0.092 + 0.048 * high, -0.07 + 0.151 * high, 0.161);
-        reach(1, 0.079, -0.061 + 0.112 * high, 0.143);
-      }
-      glance(0.135 - 0.098 * high, 0, meal ? 0.042 * c : 0);
+      // 筷子的原节拍也用于拉面店。家中用餐在落筷后略微点头。
+      reach(1, 0.097, -0.042, 0.155);
+      reach(-1, -0.11 + 0.023 * c, -0.079 + 0.172 * high, 0.16);
+      const taste = a === 'dine' ? beat(t % 7.51, 0.97, 1.42, 1.62, 2.03) : 0;
+      glance(0.135 - 0.098 * high + 0.128 * taste, -0.069 * taste, 0.042 * c);
       break;
     }
     case 'paint': {
@@ -170,42 +154,13 @@ function gestures(rig, p, site, t, w) {
       const ratio = artStand.brush / Math.hypot(dx, dy, dz);
       rig.hand(-1, stroke.x - dx * ratio, stroke.y - dy * ratio, stroke.z - dz * ratio, w);
       rig.hand(1, 0.176, 0.481, 0.144, w);
-      glance(-0.053, stroke.x * 0.643);
+      glance(-0.053, stroke.x * 0.643, 0.143 * beat(t % 9.3, 1.61, 2.38, 2.96, 3.81));
       break;
     }
-    case 'notes':
-      reach(-1, -0.104 + 0.087 * s, 0.039 + 0.098 * c, 0.146);
-      reach(1, 0.156, -0.083, 0.126);
-      glance(0.023, 0.125 * s, 0.051 * c);
-      break;
-    case 'water': {
-      const lift = 0.056 + 0.048 * Math.sin(t * 2.357);
-      for (const sign of [-1, 1]) reach(sign, 0.08 * sign, lift, 0.143);
-      glance(0.175, 0.053 * s);
-      rig.bend('Spine', 0.074 * w);
-      break;
-    }
-    case 'rake':
-    case 'leaves':
-      reach(-1, -0.099 + 0.056 * s, -0.062 + 0.046 * c, 0.164);
-      reach(1, 0.073 + 0.033 * s, -0.049 + 0.018 * c, 0.15);
-      glance(0.156, 0.177 * s);
-      rig.bend('Spine', 0.122 * w);
-      break;
-    case 'stars':
-    case 'mirror':
-    case 'smell':
-    case 'art':
     case 'watch':
-      glance(
-        a === 'smell' ? 0.182 : a === 'stars' ? -0.193 : -0.117,
-        a === 'stars' ? -0.052 * Math.sin(t * 0.699) : 0.168 * Math.sin(t * 1.1),
-        a === 'stars' ? 0 : 0.037 * s,
-      );
-      if (a === 'stars') rig.rest(0.21 * w);
+      // 无住宅家具中心的参观站点。
+      glance(-0.117, 0.168 * Math.sin(t * 1.1), 0.037 * s);
       reach(-1, -0.061, 0.063, 0.142);
-      if (a === 'stars' || a === 'smell') reach(1, 0.097, 0.053, 0.155);
-      if (a === 'stars') rig.bend('Spine', 0.208 * w);
       break;
     case 'billiards': {
       const thrust =
@@ -213,63 +168,23 @@ function gestures(rig, p, site, t, w) {
       rig.bend('Spine', 0.218 * w, -0.11 * w);
       rig.hand(-1, -0.061, 0.544, -0.051 + 0.152 * thrust, w);
       rig.hand(1, -0.031, 0.512, 0.157, w);
-      glance(0.176, 0.156);
+      const track = beat(t % 7.1, 1.01, 1.42, 2.44, 3.13);
+      glance(0.176 - 0.148 * track, 0.156 - 0.363 * track);
       break;
     }
-    case 'chalk':
+    case 'chalk': {
+      const rub = beat(t % 6.27, 0.08, 0.54, 2.06, 2.62);
       reach(-1, -0.084, 0.012, 0.125);
-      reach(1, 0.05, 0.079, 0.14);
-      glance(0.124, 0.162);
-      break;
-    case 'lamp':
-    case 'light':
-    case 'spin':
-    case 'pick':
-    case 'curtain':
-    case 'reach':
-    case 'flush':
-    case 'keys':
-      reach(-1, -0.124 + 0.088 * s, (a === 'reach' || a === 'curtain' ? 0.126 : -0.002) + 0.033 * c, 0.145);
-      glance(a === 'keys' || a === 'flush' ? 0.134 : -0.12, 0.094 * s);
-      if (a === 'reach') reach(1, 0.141, 0.094, 0.126);
-      break;
-    case 'shower':
-    case 'wash':
-    case 'towel':
-    case 'polish':
-      both(0.048, 0.002, 0.168);
-      for (const sign of [-1, 1])
-        reach(
-          sign,
-          0.049 * sign + 0.037 * s,
-          (a === 'shower' || a === 'towel' ? 0.093 : 0) + sign * 0.031 * c,
-          0.162,
-        );
-      glance(0.106, 0.051 * s);
-      break;
-    case 'airClothes': {
-      const pick = p.chore ? Math.sin(Math.PI * smooth((t - 1) / 2)) : 0;
-      for (const sign of [-1, 1])
-        reach(sign, 0.108 * sign + 0.047 * s, 0.029 + 0.158 * pick + 0.047 * c, 0.18);
-      glance(-0.034 - 0.103 * pick, 0.115 * s);
+      reach(1, 0.05 + 0.039 * rub * Math.sin(8.12 * t), 0.079 + 0.035 * rub * Math.cos(8.12 * t), 0.14);
+      glance(0.063 + 0.108 * rub, 0.162 * rub);
       break;
     }
-    case 'pack':
-    case 'laundry':
-    case 'fold':
-    case 'shoes':
-    case 'umbrella':
     case 'browse':
+      // 便利店沿用俯身前的胸口参考点，双手不随脊柱再次前移。
+      chest = rig.joint('Chest');
       rig.bend('Spine', (0.135 + 0.093 * s) * w);
       for (const sign of [-1, 1]) reach(sign, sign * (0.091 + 0.043 * c), -0.046 + 0.083 * s, 0.154);
       glance(0.143, 0.056 * c);
-      break;
-    case 'sway':
-    case 'sunbathe':
-    case 'relax':
-    case 'sit':
-    case 'waitSeat':
-      glance(-0.041, 0.119 * Math.sin(t * 1.12), s * 0.033);
       break;
   }
 }
@@ -284,10 +199,14 @@ function sitting(rig, p, site, t, w) {
   rig.model.position.y += seat * shift;
   if (clip === 'Floor') rig.model.position.y = 0;
   if (site.action === 'sway') {
-    const swing = Math.sin(t * 1.84) * 0.086 * w;
-    rig.model.position.z += swing;
-    rig.model.position.y += swing * swing * 0.31;
-    rig.bend('Spine', swing * 0.73);
+    // 把坐好的模型先换到椅篮的转轴，再随椅篮俯仰；上身稍稍反向平衡。
+    const { pitch, y, z } = swingPose(t, w);
+    const c = Math.cos(pitch), s = Math.sin(pitch), pos = rig.model.position;
+    const dy = pos.y - cradle.y, dz = pos.z + cradle.hipZ - cradle.z;
+    rig.model.rotation.x = pitch;
+    pos.y = y + c * dy - s * dz;
+    pos.z = z + s * dy + c * dz - cradle.hipZ;
+    rig.bend('Spine', -pitch * 0.97);
   }
   // 滚轮或琴凳只前移一次，骨盆不再额外滑向屏幕。
   const roll =
@@ -356,24 +275,66 @@ function bedtime(rig, p, site, t) {
   }
   rig.rest(rest);
 }
+// 躺椅的腿垫是平的。仰起鞋尖，用各自后跟到踝点的高度接住脚，膝盖留一点弯度。
+function reclineFeet(rig, site, phase) {
+  const weight = smooth((phase - 0.19) / 0.29);
+  if (!weight) return;
+  const pitch = -1.05;
+  for (const sign of [-1, 1]) {
+    const side = sign > 0 ? 'L' : 'R';
+    const hip = rig.joint('Thigh' + side);
+    const reach = (rig.bones['Shin' + side].position.length() + rig.bones['Foot' + side].position.length()) *
+      rig.model.scale.x - 0.009;
+    const y = site.height + rig.sole(sign, pitch) + 0.068 * Math.sin(phase * Math.PI);
+    const z = Math.sqrt(Math.max(0, reach * reach - (y - hip.y) ** 2));
+    rig.foot(sign, hip.x, y, hip.z + z, weight, pitch);
+  }
+}
+// 躺下前把龙尾拨到右腿外侧。尾根先转，后段逐节舒开，保留原剪辑的尾尖摆动。
+const tailRoll = [-1.66, 0.56, 0.31, 0.17, 0.17];
+function restTail(rig, phase, pitch) {
+  const tuck = smooth((phase - 0.14) / 0.38);
+  if (!tuck) return;
+  for (let i = 0; i < tailRoll.length; i++) {
+    const bone = i ? 'Tail0' + i : 'TailRoot';
+    // 在垫面的坐标系里转向，不让躯干后仰把整条尾巴翻到垫下。
+    rig.bend(bone, -pitch, i ? 0 : 0.9 * tuck, tailRoll[i] * tuck);
+    rig.bend(bone, pitch);
+  }
+}
 // 卧推与休息的背部都从踏足位置平滑转到软垫。杠铃位于胸口前方，避开大头模型。
 function recumbent(rig, p, site, t, w, lift) {
   if (site.action === 'sleep') return bedtime(rig, p, site, t);
   const weight = site.action === 'press';
-  const shift = smooth((p.phase - 0.18) / 0.6),
+  const shift = weight ? smooth((p.phase - 0.14) / 0.51) : smooth((p.phase - 0.18) / 0.6),
     tilt = smooth((p.phase - 0.43) / 0.55);
   const angle = weight ? -1.065 : -0.934;
   rig.sample('Idle', t);
-  const stop = site.height + (weight ? 0.129 : 0.125);
+  const stop = site.height + (weight ? 0.074 : 0.092);
   rig.pelvis(0, 0.328 + (stop - 0.328) * shift + 0.13 * Math.sin(Math.PI * shift), 0, angle * tilt);
   rig.bend('Neck', 0.24 * tilt);
+  if (p.id === 'dragon-girl') {
+    restTail(rig, p.phase, angle * tilt);
+    // 两绺长发从肩后散到软垫两侧，避免向下穿过窄背板。
+    const spread = (weight ? 0.44 : 0.32) * tilt;
+    const sweep = (weight ? -0.45 : -0.33) * tilt;
+    rig.bend('HairL', sweep, 0, spread);
+    rig.bend('HairR', sweep, 0, -spread);
+  }
+  // 让裙后片跟着收腿铺向脚端，侧缝少折一些。前襟仍沿用原动作。
+  const fold = smooth((p.phase - 0.22) / 0.43);
+  for (let i = 3; i <= 9; i++) rig.bend('Skirt' + i, -(0.76 - 0.061 * (i - 6) ** 2) * fold);
   if (weight) {
+    // 先收膝跨过短垫，再放下背部。扣除躯干已转过的角度，躺平时仍是原来的腿姿。
+    const knees = smooth((p.phase - 0.2) / 0.29);
+    const thigh = -0.767 * knees + (angle - 0.18) * (knees - tilt);
     for (const sign of [-1, 1]) {
-      rig.hand(sign, press.grip * sign, press.start - press.drop * lift, press.z - 0.37, w);
-      rig.bend(sign > 0 ? 'ThighL' : 'ThighR', -0.767 * tilt, 0, 0.217 * sign * tilt);
-      rig.bend(sign > 0 ? 'ShinL' : 'ShinR', 1.122 * tilt);
+      rig.grip(sign, 'press', press.grip * sign, press.start - press.drop * lift, press.z - bench.hipZ, w);
+      rig.bend(sign > 0 ? 'ThighL' : 'ThighR', thigh, 0, 0.217 * sign * knees);
+      rig.bend(sign > 0 ? 'ShinL' : 'ShinR', 1.122 * knees);
     }
   } else {
+    reclineFeet(rig, site, p.phase);
     rig.bend('Head', 0.028, Math.sin(t * 0.7) * 0.1 * w, 0);
     for (const sign of [-1, 1]) rig.bend(sign > 0 ? 'ArmL' : 'ArmR', -0.354 * tilt, 0, -0.084 * sign * tilt);
   }
@@ -386,11 +347,11 @@ function cycling(rig, p, t, w, angle) {
   const target = bike.seat + 0.091;
   rig.pelvis(0, 0.33 + (target - 0.33) * shift + 0.105 * Math.sin(Math.PI * shift), 0);
   rig.bend('Spine', 0.087 * w, 0, 0.022 * Math.sin(angle) * w);
-  rig.bend('Head', -0.048 * w);
+  rig.bend('Head', (-0.048 + 0.139 * beat(t % 9.5, 1.54, 2.06, 2.57, 3.21)) * w);
   for (const sign of [-1, 1]) {
     const [x, y, z] = pedal(-sign, angle);
-    rig.foot(sign, -x, y + 0.078, bike.z - z, w);
-    rig.hand(sign, sign * bike.grip, bike.bar, bike.reach, w);
+    rig.foot(sign, -x, y + bike.tread + rig.sole(sign), bike.z - z, w);
+    rig.grip(sign, 'cycle', sign * bike.grip, bike.bar, bike.reach, w);
   }
 }
 // 将模拟的人渲染到所属场景。相机移动、视图返回、预览切换都不能改写动画时间。
@@ -420,6 +381,8 @@ export function poseActor(rig, p, site, clock, scale = 1, emotion) {
         const f = (p.mode === 'use' ? (t * beltSpeed) / 0.493 : Math.abs(p.phase * 2.59)) % 1;
         rig.sample('Walk', f * 1.08);
         strideFeet(rig, f, p.mode === 'use');
+        if (site.center && site.action === 'run')
+          rig.bend('Head', (0.133 * beat(t % 10.41, 0.48, 0.93, 1.44, 2.07) - 0.082) * w);
         root.position.y += site.height * smooth(p.phase * 3.67);
         break;
       }
@@ -427,6 +390,7 @@ export function poseActor(rig, p, site, clock, scale = 1, emotion) {
         rig.sample('Idle', clipClock(p, clock));
         if (site.cup || site.kind === 'easel')
           root.position.y += site.height * smooth((p.phase - 0.156) / 0.376);
+        if (site.center && site.action === 'spin') root.position.y += site.height * rise(p.phase, 0.22, 0.53);
         if (site.action === 'reach') root.position.y += 0.275 * shift;
         if (site.action === 'billiards') root.position.y += 0.384 * shift;
         // 回身时先把望向家具的动作淡出，转回后从同一帧继续。

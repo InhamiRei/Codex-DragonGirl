@@ -30,7 +30,8 @@ export function orbitCamera(canvas, redraw, area = null) {
   const target = new T.Vector3(),
     origin = new T.Vector3();
   const ray = new T.Raycaster(),
-    floorPlane = new T.Plane(new T.Vector3(0, 1, 0));
+    floorPlane = new T.Plane(new T.Vector3(0, 1, 0)),
+    gripPlane = floorPlane.clone();
   const corners = area ? [] : [0, 1, 2, 3].map(outline);
   const custom = [];
   if (area) {
@@ -48,18 +49,22 @@ export function orbitCamera(canvas, redraw, area = null) {
     pitch = 0.676,
     zoom = 1,
     distance = 29,
-    editing = false;
+    editing = false,
+    editHeight = 0;
   let cache;
   // 将住宅的空间端点投到相机朝向下，二分找到整个轮廓恰好落入可用画面的距离。
   function framing() {
     // 平移和跟随只移动取景中心。角度、包围盒和视口不变时沿用精确构图，无需重新二分。
     const width = Math.max(1, canvas.clientWidth),
-      height = Math.max(1, canvas.clientHeight);
+      full = Math.max(1, canvas.clientHeight),
+      height = editing && editHeight ? Math.min(full, editHeight) : full,
+      aspect = height === full ? camera.aspect : width / height;
     if (
       cache &&
       cache.width === width &&
       cache.height === height &&
-      cache.aspect === camera.aspect &&
+      cache.full === full &&
+      cache.aspect === aspect &&
       cache.fov === camera.fov &&
       cache.yaw === yaw &&
       cache.pitch === pitch &&
@@ -74,8 +79,7 @@ export function orbitCamera(canvas, redraw, area = null) {
     // 两层住宅切换剖面与屋顶时同步取景上沿。
     if (area && area.focusY !== undefined)
       for (let i = 1; i < 8; i += 2) custom[i][1] = i % 4 === 3 ? area.frontHeight : area.height;
-    const tan = Math.tan((camera.fov * Math.PI) / 360),
-      aspect = camera.aspect;
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
     const sin = Math.sin(yaw),
       cos = Math.cos(yaw),
       up = Math.cos(pitch),
@@ -88,7 +92,7 @@ export function orbitCamera(canvas, redraw, area = null) {
       return [(x * cos - z * sin) / (tan * aspect), (y * up - front * down) / tan, front * up + y * down];
     });
     const safeX = Math.min(0.165, 57 / width),
-      safeY = editing ? Math.min(0.28, 71 / height) : 0.043;
+      safeY = editing ? 0.052 : 0.043;
     let low = 2,
       high = Math.max(area?.framingSpan ?? 90, (area?.framingSpan ?? 96) / aspect) * (0.268 / tan),
       x0,
@@ -114,6 +118,7 @@ export function orbitCamera(canvas, redraw, area = null) {
     cache = {
       width,
       height,
+      full,
       aspect,
       fov: camera.fov,
       yaw,
@@ -126,7 +131,7 @@ export function orbitCamera(canvas, redraw, area = null) {
       front: area?.frontHeight,
       distance: high,
       offsetX: ((x0 + x1) / 2 + safeX * 0.48) * fade,
-      offsetY: ((y0 + y1) / 2 + (editing ? safeY * 0.86 : 0)) * fade,
+      offsetY: ((y0 + y1) / 2) * fade,
     };
     return cache;
   }
@@ -142,8 +147,13 @@ export function orbitCamera(canvas, redraw, area = null) {
     );
     camera.lookAt(target);
     camera.updateProjectionMatrix();
-    camera.projectionMatrix.elements[8] = frame.offsetX;
-    camera.projectionMatrix.elements[9] = frame.offsetY;
+    // 编辑画布延伸到底栏后面。上方可见区沿用原取景，额外像素只从下方补出。
+    const portion = frame.height / frame.full;
+    const m = camera.projectionMatrix.elements;
+    m[0] *= portion;
+    m[5] *= portion;
+    m[8] = frame.offsetX;
+    m[9] = frame.offsetY * portion - (1 - portion);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     camera.updateMatrixWorld();
   }
@@ -153,9 +163,11 @@ export function orbitCamera(canvas, redraw, area = null) {
     ray.setFromCamera({ x: (2 * (x - b.left)) / b.width - 1, y: 1 - (2 * (y - b.top)) / b.height }, camera);
     return ray;
   }
-  // 当前层才是拖动物件的投影平面，二三楼不再沿首层错误换算。
-  function point(x, y) {
-    return cast(x, y).ray.intersectPlane(floorPlane, new T.Vector3());
+  // 拖动时保持初次抓取的世界高度，其他拾取仍沿用当前楼板。
+  function point(x, y, worldY) {
+    const plane = Number.isFinite(worldY) ? gripPlane : floorPlane;
+    if (plane === gripPlane) plane.constant = -worldY;
+    return cast(x, y).ray.intersectPlane(plane, new T.Vector3());
   }
   // 地图、商铺和小屋各有独立的视野范围，保留用户上一次的观察角度。
   function bounds() {
@@ -313,7 +325,7 @@ export function orbitCamera(canvas, redraw, area = null) {
   // 平移速率匹配透视相机，拉近后也能细调取景。
   function pan(dx, dy) {
     interrupt();
-    const rate = (2 * Math.tan((camera.fov * Math.PI) / 360) * distance) / Math.max(canvas.clientHeight, 1);
+    const rate = (2 * Math.tan((camera.fov * Math.PI) / 360) * distance) / framing().height;
     target.x -= rate * (dx * Math.cos(yaw) + (dy * Math.sin(yaw)) / Math.max(0.25, Math.sin(pitch)));
     target.z += rate * (dx * Math.sin(yaw) - (dy * Math.cos(yaw)) / Math.max(0.25, Math.sin(pitch)));
     constrain();
@@ -468,9 +480,12 @@ export function orbitCamera(canvas, redraw, area = null) {
       origin.set(...area.center);
       fly({ target: origin.clone(), zoom, pitch, yaw }, animate ? 485 : 0);
     },
-    // 只移动观察目标，允许随时打断。
-    reveal(p) {
-      if (p) fly({ target: new T.Vector3(p.x, target.y, p.z), yaw, pitch, zoom }, 275);
+    // 家具只移动观察目标。主动定位挂件时从对应的室内一侧看正面，避免俯视下只剩一条边。
+    reveal(p, face) {
+      if (!p) return;
+      if (face === undefined) return fly({ target: new T.Vector3(p.x, target.y, p.z), yaw, pitch, zoom }, 275);
+      fly({ target: new T.Vector3(p.x, (p.level - 1) * RISE + p.y, p.z),
+        yaw: face, pitch: 0.34, zoom: clamp(zoom, 1.6, 3.2) }, 365);
     },
     // 缓存只保存小型数值快照，重新建模后还原镜头。
     snapshot() {
@@ -508,10 +523,14 @@ export function orbitCamera(canvas, redraw, area = null) {
         else update();
       }
     },
-    // 顶部布置栏会占用少量可用画幅。
+    // 网格和效果预览共用底栏上方的取景高度。
+    previewHeight(height) {
+      editHeight = Math.max(0, height);
+    },
     edit(value) {
       interrupt();
       editing = value;
+      if (!editing) editHeight = 0;
       update();
       redraw();
     },

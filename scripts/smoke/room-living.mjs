@@ -82,7 +82,7 @@ async function checkPage(page, id) {
   assert.ok(await view.locator('.page-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth));
 }
 
-// 九人实际解码和轮换。快速重入、禁用装修以及随时间模式都必须在真实隔离页面验证。
+// 九人实际解码和轮换。快速重入、试摆说明以及随时间模式都必须在真实隔离页面验证。
 export async function profiles({ page, capture, ready, saved }) {
   assert.equal(await page.isVisible('#lighting'), false);
   assert.equal(await page.locator('#map').innerText(), '');
@@ -101,7 +101,7 @@ export async function profiles({ page, capture, ready, saved }) {
   assert.match(await page.locator('#qa-page dt').last().innerText(), /布置家具/);
   assert.match(
     await page.locator('#qa-page dd').last().innerText(),
-    /当然可以.*个人精力有限.*购买家具.*没有开放/,
+    /当然可以.*装修.*退出.*草稿.*完成.*购买家具.*没有开放/,
   );
   assert.doesNotMatch(await page.locator('#qa-page').innerText(), /只花了半天/);
   assert.equal(await page.locator('#qa-page li').count(), 4);
@@ -114,8 +114,8 @@ export async function profiles({ page, capture, ready, saved }) {
   assert.equal(await page.locator('#qa:focus').count(), 1);
   await page.click('#prefs');
   await checkPage(page, 'settings');
-  assert.equal(await page.locator('#decorate').isEnabled(), false);
-  assert.equal(await page.locator('[data-text="locked"]').textContent(), '暂未开放');
+  assert.equal(await page.locator('#decorate').count(), 0);
+  assert.match(await page.locator('#decorate-hint').textContent(), /主屋.*装修.*草稿/);
   assert.equal(await page.isVisible('#period'), false);
   await capture('settings');
   await page.click('[data-clock="custom"]');
@@ -184,6 +184,8 @@ export async function profiles({ page, capture, ready, saved }) {
         ctx = c.getContext('2d', { willReadFrequently: true });
       const result = [];
       const marks = Array.from(document.querySelectorAll('.group-stage i'));
+      // 软件渲染在静止时停绘。用宿主的可见通知请求本帧重绘，合成前采样非保留式 WebGL 画布。
+      window.setState({ visible: true, dark: document.documentElement.dataset.dark === 'true', volume: 0 });
       await new Promise((resolve) =>
         requestAnimationFrame(() => {
           const r = canvas.width / canvas.clientWidth;
@@ -917,7 +919,7 @@ export async function timing(ctx) {
     await page.click('#close-qa');
     await page.click('#prefs');
     await checkPage(page, 'settings');
-    assert.ok(await page.locator('#decorate').isDisabled());
+    assert.equal(await page.locator('#decorate').count(), 0);
     const dims = await page
       .locator('#settings')
       .evaluate((d) => [d.scrollWidth, d.clientWidth, d.scrollHeight, d.clientHeight]);
@@ -1037,7 +1039,7 @@ export async function longLife(ctx) {
   await page.waitForSelector('#warning[hidden]', { state: 'attached' });
   await ready();
   await verifyPicture(page, '使用器械时上下文恢复');
-  assert.equal(await page.locator('#decorate').isDisabled(), true);
+  assert.equal(await page.locator('#decorate').count(), 0);
   for (const [width, height] of [
     [406, 524],
     [1060, 670],
@@ -2396,11 +2398,23 @@ export async function seams(ctx) {
       walls = 0,
       target = 0;
     const ray = new T.Raycaster();
+    // 每组取门洞中央与相邻墙/窗各一束射线，透明的整墙几何也必须保留真实开口。
+    const gaps = [
+      [[-1.17, -2.4, -4], [-1.17, 0.09, 1.05], [-1.17, 5.2, 3.2], [3.65, 0.17, 3.4]],
+      [[-0.91, 4, 1.2]],
+      [[-0.29, 0, 3.2]],
+    ];
+    let openings = 0;
     for (const level of [1, 2, 3]) {
       scene.floor(level);
       scene.draw();
-      for (const w of scene.sets.get(level).house.sections) {
+      const { sections } = scene.sets.get(level).house;
+      const ids = new Set();
+      for (const w of sections) {
         if (!w.solid) continue;
+        if (!w.id || ids.has(w.id) || !(w.height > 0) || !Number.isFinite(w.rotation))
+          throw Error('墙面标识或尺寸无效 ' + level + 'F ' + w.id);
+        ids.add(w.id);
         walls++;
         for (const part of w.interior ? [w.full, w.trim] : [w.full]) {
           part.updateWorldMatrix(true, true);
@@ -2425,7 +2439,53 @@ export async function seams(ctx) {
           }
         }
       }
+      const before = scene.active.lens.snapshot();
+      const original = new Map();
+      const roots = sections.flatMap((s) => [s.full, s.trim]);
+      for (const root of roots) root.traverse((m) => { if (m.isMesh) original.set(m, m.material); });
+      scene.setEditing(true);
+      scene.draw();
+      const after = scene.active.lens.snapshot();
+      if (before.zoom !== after.zoom || before.yaw !== after.yaw || before.pitch !== after.pitch ||
+          !before.target.equals(after.target)) throw Error('试摆改变了相机 ' + level + 'F');
+      for (const m of original.keys())
+        if (!m.material.transparent || m.material.depthWrite) throw Error('未虚化的墙窗 ' + level + 'F');
+      const covered = (x, z) => {
+        ray.set(new T.Vector3(x, (level - 1) * RISE + 1.16, z + 0.4), new T.Vector3(0, 0, -1));
+        ray.far = 0.8;
+        return ray.intersectObjects(roots, true).length > 0;
+      };
+      for (const [z, door, side] of gaps[level - 1]) {
+        if (covered(door, z) || !covered(side, z)) throw Error('门洞或邻墙错位 ' + level + 'F ' + door);
+        openings++;
+      }
+      scene.setEditing(false);
+      scene.draw();
+      for (const [mesh, material] of original)
+        if (mesh.material !== material) throw Error('退出试摆后墙窗材质未还原 ' + level + 'F');
     }
+    // 所有可移动灯具集中在一楼。检查光源和灯罩一起迁移，收纳后不再照亮原楼层。
+    const lamps = [...scene.groups].filter(([, g]) => g.userData.lamp).map(([id]) => id);
+    const floors = Object.fromEntries(Object.keys(defaults()).map((id) => [id, 0]));
+    const layout = defaults();
+    for (const [i, id] of lamps.entries()) {
+      floors[id] = 1;
+      layout[id] = [-6.2 + i * 1.1, 1.35, 0];
+    }
+    scene.place(layout, floors);
+    scene.floor(1);
+    scene.draw();
+    const lit = () => scene.active.world.children.filter((l) => l.isPointLight && l.visible && l.intensity > 0);
+    const total = lit().length;
+    for (const id of lamps) {
+      const g = scene.groups.get(id);
+      const bulb = g.localToWorld(new T.Vector3(...g.userData.lamp));
+      if (!lit().some((light) => light.position.distanceTo(bulb) < 0.001)) throw Error('缺少灯光 ' + id);
+    }
+    scene.place(layout, { ...floors, [lamps[0]]: 0 });
+    scene.draw();
+    if (lit().length !== total - 1) throw Error('收纳后光源仍然存在');
+    scene.place(defaults());
     // 真正把相机放在用户反馈的二楼墙角，几何来自签名包，镜头不经过桌面。
     scene.floor(2);
     const lens = scene.active.lens;
@@ -2443,7 +2503,7 @@ export async function seams(ctx) {
       delete window.finishSeam;
     };
     scene.draw();
-    return { bad: bad.slice(0, 9), overlaps: bad.length, checks, walls, target };
+    return { bad: bad.slice(0, 9), overlaps: bad.length, checks, walls, target, openings, lamps: lamps.length, total };
   });
   console.log('三层整墙和剖面端部', stats);
   try {
@@ -2452,6 +2512,8 @@ export async function seams(ctx) {
       await capture('corner-' + i);
     }
     assert.ok(stats.walls > 10 && stats.checks > 1200 && stats.target === 160);
+    assert.equal(stats.openings, 6);
+    assert.ok(stats.total > 14 && stats.total === 7 + stats.lamps);
     assert.equal(stats.overlaps, 0);
   } finally {
     await page.evaluate(() => window.finishSeam());

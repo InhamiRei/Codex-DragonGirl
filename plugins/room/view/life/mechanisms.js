@@ -13,15 +13,23 @@ export function mechanism(owner, object, animate, merge = true) {
 // 物件底座仍按原材质合批，只有会动的部分进入第二次深度绘制。
 export function movingFurniture(world) {
   const machines = new Map();
+  // 可动部件独立于楼层根节点绘制，摆放和撤销时与静态家具共用同一变换。
+  function position(piece, g) {
+    const device = machines.get(piece.id);
+    if (!device) return;
+    device.level = piece.level;
+    device.base.position.copy(g.position);
+    if (piece.level) device.base.position.y += (piece.level - 1) * RISE;
+    else device.base.visible = false;
+    device.base.rotation.copy(g.rotation);
+    device.base.updateWorldMatrix(true, true);
+  }
   // 分离前记录相对家具的矩阵，不能把旋转过的键盘与屏幕移回世界原点。
   function collect(g, piece, pickable) {
     const movers = moving.get(g);
     if (!movers) return;
     const base = new T.Group();
     world.add(base);
-    base.position.copy(g.position);
-    base.position.y += (piece.level - 1) * RISE;
-    base.rotation.copy(g.rotation);
     g.updateWorldMatrix(true, true);
     for (const { object, merge } of movers) {
       const parent = new T.Group();
@@ -39,12 +47,13 @@ export function movingFurniture(world) {
       });
     }
     machines.set(piece.id, { base, level: piece.level, movers, last: null });
+    position(piece, g);
     moving.delete(g);
   }
   // 把角色当前实际动作传给器材，离开后归位一次，不持续重绘休眠显示器。
   function update(floor, uses, drinks) {
     for (const [id, device] of machines) {
-      device.base.visible = !floor || floor === device.level;
+      device.base.visible = device.level > 0 && (!floor || floor === device.level);
       if (!device.base.visible) continue;
       const p = uses?.get(id);
       const fill = drinks?.[id];
@@ -55,5 +64,5 @@ export function movingFurniture(world) {
       device.last = !!p;
     }
   }
-  return { collect, update };
+  return { collect, position, update, root: (id) => machines.get(id)?.base };
 }

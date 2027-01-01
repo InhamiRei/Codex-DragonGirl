@@ -1,5 +1,7 @@
 // 三层共用米制坐标，楼板、镜头、楼梯洞口和家具边界均从这里读取。
-export const STORE_VERSION = 2;
+export const STORE_VERSION = 3;
+// 组合只约束同层或同收纳状态，旧版自定义间距由布局原样保留。
+export const furniturePairs = [['desk', 'officeSeat'], ['studyTable', 'studyChair'], ['grand', 'stoolGrand']];
 export const RISE = 3.36;
 export const LEFT = -7.9,
   RIGHT = 9.2,
@@ -173,6 +175,18 @@ export const pieces = [ground.concat(additions), middle, upper].flatMap((list, i
 );
 export const byLevel = levels.map(({ id }) => pieces.filter((piece) => piece.level === id));
 export const itemById = new Map(pieces.map((p) => [p.id, p]));
+// 固定组合按主件当前姿态还原作者标定的相对距离与朝向。读档时只检查，不自动搬动。
+export function pairedPose([root, chair], [x, z, r]) {
+  const a = itemById.get(root), b = itemById.get(chair);
+  let dx = b.x - a.x, dz = b.z - a.z;
+  for (let i = 0; i < (r - a.r + 4) % 4; i++) [dx, dz] = [dz, -dx];
+  return [Math.round((x + dx) * 1e9) / 1e9, Math.round((z + dz) * 1e9) / 1e9, (b.r + r - a.r + 4) % 4];
+}
+export function pairAligned(pair, layout) {
+  const [x, z, r] = pairedPose(pair, layout[pair[0]]);
+  const [a, b, turn] = layout[pair[1]];
+  return turn === r && Math.hypot(a - x, b - z) < 0.001;
+}
 // 楼层编号从一开始，对应物件数组中的前一项。
 export const onFloor = (id) => byLevel[id - 1];
 
@@ -196,7 +210,7 @@ const oldWalls = [
 const stairs = [7.825, -2.04, 2.66, 4.83];
 const landing = [7.83, 0.7, 2.65, 0.76];
 const eastHall = [7.83, -4.99, 2.65, 1.12];
-const fixtures = [
+export const fixtures = [
   [
     stairs,
     landing,
@@ -263,12 +277,12 @@ function poseValid(p) {
 }
 
 // 地毯使用不同类型的织物，判断占地时统一放在底层。
-function isMat(p) {
+export function isMat(p) {
   return ['rug', 'guestMat', 'musicRug', 'patioMat'].includes(p.kind);
 }
 
 // 高版本与旧版本的家具均按自身所在楼层校验，不跨层判断重叠。
-export function fits(layout, piece, candidate, legacy = false) {
+export function fits(layout, piece, candidate, legacy = false, occupants = onFloor(piece.level)) {
   if (!poseValid(candidate)) return false;
   const box = footprint(piece, candidate);
   const [x, z, w, d] = box;
@@ -279,7 +293,7 @@ export function fits(layout, piece, candidate, legacy = false) {
   if (x - w * 0.5 < left || x + w * 0.5 > right || z - d * 0.5 < back || z + d * 0.5 > edge) return false;
   const fixed = legacy ? oldWalls : fixtures[piece.level - 1];
   if (fixed.some((f) => overlaps(box, f))) return false;
-  return !onFloor(piece.level).some(
+  return !occupants.some(
     (other) =>
       other.id !== piece.id &&
       layout[other.id] &&
@@ -343,7 +357,7 @@ export function readLayout(save) {
   const legacy = save.version === 1;
   const list = legacy ? pieces.slice(0, ground.length) : pieces;
   if (
-    (!legacy && save.version !== STORE_VERSION) ||
+    (!legacy && save.version !== 2 && save.version !== STORE_VERSION) ||
     !save.layout ||
     typeof save.layout !== 'object' ||
     Object.keys(save.layout).length !== list.length
@@ -353,6 +367,22 @@ export function readLayout(save) {
   for (const { id } of list) {
     if (!Object.hasOwn(save.layout, id) || !poseValid(save.layout[id])) throw Error('无效的家具位置');
     result[id] = save.layout[id].slice();
+  }
+  if (save.version === STORE_VERSION && Object.hasOwn(save, 'floors')) {
+    const floors = save.floors;
+    if (!floors || typeof floors !== 'object' || Array.isArray(floors) ||
+        Object.keys(floors).length !== list.length) throw Error('无效的家具楼层');
+    const byFloor = [[], [], [], []];
+    for (const p of list) {
+      const level = floors[p.id], [x, z] = result[p.id];
+      if (!Object.hasOwn(floors, p.id) || ![0, 1, 2, 3].includes(level) ||
+          x < LEFT || x > RIGHT || z < REAR || z > levels[0].edge) throw Error('无效的家具楼层');
+      if (level) byFloor[level].push({ ...p, level });
+    }
+    if (furniturePairs.some(([a, b]) => floors[a] !== floors[b])) throw Error('组合家具不在同一层');
+    for (const occupants of byFloor)
+      if (occupants.some((p) => !fits(result, p, result[p.id], false, occupants))) throw Error('家具占地冲突');
+    return result;
   }
   if (!list.every((p) => fits(result, p, result[p.id], legacy))) throw Error('家具占地冲突');
   if (legacy) return readLayout({ version: STORE_VERSION, layout: migrate(result) });

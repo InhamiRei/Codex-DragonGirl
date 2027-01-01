@@ -6,6 +6,9 @@ import * as T from '../vendor/three.module.min.js';
 import { RISE } from '../layout.js';
 import { smooth } from './movement.js';
 import { activityTiming } from './poses.js';
+import { propAmount, watering } from './object-actions.js';
+import { botanics } from '../botanical.js';
+import { mapleMotion } from './leisure-actions.js';
 import { curve } from '../craft.js';
 import { batchDetails } from '../materials.js';
 
@@ -33,6 +36,10 @@ export function propLibrary(kit) {
           rod(g, [side * 0.125, 0, 0], [side * 0.126, 0, 0], 0.026, ink);
           ring(g, 0.093 * side, 0, 0, 0.056, 0.004, mint, false).rotation.y = Math.PI / 2;
         }
+        break;
+      case 'leaves':
+        // 复用庭院枫树的弧形双面叶片、色板和宽度，只在首次接叶时创建。
+        botanics(kit).leaf(g, 0, 0, -0.056, 0, 0, 0.147, '#d36532', 1.43);
         break;
       case 'book':
         for (const sign of [-1, 1]) {
@@ -95,10 +102,6 @@ export function propLibrary(kit) {
         for (let i = 0; i < 12; i++) oval(g, 0, 0, 0, 0.008, 0.013, 0.008, water);
         break;
       }
-      case 'fruit':
-        oval(g, 0, 0.047, 0.012, 0.059, 0.071, 0.056, '#f8c548');
-        oval(g, 0.025, 0.117, 0.012, 0.034, 0.012, 0.023, '#66994a');
-        break;
       case 'towel':
         block(g, 0, -0.035, 0, 0.217, 0.155, 0.054, '#f5dec5', 0.024);
         for (const i of [-1, 1]) block(g, 0, -0.076 + i * 0.01, 0.027, 0.198, 0.009, 0.004, mint);
@@ -194,6 +197,7 @@ export function propLibrary(kit) {
       objects = [];
     const shapes = {
       curl: ['weight', 'weight'],
+      leaves: ['leaves'],
       read: ['book'],
       readSeat: ['book'],
       coffee: ['mug'],
@@ -203,7 +207,7 @@ export function propLibrary(kit) {
       dine: ['bowl', 'sticks'],
       noodles: ['bowl', 'sticks'],
       water: ['can', 'spray'],
-      pick: ['fruit'],
+      spin: ['step'],
       towel: ['towel'],
       polish: ['towel'],
       carry: ['hamper'],
@@ -235,7 +239,17 @@ export function propLibrary(kit) {
         });
       }
       const { t, weight: grip } = activityTiming(p);
-      const weight = action === 'carry' ? basket : grip;
+      if (action === 'spin' && site.center) {
+        // 复用台球踏凳，脚下抬升多少，凳脚就向下补多少。
+        const h = rig.root.position.y - (p.level - 1) * RISE;
+        holder.visible = !!site.height && h > 0.001;
+        if (holder.visible) {
+          objects[0].position.set(0, -h, 0);
+          objects[0].scale.set(1, h / 0.384, 1);
+        }
+        return;
+      }
+      const weight = action === 'carry' ? basket : site?.center ? grip * propAmount(action, t) : grip;
       const step = action === 'billiards' && p.phase > 0.005;
       holder.visible = !!objects.length && (weight > 0.01 || step);
       if (!holder.visible) return;
@@ -252,9 +266,22 @@ export function propLibrary(kit) {
           a.position.z += 0.032;
           break;
         case 'curl':
-          a.position.copy(left);
-          b.position.copy(right);
+          a.position.copy(rig.heldAt(1));
+          b.position.copy(rig.heldAt(-1));
           break;
+        case 'leaves': {
+          const { approach, depart, visible } = mapleMotion(t);
+          const flutter = approach + depart;
+          a.visible = visible > 0;
+          a.scale.multiplyScalar(visible);
+          a.position.set(
+            right.x - 0.118 * approach - 0.22 * depart + 0.077 * flutter * Math.sin(t * 7.8),
+            right.y + 0.035 + 0.671 * approach - 0.321 * depart,
+            right.z + 0.051 + 0.188 * flutter,
+          );
+          a.rotation.set(-0.34 + flutter * 0.67 * Math.sin(t * 8), 0.59 + flutter * 1.82, 0.32 * flutter);
+          break;
+        }
         case 'read':
         case 'readSeat':
           a.rotation.x = -0.418;
@@ -269,7 +296,7 @@ export function propLibrary(kit) {
           b.rotation.z = 0.2 + 0.28 * Math.sin(t * 2.51);
           break;
         case 'water': {
-          const pour = 0.5 + 0.5 * Math.sin(t * 2.357);
+          const pour = site.center ? watering(t) : 0.5 + 0.5 * Math.sin(t * 2.357);
           a.rotation.x = 0.067 + 0.336 * pour;
           a.position.z += 0.041;
           // 壶嘴位置随手腕转动。水珠从黄铜莲蓬头出发，朝花盆方向作加速下落。
@@ -319,8 +346,6 @@ export function propLibrary(kit) {
           a.position.copy(right);
           a.position.x -= 0.143;
           break;
-        case 'fruit':
-        case 'pick':
         case 'notes':
         case 'keys':
         case 'write':

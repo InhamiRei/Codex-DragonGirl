@@ -436,9 +436,11 @@ export function optics(renderer, scene, kit) {
   // 恢复建筑、桥拱和路面深度，再按正常深度测试绘制车船。
   let reflectedFloor = 0;
   // 视角静止时复用房间深度，只更新人物、机件和反射。
-  function animate(camera, objects) {
+  function animate(camera, objects, image = backdrop.texture) {
+    composite.uniforms.image.value = image;
     renderer.setRenderTarget(null);
     renderer.render(saved, screen);
+    if (!objects) return;
     const clear = renderer.autoClear;
     try {
       renderer.autoClear = false;
@@ -454,11 +456,20 @@ export function optics(renderer, scene, kit) {
     backdrop.setSize(w, h);
   }
   // 只有正在操作或者画面改变时才会调用绘制。
-  function render(camera, floor, time, world = scene, objects = null) {
-    const tan = Math.tan((camera.fov * Math.PI) / 360);
+  function render(camera, floor, time, world = scene, objects = null, editing = false) {
+    // 网格下直接合成原画面和可动部件，沿用同一深度和采样率，跳过镜面与两次全屏处理之间的中转。
+    if (editing) {
+      reflectedFloor = 0;
+      renderer.setRenderTarget(target);
+      renderer.render(world, camera);
+      animate(camera, objects, target.texture);
+      return;
+    }
+    // 装修下扩画面使用偏轴投影，深度还原也按实际投影矩阵取视锥宽高。
+    const projection = camera.projectionMatrix.elements;
     parameters.clipRange.value.set(camera.near, camera.far);
-    parameters.widthAtUnit.value.set(tan * camera.aspect, tan);
-    parameters.lensShift.value.set(camera.projectionMatrix.elements[8], camera.projectionMatrix.elements[9]);
+    parameters.widthAtUnit.value.set(1 / projection[0], 1 / projection[5]);
+    parameters.lensShift.value.set(projection[8], projection[9]);
     parameters.stepSize.value.set(1 / target.width, 1 / target.height);
 
     parameters.toWorld.value.copy(camera.matrixWorld);

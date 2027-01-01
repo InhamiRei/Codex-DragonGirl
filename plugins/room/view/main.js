@@ -1,7 +1,7 @@
 import { newLots } from './city/places.js';
 import { presentation } from './presentation.js';
 import { createScene } from './scene.js';
-import { STORE_VERSION, readLayout } from './layout.js';
+import { STORE_VERSION } from './layout.js';
 import { travelUI } from './travel.js';
 import { labels } from './labels.js';
 import { reducedMotion } from './motion.js';
@@ -17,6 +17,11 @@ import { bindPrefs, readPrefs } from './interaction/settings.js';
 import { createController } from './interaction/controller.js';
 import { createEmotionState } from './interaction/emotion-state.js';
 import { createInteractionSound } from './interaction/sound.js';
+import { homeStore } from './decoration/storage.js';
+import { decorationSession } from './decoration/session.js';
+import { decorationPanel } from './decoration/panel.js';
+import { mountWorld, mountById } from './decoration/mounts.js';
+import { floorOf } from './decoration/placement.js';
 
 // 隔离视图只读取属于本插件的存档和显示状态。
 const api = window.officialPlugin;
@@ -37,7 +42,7 @@ for (const el of document.querySelectorAll('[data-text]')) el.textContent = copy
 for (const el of document.querySelectorAll('[data-label]'))
   el.setAttribute('aria-label', copy[el.dataset.label]);
 const travel = travelUI($, copy);
-let scene, curtain, ui, layout, life, drag, noticeTimer;
+let scene, curtain, ui, store, life, drag, noticeTimer;
 let place = 'home',
   origin = 'home',
   level = 1,
@@ -59,6 +64,7 @@ let recovery = null;
 const contacts = new Map();
 const prefs = readPrefs(initial.settings), gestures = actorGestures(), wheels = wheelGestures();
 let controller, closeup, unbindPrefs, selector;
+let panel, editor, beforeEdit;
 let lostTarget = false;
 let actorClick = false, firstActorClick = false, blurred = !document.hasFocus();
 let hoverFrame = 0, hoverX, hoverY;
@@ -118,12 +124,13 @@ function leaveCloseup(reason) {
 }
 // 切换楼层或场景前清理近景和旧的拾取目标。
 function changeView(keepIdle = false) {
+  panel?.offerTrial(null);
   if (!leaveCloseup('switch')) cancel(keepIdle);
   life?.invalidate();
 }
 // 视图失焦、隐藏或进入面板时关闭互动音效。
 function interactionVolume() {
-  const active = visible && !document.hidden && !blurred && !ui?.open && !trip && !unavailable;
+  const active = visible && !document.hidden && !blurred && !ui?.open && !trip && !unavailable && !editor;
   controller?.setVolume(active ? volume : 0);
 }
 // 普通点击或按键也重新计算闲置时间，界面自身的状态刷新不参与。
@@ -145,23 +152,10 @@ function status(code = '', error = false) {
       error ? 2400 : 1650,
     );
 }
-// 保存完整快照，实际写入由主程序的插件队列串行执行。每次调用都使用当下状态的副本。
+// 时钟、生活和装修统一提交，地图和其他场所同样保留住宅草稿。
 function save() {
-  if (initial.probe || !layout || disposed) return;
-  const next = { version: STORE_VERSION, layout, clock: { ...clock } };
-  const snapshot = life?.snapshot();
-  if (snapshot) next.life = snapshot;
-  // 重试加载前需要确认宿主已收到完整的生活快照。
-  return (
-    api
-      .save(next)
-      .then(() => true)
-      // 保存被拒绝时保留当前画面，不重载临时数据。
-      .catch(() => {
-        if (!disposed) status('failed', true);
-        return false;
-      })
-  );
+  if (initial.probe || !store || disposed) return;
+  return store.save();
 }
 // 来访和用户发出的行走指令不依赖镜头，手动观察也不取消它们。
 function follow(value) {
@@ -223,6 +217,7 @@ function cancelTrip() {
 // 视图切换单独记录入口。目标和当前视角可以不同，避免擅自把队伍送回起点。
 async function go(next, automatic = false, leave = false) {
   if (
+    editor ||
     unavailable ||
     disposed ||
     (!['home', 'map', 'market', 'ramen'].includes(next) && !Object.hasOwn(newLots, next))
@@ -273,6 +268,7 @@ async function go(next, automatic = false, leave = false) {
 }
 // 等待期间返回取消本次切换，地图返回上一处，店内返回地图。
 function back() {
+  if (editor) return editor.leave();
   if (unavailable || !mounted) return api.close();
   follow(false);
   life?.dismissDestination();
@@ -304,7 +300,7 @@ $('retry-trip').onclick = async () => {
     $('retry-trip').disabled = false;
   }
 };
-// 图形异常保留存档和返回键。禁止批量启用按钮导致锁定的装修开关被解锁。
+// 图形异常保留存档和返回键。其他工具根据当前场景自行决定是否可用。
 function warning(key) {
   unavailable = !!key;
   $('warning').hidden = !key;
@@ -314,15 +310,69 @@ function warning(key) {
     b.disabled = !!key;
   if (key) travel.loading();
 }
-// 只读楼层切换。在整栋剖面仍可选择单层。
+function canEdit() {
+  return place === 'home' && scene.current === 'home' && !trip && !recovery && !unavailable &&
+    !disposed && mounted && !initial.probe && !ui.open && !selector?.open && !!life && !store.busy;
+}
+// 进入时只把上次确认的家具与所在层交给编辑器，人物、时钟仍用当前进度。
+function enterEdit() {
+  if (editor || !canEdit()) return;
+  leaveCloseup('invalid');
+  changeView();
+  beforeEdit = { level, lastFloor, following, view: scene.active.lens.snapshot() };
+  follow(false);
+  const target = store.current.draft?.level ?? (level || lastFloor);
+  if (target !== level) switchLevel(target, false);
+  status();
+  document.body.dataset.editing = 'true';
+  editor = decorationSession({
+    scene, canvas, store, level, panel, available: canEdit, initialPlan: life.homePlan,
+    prepare: (plan) => life.prepareHome(plan),
+    notice: (key) => status(key, !!key),
+    close: exitEdit,
+  });
+  $('back').setAttribute('aria-label', copy.editExit);
+  interactionVolume();
+  scene.setEditing(true);
+  canvas.focus({ preventScroll: true });
+}
+// 结束时先撤下预览和独立的可动件，再恢复进场前的楼层、构图与跟随对象。
+function exitEdit(mode, trial) {
+  if (!editor) return;
+  editor.dispose();
+  editor = null;
+  panel.render(null);
+  panel.resume(!!store.current.draft);
+  delete document.body.dataset.editing;
+  $('back').setAttribute('aria-label', copy.back);
+  scene.setEditing(false);
+  switchLevel(beforeEdit.level, false);
+  lastFloor = beforeEdit.lastFloor;
+  scene.active.lens.restore(beforeEdit.view);
+  follow(beforeEdit.following);
+  beforeEdit = null;
+  interactionVolume();
+  canvas.focus({ preventScroll: true });
+  if (mode === 'applied') {
+    status('editApplied');
+    panel.offerTrial(trial);
+  } else if (mode === 'discard') status('draftDiscarded');
+  else if (mode === 'keep' && store.current.draft) status('draftSaved');
+}
+// 整栋剖面只供浏览。试摆时点顶部其他楼层直接搬运，落位前保留原楼层和位置。
 function switchLevel(next, manual = true, preserve = false) {
-  if (unavailable || ![0, 1, 2, 3].includes(next)) return;
-  changeView(!manual && preserve);
+  if (unavailable || editor?.busy || ![0, 1, 2, 3].includes(next) || (editor && (!next || next === level))) return;
+  if (editor) stopWheel();
+  else changeView(!manual && preserve);
   if (manual) follow(false);
   status();
   level = next;
   if (next) lastFloor = next;
   scene.floor(level, preserve);
+  if (editor) {
+    editor.floor(next, manual);
+    if (!mountById.has(editor.state().selected)) scene.active.lens.top();
+  }
   document.body.dataset.floor = String(next);
   for (const b of $('floors').children) b.setAttribute('aria-pressed', String(+b.dataset.level === next));
 }
@@ -341,6 +391,7 @@ function stopWheel() {
 }
 // 撤销当前手势，自动换层时可以保留闲置起点。
 function cancel(keepIdle = false) {
+  editor?.blur();
   cancelHover();
   stopWheel();
   selector?.close();
@@ -378,6 +429,7 @@ function hover(via) {
 }
 // 触控板或高回报率鼠标一帧内可能送来多次移动。悬停只用最后一点，正式按下仍立即精测。
 function cancelHover() {
+  editor?.leaveCanvas();
   if (hoverFrame) cancelAnimationFrame(hoverFrame);
   hoverFrame = 0;
 }
@@ -398,6 +450,7 @@ function direct(via, x, y) {
 }
 // 按下时只记录手势，松开后才区分右键取消与拖动镜头。
 function down(e) {
+  if (editor) return editor.down(e);
   cancelHover();
   tappedDoor = false;
   actorClick = false;
@@ -443,6 +496,7 @@ function down(e) {
 }
 // 拖动后退出自动跟随。普通地图拖动平移，室内拖动环绕。
 function slide(e) {
+  if (editor) return editor.move(e);
   const x = e.clientX,
     y = e.clientY;
   if (!drag) {
@@ -480,6 +534,7 @@ function slide(e) {
 }
 // 松手仍命中同一个物件才发出动作。重复点击的第二下留给镜头。
 function up(e) {
+  if (editor) return editor.up(e);
   if (!contacts.delete(e.pointerId)) return;
   const gesture = drag;
   if (gesture?.id !== e.pointerId || e.type !== 'pointerup') {
@@ -529,7 +584,7 @@ function revealVilla() {
 }
 // 再次确认所选人物仍在场，再退出近景并定位。
 function selectFollow(id, normal = true) {
-  if (!life || trip || unavailable || !mounted) return false;
+  if (editor || !life || trip || unavailable || !mounted) return false;
   const changed = life.followTarget !== id || lostTarget;
   if (!life.selectFollow(id)) return false;
   const wasClose = leaveCloseup('locate');
@@ -553,6 +608,19 @@ function keyboard(e) {
   if (selector?.open || e.isComposing || e.defaultPrevented || (e.repeat && e.key === 'Escape')) return;
   if (ui?.open) {
     if (e.key === 'Escape') ui.closePage();
+    return;
+  }
+  if (editor) {
+    if (editor.busy) return;
+    if (panel.keyboard(e)) return;
+    if (e.target.closest?.('select,input,textarea,[contenteditable=true]')) return;
+    editor.keyboard(e);
+    if (!editor || editor.dragging || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Home') {
+      scene.home();
+      refreshWallHint();
+    }
+    if (e.key === '+' || e.key === '-') scene.zoomBy(e.key === '+' ? 1.18 : 0.85);
     return;
   }
   if (e.key === 'Escape') {
@@ -598,12 +666,48 @@ async function refresh() {
   mounted = true;
   document.body.dataset.painted = 'true';
   travel.loading();
+  if (editor) $('back').setAttribute('aria-label', copy.editExit);
   life?.start();
+}
+// 镜头动画结束时刷新一次俯视引导。静止时不轮询，也不改变挂件位置。
+function refreshWallHint() {
+  if (!editor || !mountById.has(editor.state().selected)) return;
+  if (scene.active.lens.moving) requestAnimationFrame(refreshWallHint);
+  else editor.refreshWallHint();
 }
 // 隔离插件内的交互与宿主事件绑定。
 function bind() {
   travel.display('home', origin);
   travel.loading('home');
+  panel = decorationPanel({
+    $, copy, canvas,
+    enter: enterEdit,
+    exit: (mode) => editor?.leave(mode),
+    trial: (id) => {
+      if (editor || !canEdit() || !floorOf(store.current, id)) return;
+      locate();
+      life.interact(id);
+    },
+    // 选中已摆出的实例只移动视角。收纳中的实例由编辑会话在落位时更新归属。
+    locate: (id) => {
+      const target = editor && floorOf(editor.state(), id);
+      if (!target) return;
+      editor.cancel();
+      if (target !== level) switchLevel(target, false);
+      editor.command('select', id);
+      const mount = mountWorld(editor.state().mounts[id]);
+      scene.active.lens.reveal(mount ?? scene.groups.get(id).position, mount?.yaw);
+      if (mount) refreshWallHint();
+      canvas.focus({ preventScroll: true });
+    },
+    transfer: (id, e) => {
+      if (!editor || floorOf(editor.state(), id) !== 0) return;
+      editor.command('take', id);
+      editor.down(e);
+    },
+    run: (action, id) => editor?.command(action, id),
+  });
+  panel.resume(!!store.current.draft);
   ui = panels($, copy, initial.locale, clock, {
     // 设置与顶栏共用场景灯光。
     light: (mode) => scene.light(mode),
@@ -645,33 +749,41 @@ function bind() {
   for (const b of $('floors').children) b.onclick = () => switchLevel(+b.dataset.level);
   // 回正后保持自由观察，闲置满三十秒后再跟随。
   $('home').onclick = () => {
+    if (editor?.dragging || editor?.busy) return;
     follow(false);
     scene.home();
+    refreshWallHint();
   };
   // 叠层状态先进入上次的单层，再切到俯视。
   $('top').onclick = () => {
+    if (editor?.dragging || editor?.busy) return;
     follow(false);
     if (place === 'home' && !level) switchLevel(lastFloor);
     scene.top();
+    refreshWallHint();
   };
   // 放大按钮采用以画面中心为准的缓动。
   $('plus').onclick = () => {
+    if (editor?.dragging || editor?.busy) return;
     follow(false);
     scene.zoomBy(1.24);
   };
   // 缩小同样只改变相机，不移动角色。
   $('minus').onclick = () => {
+    if (editor?.dragging || editor?.busy) return;
     follow(false);
     scene.zoomBy(0.85);
   };
   canvas.onpointerdown = down;
   canvas.onpointermove = slide;
-  canvas.onpointerleave = cancelHover;
+  // 触屏抬手也会触发 pointerleave，保留刚刚点开的墙面。
+  canvas.onpointerleave = (e) => { if (!editor || e.pointerType !== 'touch') cancelHover(); };
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = up;
   // 右键拖动由相机处理，不弹出浏览器菜单。
   canvas.oncontextmenu = (e) => e.preventDefault();
   // 双击门扇时仅第一次点击改变开合。
   canvas.onclick = (e) => {
+    if (editor) return;
     if (e.detail <= 1) firstActorClick = actorClick;
     if (actorClick) {
       firstDoorTap = tappedDoor = false;
@@ -688,6 +800,7 @@ function bind() {
   };
   // 双击优先聚焦，取消第一次点击暂存的家具指令。
   canvas.ondblclick = (e) => {
+    if (editor) return;
     clearTimeout(pendingCommand);
     if (actorClick || firstActorClick) return;
     if (
@@ -707,7 +820,7 @@ function bind() {
   };
   // 只在滚动起点精测一次。累积期间如原人物或场景失效，退回普通缩放。
   function wheelTarget(x, y) {
-    if (closeup.id || !prefs.interactionCloseup || place === 'map') return null;
+    if (editor || closeup.id || !prefs.interactionCloseup || place === 'map') return null;
     const hit = actorAt(x, y);
     const ctx = hit && life.context(hit.id);
     return ctx?.closeup ? { id: ctx.id, p: ctx.p, generation: ctx.generation } : null;
@@ -722,6 +835,7 @@ function bind() {
     const pixels = wheelPixels(e, canvas.clientHeight);
     if (!pixels) return;
     e.preventDefault();
+    if (editor?.dragging || editor?.busy) return;
     if (!closeup || drag || trip || recovery || unavailable || !mounted || ui.open || selector?.open ||
         !visible || document.hidden)
       return;
@@ -748,6 +862,7 @@ function bind() {
   function primeBell() {
     if (visible && !document.hidden && !disposed && !unavailable) {
       resumeFocus();
+      if (editor) return;
       life?.prime();
       if (!ui.open && !trip) controller?.prime();
     }
@@ -786,15 +901,27 @@ function bind() {
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () =>
     toggleBackground(!reducedMotion()),
   );
+  let interruptedSave = null;
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
+    interruptedSave ??= store.publishing;
+    exitEdit();
     changeView();
     trip = null;
     curtain.cancel();
     warning('graphics');
     playback();
   });
-  canvas.addEventListener('webglcontextrestored', () => {
+  canvas.addEventListener('webglcontextrestored', async () => {
+    // 丢失上下文可能发生在宿主写入中途。等应用或放弃有了结果，再交还画面和生活时钟。
+    if (interruptedSave) {
+      await interruptedSave;
+      if (disposed || canvas.getContext('webgl2').isContextLost()) return;
+      interruptedSave = null;
+      const { layout, floors, mounts, draft } = store.current;
+      scene.place(layout, floors, mounts);
+      panel.resume(!!draft);
+    }
     warning(null);
     scene.recover();
     mounted = false;
@@ -803,6 +930,9 @@ function bind() {
   window.addEventListener(
     'pagehide',
     () => {
+      // 已隐藏的视图不会再触发一次可见性切换，离开前补记冻结后的时间戳。
+      if (editor && (!visible || document.hidden)) void save();
+      exitEdit();
       changeView();
       unbindPrefs?.();
       controller?.close();
@@ -839,7 +969,10 @@ async function start() {
   // 重试重新创建图形上下文，保留最后一次成功存档。
   $('retry').onclick = () => location.reload();
   try {
-    layout = readLayout(initial.save);
+    store = homeStore(initial.save, {
+      clock, write: (value) => api.save(value), life: () => life?.snapshot(),
+      failed: () => { if (!disposed) status('failed', true); },
+    });
   } catch (error) {
     if (initial.probe) throw error;
     warning('invalid');
@@ -851,7 +984,9 @@ async function start() {
     await api.ready();
     return;
   }
-  scene = createScene(canvas, layout, travel.project);
+  const { layout, floors, mounts } = store.current;
+  scene = createScene(canvas, layout, travel.project, $('room-edit-panel'));
+  scene.place(layout, floors, mounts);
   curtain = presentation(
     canvas,
     () => scene.present(),
@@ -866,7 +1001,7 @@ async function start() {
   scene.setVisible(visible && !document.hidden);
   curtain.visible(visible && !document.hidden);
   if (initial.probe && initial.save && initial.save.version !== STORE_VERSION)
-    await api.save({ version: STORE_VERSION, layout });
+    await api.save({ ...initial.save, version: STORE_VERSION, layout });
   await api.ready();
   if (initial.probe) {
     initializing = false;
@@ -887,6 +1022,8 @@ async function start() {
       interactionVolume();
     }, () => status('interactionFailed', true));
     life = residents(scene, layout, initial, {
+      floors,
+      mounts,
       controller,
       $,
       canvas,

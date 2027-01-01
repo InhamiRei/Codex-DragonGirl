@@ -1,4 +1,5 @@
-import { artStand, brushStroke, paintLine } from './life/contact.js';
+import { artStand, brushStroke, paintLine, controls } from './life/contact.js';
+import { globeAngle, rotationFromRest } from './life/object-actions.js';
 import { smooth } from './life/movement.js';
 import { grand, writing as journal, workspace, keystroke, scriptPoint, journalStroke } from './life/keys.js';
 import { mechanism } from './life/mechanisms.js';
@@ -488,21 +489,19 @@ export function studio(kit, decor) {
       rod(g, [Math.sin(a) * 0.291, 0.032, Math.cos(a) * 0.291], [0, 0.751, 0], 0.024, wood, 0.04);
     }
     tube(g, 0, 0.506, 0, 0.041, 0.617, brass);
-    const frame = group(g, 0, 1.137, 0);
+    const frame = group(g, 0, controls.globe.y, 0);
     frame.rotation.z = -0.407;
     ring(frame, 0, 0, 0, 0.356, 0.017, brass, false);
     rod(frame, [0, -0.363, 0], [0, 0.386, 0], 0.019, brass);
     const world = mesh(
       frame,
-      new T.SphereGeometry(0.305, 56, 36),
+      new T.SphereGeometry(controls.globe.radius, 56, 36),
       surface('#fff8ec', { map: chart(), roughness: 0.33 }),
       0,
       0,
       0,
     );
-    mechanism(g, world, (part, { t, weight }) => {
-      part.rotation.y = 0.184 + (t * 0.873 + 0.26 * Math.sin(t * 2.963)) * weight;
-    });
+    mechanism(g, world, rotationFromRest(t => -globeAngle(t), 0.184));
     ring(frame, 0, 0, 0, 0.318, 0.008, brass);
   }
 

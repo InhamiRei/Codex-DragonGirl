@@ -3,7 +3,7 @@ import * as T from './vendor/three.module.min.js';
 import { REAR } from './layout.js';
 
 // 卫浴设施与洗衣区使用固定水路，升级时保留原来的物件组合。
-export function bathroom(kit, decor, { wall, fixed, partition }) {
+export function bathroom(kit, decor, { solidWall: wall, fixed, partition }) {
   const {
     wood,
     walnut,
@@ -25,7 +25,7 @@ export function bathroom(kit, decor, { wall, fixed, partition }) {
   const { plant } = decor;
   const half = Math.PI / 2;
   // 卫生间设置悬浮洗手台、坐便器和淋浴隔断，不额外占用生活区。
-  const bath = wall(-0.06, REAR, 3.115, 0, 'back', '#b6c6c6');
+  const bath = wall('bath-back', -0.06, REAR, 3.115, 0, 'back', '#b6c6c6');
   for (let i = 0; i < 10; i++) block(bath, 0, i * 0.29 + 0.14, 0.066, 3.093, 0.006, 0.007, '#8b9b9f');
   for (let i = 1; i < 8; i++) block(bath, i * 0.39 - 1.56, 1.44, 0.067, 0.008, 2.88, 0.007, '#91a5a4');
   ring(bath, -0.831, 1.817, 0.118, 0.48, 0.026, bulb, false);

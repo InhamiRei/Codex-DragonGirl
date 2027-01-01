@@ -265,7 +265,7 @@ async function checkInteractionLocales({ page, ready, canvas, close, jump }) {
     for (const [key, value] of Object.entries({ Enabled: true, Emotion: true, Sound: false, Closeup: false }))
       assert.equal(await page.getAttribute('#interaction' + key, 'aria-checked'), String(value), locale + ' ' + key);
     await page.click('[data-clock="custom"]');
-    assert.equal(await page.isDisabled('#decorate'), true);
+    assert.equal(await page.locator('#decorate').count(), 0);
     assert.equal(await page.isEnabled('#ambient'), true);
     const hidden = await page.locator('#settings').evaluate((panel) => {
       const area = panel.querySelector('.page-scroll');
