@@ -103,19 +103,31 @@ func glideHost() {
     let started = process.systemUptime
     var frames = [[Double]]()
     frames.reserveCapacity(steps)
-    let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { timer in
+    // 主线程迟到时，重复定时器会把下一步挤到一两毫秒内。用单调时钟逐步约定最早落点，
+    // 不跳过位移，也不在同一显示帧内补发积压的移动指令。仍以 60Hz 驱动全部 72 个位置。
+    let interval = DispatchTimeInterval.nanoseconds(16_666_667)
+    let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+    var due = DispatchTime.now() + interval
+    timer.setEventHandler {
+        let now = DispatchTime.now()
+        guard now >= due else { timer.schedule(deadline: due); return }
+        let stepStart = Double(now.uptimeNanoseconds) / 1_000_000
+        due = now + interval
         step += 1
         let distance = CGFloat(min(step, steps - step) * 2)
         window.setFrameOrigin(NSPoint(x: origin.x - distance, y: origin.y))
         // 只读夹具自己的实际横向位移和单调时钟，在最后一次移动后统一写盘。
-        frames.append([(process.systemUptime - started) * 1000, Double(window.frame.origin.x - origin.x)])
+        frames.append([(process.systemUptime - started) * 1000, Double(window.frame.origin.x - origin.x), stepStart])
         if step == steps {
-            timer.invalidate()
+            timer.cancel()
             process.endActivity(activity)
             try? JSONEncoder().encode(frames).write(to: directory.appendingPathComponent("glide-complete"), options: .atomic)
+        } else {
+            timer.schedule(deadline: due)
         }
     }
-    RunLoop.main.add(timer, forMode: .common)
+    timer.schedule(deadline: due)
+    timer.resume()
 }
 
 // 模拟以浮动面板实现的宿主菜单，与角色及气泡占用同一片屏幕区域。

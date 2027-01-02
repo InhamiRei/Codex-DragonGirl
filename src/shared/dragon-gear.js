@@ -85,7 +85,9 @@ export function dragonCosplay(id) {
 
 // 全套原画覆盖显示层，不把套装编号写进发型、服饰或画风，也不切换角色资源地址。
 export function dragonLook(settings = {}) {
-  const cosplay = dragonCosplay(settings.characterAsset ? 'off' : settings.dragonCosplayId);
+  // 插件角色尚未就绪时界面也会借用龙娘的底图。只在用户实际选中内置龙娘时显示整套装扮。
+  const selected = settings.characterId === 'dragon' && !settings.characterAsset;
+  const cosplay = dragonCosplay(selected ? settings.dragonCosplayId : 'off');
   const hairstyle = dragonHairstyle(settings.dragonHairstyleId);
   if (cosplay.artwork) return { hairstyle, outfit: cosplay, tone: null, artStyle: 'original' };
   return { hairstyle, outfit: dragonOutfit(settings.dragonOutfitId),

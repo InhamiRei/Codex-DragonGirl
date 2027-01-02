@@ -29,15 +29,27 @@ await fs.cp(path.dirname(electron), bundle, { recursive: true });
 await fs.rename(path.join(bundle, path.basename(electron)), path.join(bundle, 'DragonGirl.exe'));
 await copyReleasePayload(root, application, '.exe');
 await verifyReleasePayload(root, application, version, '.exe');
-await fs.writeFile(path.join(bundle, '使用说明.txt'), '\ufeff' + [
+// 安装版和便携版共用这份说明。使用 ASCII 文件名和带 BOM 的 UTF-8，旧记事本也能识别中文。
+await fs.writeFile(path.join(bundle, 'README.txt'), '\ufeff' + [
+  'GPT DragonGirl · Windows 10 / 11 x64 · English / 简体中文',
+  '',
+  'Extract the entire ZIP and open DragonGirl.exe. Keep the folder together. No Node.js or npm is required.',
+  'For a per-user installation, run the Setup.exe from the release page instead. Updates keep your companion and settings.',
+  'For account statistics, sign in to Codex on this computer. The built-in sounds work offline.',
+  'To change languages, open System Settings → Appearance → Interface language and save your settings.',
+  'The Windows build is unsigned. Download it from the project’s Releases page and check the SHA-256 digest.',
+  'Your data is stored in %APPDATA%\\Codex DragonGirl\\',
+  '',
   'GPT龙娘 · 作者 Hey、小怪兽',
-  '安装版请双击 Setup 安装器；使用便携 ZIP 时请完整解压，再双击 DragonGirl.exe。',
-  '支持 Windows 10 / 11 x64；无需安装 Node.js、npm 或开发工具。',
-  '账户统计需要本机已安装并登录 Codex；九段原声音效已内置，首次打开即可离线播放。',
+  '便携版请完整解压 ZIP，再双击 DragonGirl.exe。安装版请双击发布页的 Setup.exe。升级会保留角色和设置。',
+  '支持 Windows 10 / 11 x64。无需安装 Node.js、npm 或开发工具。',
+  '账户统计需要本机已安装并登录 Codex。九段原声音效已内置，首次打开即可离线播放。',
+  '如需切换语言，请在「系统设置 → 外观 → 界面语言」选择语言并保存设置。',
   '本版本未作商业代码签名。请从项目官方 Release 下载并核对 SHA-256。',
   '用户数据：%APPDATA%\\Codex DragonGirl\\',
   '点击管理窗口版本旁的更新按钮可切换到安装版，之后可在龙娘内重启更新。也可从发布页下载便携 ZIP。',
-  '项目：https://github.com/InhamiRei/Codex-DragonGirl',
+  '',
+  'https://github.com/InhamiRei/Codex-DragonGirl/releases',
   '',
 ].join('\r\n'));
 const zip = path.join(output, name + '.zip');

@@ -21,7 +21,7 @@ She shakes a cocktail shaker for commands, lifts a little gold magnifier for sea
 
 Click an action name in **System Settings → Actions** to preview it. Try **Ear bounce**, **One-fist bop** and **Tipsy swing** under **Actions → Tavern dances** in the context or tray menu. You can preview dances and sweat even with their automatic triggers off. Enable animation feedback, natural blinking and **Cycle actions** to include dances in the idle cycle. They never start automatically during work or while a request is waiting for you.
 
-This unofficial DragonGirl cosplay draws inspiration from [PUKEY GODDESS SHOT TRICK](https://store.steampowered.com/app/4150720/PUKEY_GODDESS_SHOT_TRICK/).
+This unofficial DragonGirl cosplay draws inspiration from [Drunken Goddess Reflux](https://store.steampowered.com/app/4150720/PUKEY_GODDESS_SHOT_TRICK/) (titled *PUKEY GODDESS SHOT TRICK* in Japan).
 
 ### Tasks and tools
 

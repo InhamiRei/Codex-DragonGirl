@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { normalizeSettings, SettingsStore } from '../../src/core/settings.js';
 import { supportsNativeDesktop } from '../../src/core/platform.js';
+import { dragonLook } from '../../src/shared/dragon-gear.js';
 import { languageFor, languageOptions } from '../../src/core/locales.js';
 import { Monitor } from '../../src/main/monitor.js';
 import { activityMode, enabledToolActions, shadeEnabled } from '../../src/shared/status-expressions.js';
@@ -24,6 +25,42 @@ const normal = normalizeSettings({ actionPreset:'custom', actionSearch:'typing',
   actionWaiting:'badge', actionSuccess:'random', statusSweat:false, statusSkill:false, statusStopped:false,
   idleActionBlinks:5, idleActionCycle:true, idleFaceBlinks:3, idleFaceRandom:true, statusCircles:true });
 const dressed = normalizeSettings({ ...normal,dragonCosplayId:FEMME });
+
+// 使用旧版能保存的选择和真实配置读写器，核对首次启动、保存、重启都不替用户决定套装。
+test('新装与旧角色默认不穿 Cosplay，已选角色、插件部件、独立图片及普通装扮均保留', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-upgrade-look-'));
+  t.after(() => fs.rm(directory, { recursive:true, force:true }));
+  const store = new SettingsStore(directory);
+  const first = await store.load();
+  assert.equal(first.characterId, 'dragon');
+  assert.equal(first.dragonCosplayId, 'off');
+  assert.equal(Object.hasOwn(first, 'femmeActions'), false);
+  const original = { ...normal, dragonHairstyleId:'ponytail', dragonOutfitId:'midnight-duffle',
+    whiteArtStyle:'wool', dragonEyeId:'custom', dragonEyeColor:'#579acf', mode:first.mode };
+  delete original.dragonCosplayId;
+  for (const selection of [
+    {characterId:'dragon'}, {characterId:'kanna',kannaOutfitId:'yukata'},
+    {characterId:'maro',maroOutfitId:'cardigan-redraw'}, {characterId:'kokkoro',kokkoroArtStyle:'pencil'},
+    {characterId:'official.miku',packGear:{'official.miku':{preset:'classic_series',style:'sakura'}}},
+    {characterId:'example.role',packGear:{'example.role':{hair:'short'}}},
+    {characterId:'dragon',characterAsset:'a'.repeat(32)+'.png'},
+  ]) {
+    const previous = { ...original, ...selection };
+    const expected = { ...previous, dragonCosplayId:'off' };
+    await fs.writeFile(store.file, JSON.stringify(previous));
+    assert.deepEqual(await store.load(), expected);
+    await store.save(store.value);
+    const next = await new SettingsStore(directory).load();
+    assert.deepEqual(next, expected);
+    assert.equal(activeActions(next), next);
+    assert.equal(dragonLook(next).outfit.id, original.dragonOutfitId);
+  }
+  // 插件还在加载时可能临时借用普通龙娘立绘。保留过去穿过的套装，但不能在其他角色下提前显示。
+  const pending = normalizeSettings({...original,characterId:'example.role',dragonCosplayId:FEMME});
+  assert.equal(pending.dragonCosplayId,FEMME);
+  assert.equal(dragonLook(pending).outfit.id,original.dragonOutfitId);
+  assert.equal(dragonLook({...pending,characterId:'dragon'}).outfit.id,FEMME);
+});
 
 // 即使没有开启工具采集，普通的工作状态和待办也足以避开自动舞步。
 test('舞步只在没有工作、待办和合掌时自动触发',()=>{

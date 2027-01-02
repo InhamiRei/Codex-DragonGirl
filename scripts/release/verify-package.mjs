@@ -27,6 +27,7 @@ const archiveChecks = [
   '深度签名校验',
   'DMG 完整性与只读挂载',
   'Applications 安装入口',
+  '磁盘映像中英文安装说明',
   '应用和两个原生组件包含 ARM64',
 ];
 
@@ -106,6 +107,11 @@ try {
   await fs.access(path.join(mount, 'Codex 龙娘.app/Contents/MacOS/CodexDragonGirl'));
   if ((await fs.readlink(path.join(mount, 'Applications'))) !== '/Applications')
     throw new Error('安装快捷入口错误');
+  // 从只读挂载点检查真实交付的说明，避免打包时遗漏语言入口或签名提示。
+  const guide = await fs.readFile(path.join(mount, 'README.txt'), 'utf8');
+  for (const text of ['Codex 龙娘.app', 'Applications', 'Interface language', '界面语言', 'not been notarized', '未经过 Apple 公证']) {
+    if (!guide.includes(text)) throw new Error('macOS 安装说明缺少 ' + text);
+  }
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', path.join(mount, 'Codex 龙娘.app')]);
   run('/usr/bin/hdiutil', ['detach', mount]);
   mounted = false;

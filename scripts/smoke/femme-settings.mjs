@@ -165,6 +165,15 @@ export async function verifyFemmeSettings(context,origin,model,output) {
         return [...rows].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.textContent.slice(0,18));
       },language);
       assert.deepEqual(overflow,[],locale+' '+width);
+      // 核对实际渲染的八个导航名称和侧栏标题，避免不同功能重名或韩语末字折到下一行。
+      const tabs = await page.locator('[data-settings-tab]').allTextContents();
+      assert.equal(tabs.length,8);
+      assert.equal(new Set(tabs.map(label=>label.trim())).size,tabs.length,locale);
+      const brand = await page.locator('.brand strong').evaluate(el => {
+        const line = parseFloat(getComputedStyle(el).lineHeight);
+        return {single:el.getBoundingClientRect().height <= line+1, fits:el.scrollWidth <= el.clientWidth+1};
+      });
+      assert.deepEqual(brand,{single:true,fits:true},locale+' '+width);
       assert.equal(await page.locator('#action-preset').inputValue(),FEMME);
       assert.equal(await page.locator('#action-preset option:checked').textContent(),messages['dragon-gear.femme-soule']);
       assert.equal(await page.locator('#femme-command').textContent(),messages['femme.command']);

@@ -109,10 +109,26 @@ await fs.rm(staging, { recursive: true, force: true });
 await fs.mkdir(staging, { recursive: true });
 run('/usr/bin/ditto', [bundle, path.join(staging, appName)]);
 await fs.symlink('/Applications', path.join(staging, 'Applications'));
-await fs.writeFile(
-  path.join(staging, '安装说明.txt'),
-  '将 Codex 龙娘.app 拖到 Applications，然后双击打开。\n首次运行会发现本机 Codex 与 Cockpit 实例，并建立本地用量索引。\n本包包含 Electron 与原生窗口桥，不需要 Node、npm 或源码。\n本机 ad-hoc 签名，未经过 Apple Developer ID 公证。系统如阻止首次打开，请在系统设置 → 隐私与安全性中允许此应用。\n数据目录：~/Library/Application Support/Codex DragonGirl/\n',
-);
+// 将两种语言的安装说明放在磁盘映像根目录，用户打开应用前即可阅读。
+await fs.writeFile(path.join(staging, 'README.txt'), [
+  'GPT DragonGirl · macOS 15+ · Apple silicon · English / 简体中文',
+  '',
+  'Drag Codex 龙娘.app to Applications, then open it from Applications.',
+  'When updating, quit DragonGirl first and replace the app. Your companion and settings are preserved.',
+  'On first launch, DragonGirl looks for local Codex and Cockpit instances and builds a local usage index.',
+  'No Node.js or npm is required. To switch languages, open System Settings → Appearance → Interface language and save.',
+  'This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 digest on the release page.',
+  'Your data is stored in ~/Library/Application Support/Codex DragonGirl/',
+  '',
+  '将 Codex 龙娘.app 拖到 Applications，然后从 Applications 打开。更新时请先退出龙娘，再替换应用。角色和设置会保留。',
+  '首次运行会发现本机 Codex 与 Cockpit 实例，并建立本地用量索引。无需安装 Node.js 或 npm。',
+  '如需切换语言，请在「系统设置 → 外观 → 界面语言」选择语言并保存设置。',
+  '本包采用 ad-hoc 签名，未经过 Apple 公证。请核对发布页的 SHA-256 摘要。',
+  '数据目录为 ~/Library/Application Support/Codex DragonGirl/',
+  '',
+  'https://github.com/InhamiRei/Codex-DragonGirl/releases',
+  '',
+].join('\n'));
 const dmg = path.join(output, `Codex-DragonGirl-${version}-macOS-arm64.dmg`);
 await fs.rm(dmg, { force: true });
 run('/usr/bin/hdiutil', [

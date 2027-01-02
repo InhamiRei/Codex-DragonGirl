@@ -350,22 +350,30 @@ try {
   // 强制 GC 会暂停渲染器。每段独立计量真实运行的 15 秒，回收和内存检查放在两段之间。
   let elapsed = 0, frames = 0, workMs = 0, busy = 0;
   report.runningMemory = [await memory()];
+  // 在同一时刻采集绘图和对照计时器的次数。避免把分段之间强制回收期间的计数算入对照。
+  const sampleTimers = () => page.evaluate(() => ({ ...window.snowAudit, ticks:window.referenceCount }));
+  let ticks = 0;
   for (let sample = 0; sample < 4; sample++) {
-    const baseline = await metrics(), work = await page.evaluate(() => ({ ...window.snowAudit }));
+    const baseline = await metrics(), work = await sampleTimers();
     await delay(15000);
-    const end = await metrics(), result = await page.evaluate(() => ({ ...window.snowAudit }));
+    const end = await metrics(), result = await sampleTimers();
     elapsed += end.Timestamp - baseline.Timestamp;
     frames += result.frames - work.frames;
+    ticks += result.ticks - work.ticks;
     workMs += result.workMs - work.workMs;
     busy += end.TaskDuration - baseline.TaskDuration;
     assert.equal(result.peakTimers, 1, '飘雪重复创建了计时器');
     report.runningMemory.push(await memory());
-    console.log('快速档负载采样', sample + 1, report.runningMemory.at(-1).heap);
+    console.log('快速档负载采样', sample + 1, JSON.stringify({
+      heap:report.runningMemory.at(-1).heap, seconds:end.Timestamp-baseline.Timestamp,
+      frames:result.frames-work.frames, reference:result.ticks-work.ticks, paintMs:result.workMs-work.workMs,
+    }));
   }
   const reference = await page.evaluate(() => {
     clearInterval(window.referenceTimer);
-    return { ticks: window.referenceCount, focused: document.hasFocus(), hidden: document.hidden };
+    return { focused: document.hasFocus(), hidden: document.hidden };
   });
+  reference.ticks = ticks;
   report.load = { seconds: elapsed, frames, meanFrameMs: workMs / frames, rendererBusyPercent: 100 * busy / elapsed, reference };
   assert.ok(frames > elapsed * 12, JSON.stringify(report.load));
   assert.ok(report.runningMemory.at(-1).heap - report.runningMemory[0].heap < 1024 * 1024, JSON.stringify(report.runningMemory));

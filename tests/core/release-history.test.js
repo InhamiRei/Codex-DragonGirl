@@ -29,6 +29,11 @@ test('语言目录自动列出已安装语言并覆盖离线发布历史', () =>
     for (const [locale, label] of titles) {
       useLanguage(languageFor(locale));
       assert.equal(t('changelog.title'), label);
+      // 区分角色动作与自动续接入口。早期更新说明中的路径也要能在同一语言的设置中找到。
+      const tabs = ['ui.appearance', 'actions.tab', 'ui.sound', 'ui.bubble', 'resume.tab', 'ui.statistics', 'ui.instance', 'ui.data'];
+      const tabNames = tabs.map(key => t(key).trim());
+      assert.equal(new Set(tabNames).size, tabs.length, locale + ' 设置标签重复 ' + tabNames.join(' / '));
+      assert.ok(releaseTranslation('1.11.0').some(line => line.includes(t('resume.tab'))), locale);
       // 离线更新说明必须用该语言的真实入口名，便于用户按说明穿上、预览和恢复装扮。
       const cosplay = languageFor(locale).catalog.releases['1.11.3'];
       assert.deepEqual(releaseTranslation('1.11.3'), cosplay);

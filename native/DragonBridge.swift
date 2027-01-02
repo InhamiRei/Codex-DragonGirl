@@ -33,9 +33,46 @@ let quartzOnly = CommandLine.arguments.contains("--once") && CommandLine.argumen
 // 移动期间约每帧读取一次宿主位置，静止时约每 120 毫秒检查窗口和遮挡状态。
 let trackingInterval: TimeInterval = 0.016
 let idleInterval: TimeInterval = 0.12
+let trackingTail: TimeInterval = 0.2
 var lastSnapshotAt: TimeInterval = -.infinity
 var lastHostMoveAt: TimeInterval = -.infinity
 var lastHostFrames: [Int: CGRect] = [:]
+private var motionTimer: DispatchSourceTimer?
+private var lastPermissionCheck: TimeInterval = -.infinity
+private var displayedPermission = false
+
+// 仅用于设置页的权限提示，按静止时的频率刷新。拖动时不为每个坐标重复查询系统，
+// 不参与任何访问授权判断。单次启动和首次快照仍直接读取当前状态。
+private func screenPermissionForDisplay(_ now: TimeInterval) -> Bool {
+    if now - lastPermissionCheck >= idleInterval {
+        displayedPermission = CGPreflightScreenCaptureAccess()
+        lastPermissionCheck = now
+    }
+    return displayedPermission
+}
+
+// 普通 RunLoop 定时器在系统忙碌时会合并唤醒。只在已知宿主移动后短暂改用严格定时器，
+// 窗口枚举仍在同一主队列串行执行，任何时刻最多只有一个来源轮询，绝不插值伪造位置。
+private func startMotionSampling() {
+    guard motionTimer == nil else { return }
+    let process = ProcessInfo.processInfo
+    let activity = process.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                                         reason: "同步桌宠与宿主窗口的位置")
+    let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+    timer.setEventHandler {
+        // 退出高频阶段只由当前定时器负责，避免宿主消失、最小化后仍占用调度资源。
+        guard !lastHostFrames.isEmpty && process.systemUptime - lastHostMoveAt < trackingTail else {
+            motionTimer?.cancel()
+            motionTimer = nil
+            return
+        }
+        emitSnapshot()
+    }
+    timer.setCancelHandler { process.endActivity(activity) }
+    timer.schedule(deadline: .now() + trackingInterval, repeating: trackingInterval)
+    motionTimer = timer
+    timer.resume()
+}
 
 // 只读取窗口级类型和模态标记，不读取标题、正文或控件值，也不主动请求辅助功能权限。
 func windowAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -228,6 +265,10 @@ func emitSnapshot() {
         return process
     }
     if hostFrames != lastHostFrames {
+        // 首次枚举、打开或关闭窗口本身不算拖动，一次性诊断也不请求持续调度。
+        if hostFrames.contains(where: { id, rect in lastHostFrames[id].map { $0 != rect } ?? false }) {
+            startMotionSampling()
+        }
         lastHostFrames = hostFrames
         lastHostMoveAt = now
     }
@@ -236,7 +277,7 @@ func emitSnapshot() {
         return window[kCGWindowNumber as String] as? Int
     }
     // 未被普通窗口遮挡的宿主可使用浮动层保持连续显示，窗口几何同时排除其他显示器的无关窗口。
-    let snapshot: [String: Any] = ["processes": processes, "windowOrder": windowOrder, "normalWindows": normal.geometry, "screenPermission": CGPreflightScreenCaptureAccess()]
+    let snapshot: [String: Any] = ["processes": processes, "windowOrder": windowOrder, "normalWindows": normal.geometry, "screenPermission": screenPermissionForDisplay(now)]
     guard let data = try? JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys]), let output = String(data: data, encoding: .utf8), output != lastOutput else { return }
     lastOutput = output
     FileHandle.standardOutput.write(data + Data([10]))
@@ -255,8 +296,11 @@ if CommandLine.arguments.contains("--permission") {
     _ = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { _ in emitSnapshot() }
     // 左键按下时立即进入高频采样，松手后短暂保持，以跟上窗口的最后一次移动。
     let timer = Timer(timeInterval: trackingInterval, repeats: true) { _ in
+        // 活动计时器独占采样，结束后自动回到空闲检查和按键检测。
+        guard motionTimer == nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let tracking = !lastHostFrames.isEmpty && (now - lastHostMoveAt < 0.2 || (NSEvent.pressedMouseButtons & 1) != 0)
+        let moving = !lastHostFrames.isEmpty && now - lastHostMoveAt < trackingTail
+        let tracking = moving || (!lastHostFrames.isEmpty && (NSEvent.pressedMouseButtons & 1) != 0)
         if tracking || now - lastSnapshotAt >= idleInterval { emitSnapshot() }
     }
     RunLoop.main.add(timer, forMode: .common)

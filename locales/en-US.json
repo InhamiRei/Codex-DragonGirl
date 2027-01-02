@@ -1410,6 +1410,7 @@
       "Choose Companion Setup → Cosplay → Femme Soule for pink hair, curled horns, spiral eyes and a black bow.",
       "Her action type locks to this look. Tap her while she mixes a drink, reads the menu or raises a glass and she tilts her head without putting anything down.",
       "Each look remembers its own action switches and idle cycles. Preview moves in System Settings → Actions or play one of three dances from Actions → Tavern dances in the right-click or tray menu.",
+      "On macOS, DragonGirl follows more smoothly when you drag a Codex window. Position checks slow down again when you stop.",
       "Updating keeps your current look. Switching looks preserves size, gaze tracking and blinking. Choose Restore look to bring back your previous outfit and actions."
     ],
     "1.11.2": [

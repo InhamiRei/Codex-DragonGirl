@@ -769,10 +769,14 @@ try {
     // 保持原来的 72 步和 44 个实测落点门槛，另验宿主轨迹和角色的尺寸、纵坐标、最终位置。
     assert.equal(frames.length, 72);
     frames.forEach(([, x], i) => assert.equal(x, Math.abs(i + 1 - 36) * 2 - 72));
+    // 检查测试宿主没有在卡顿后压缩步距。实际位置依然只从原生窗口读取，不用夹具代算。
+    const gaps = frames.slice(1).map(([, , start], i) => start - frames[i][2]);
+    assert.ok(gaps.every(gap => gap >= 1000 / 60 - .001), '测试窗口在同一帧补发了多个位置');
+    console.log('宿主最短步距（毫秒）', Math.min(...gaps));
     assert.ok(actual.every(([, , y, w, h]) => y === 0 && w === 0 && h === 0), '水平移动时角色纵坐标或大小发生变化');
     assert.equal(actual.at(-1)?.[1], 0, '角色实际窗口没有回到原位');
   }
-  // macOS 宿主在约 1.2 秒内移动 72 次，40ms 轮询无法达到这个下限。
+  // macOS 宿主按 60Hz 请求 72 次移动，只统计实际到达的连续不同坐标。
   assert.ok(positions >= (isMac ? 44 : 14), `连续移动只更新了 ${positions} 个位置，角色跟随滞后`);
   if (originalOffsets) await application.evaluate((_, offsets) => {
     const { monitor, dashboard } = globalThis.__dragonGirlApp;

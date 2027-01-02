@@ -53,6 +53,14 @@ try {
   if (options.length && (options.length !== 2 || options[0] !== '--group')) throw Error('用法：verify:windows [--group 分组]');
   const group = options[1];
   const cases = windowsCases(group);
+  // 安装验收组直接核对解压后的说明及其编码，其他分组沿用同一个归档摘要。
+  if (!group || group === 'install') {
+    const guide = await fs.readFile(path.join(path.dirname(executable), 'README.txt'), 'utf8');
+    if (!guide.startsWith('\ufeff')) throw new Error('Windows 双语说明缺少 UTF-8 标记');
+    for (const text of ['DragonGirl.exe', 'Setup.exe', 'Interface language', '界面语言', '%APPDATA%', 'SHA-256']) {
+      if (!guide.includes(text)) throw new Error('Windows 使用说明缺少 ' + text);
+    }
+  }
   const inputs = group ? windowsInputs(manifest) : undefined;
   const logs = path.join(root, '.artifacts/windows-audit');
   await fs.mkdir(logs, { recursive: true });

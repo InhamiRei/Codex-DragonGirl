@@ -11,7 +11,8 @@
     height: 40px;
     flex-basis: 40px;
   }
-  :lang(en) .brand strong {
+  :lang(en) .brand strong,
+  :lang(ko) .brand strong {
     font-size: 14px;
   }
   .main-nav button {
