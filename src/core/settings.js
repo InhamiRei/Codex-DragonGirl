@@ -1,6 +1,7 @@
 import { BASIC_DEFAULTS, STATUS_DEFAULTS, IDLE_FREQUENCIES, DEFAULT_IDLE_BLINKS } from '../shared/status-expressions.js';
 import { normalizeLocale } from './locales.js';
 import { actionSettings } from '../shared/work-actions.js';
+import { femmePreferences, isFemme } from '../shared/femme-actions.js';
 import { RESUME_DEFAULTS, normalizeResume } from '../shared/auto-resume.js';
 import { normalizeTimeZone, resolveTimeZone, SYSTEM_TIMEZONE } from '../shared/time.js';
 import { DEFAULT_BUBBLE_TEMPLATE, SYSTEM_LOCALE } from '../shared/i18n.js';
@@ -9,7 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { characterById } from '../shared/characters.js';
 import { isPackId, normalizePackGear } from '../shared/character-packs.js';
-import { DEFAULT_DRAGON_EYE_COLOR, dragonHairstyle, dragonOutfit, parseDragonEyeColor } from '../shared/dragon-gear.js';
+import { DEFAULT_DRAGON_EYE_COLOR, dragonCosplay, dragonHairstyle, dragonOutfit, parseDragonEyeColor } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { ART_STYLE_KEYS, normalizeArtStyle } from '../shared/art-styles.js';
 import { maroOutfit } from '../shared/maro-outfits.js';
@@ -93,6 +94,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maroOutfitId: maroOutfit().id,
   dragonHairstyleId: dragonHairstyle().id,
   dragonOutfitId: dragonOutfit().id,
+  dragonCosplayId: dragonCosplay().id,
   // 初次选择每个角色时都显示原版，不继承其它角色的偏好。
   ...Object.fromEntries(Object.values(ART_STYLE_KEYS).map((key) => [key, 'original'])),
   dragonEyeId: 'purple',
@@ -229,6 +231,10 @@ export function normalizeSettings(value = {}, { nativeDesktop = true, startupSup
   // 两个部件独立校验，旧版用户保留已选发型并穿原版白衣。
   d.dragonHairstyleId = dragonHairstyle(v.dragonHairstyleId).id;
   d.dragonOutfitId = dragonOutfit(v.dragonOutfitId).id;
+  d.dragonCosplayId = dragonCosplay(v.dragonCosplayId).id;
+  // 已穿套装的旧版用户在此完成迁移。脱下后仍保留独立偏好，首次穿衣前不提前固定默认值。
+  if (isFemme(d) || Object.keys(dictionary(v.femmeActions)).length)
+    d.femmeActions = femmePreferences(d, dictionary(v.femmeActions));
   for (const key of Object.values(ART_STYLE_KEYS)) d[key] = normalizeArtStyle(v[key]);
   const legacyEyeColor = LEGACY_DRAGON_EYE_COLORS.get(v.dragonEyeId);
   const eyeColor = legacyEyeColor ?? parseDragonEyeColor(v.dragonEyeColor);

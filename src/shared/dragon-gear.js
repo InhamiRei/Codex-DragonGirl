@@ -1,7 +1,8 @@
 import { localizedFields } from './i18n.js';
-import { artStyleSlot } from './art-styles.js';
+import { artStyleFor, artStyleSlot } from './art-styles.js';
 export const DEFAULT_DRAGON_EYE_COLOR = '#a78ade';
 const DRAGON_GEAR_DIR = 'assets/characters/dragon-gear/';
+const COSPLAY_DIR = DRAGON_GEAR_DIR + 'cosplay/';
 const OUTFIT_DIR = DRAGON_GEAR_DIR + 'outfits/';
 const EYE_ICON = DRAGON_GEAR_DIR + 'eye-purple.webp';
 const DRAGON_PORTRAIT = 'assets/characters/codex-dragon-girl';
@@ -64,6 +65,33 @@ export const DRAGON_OUTFITS = Object.freeze([
   ...seasonalOutfits,
 ].map((outfit) => Object.freeze(localizedFields(outfit, 'name'))));
 
+// 整套造型独立于日常部件。退出后直接使用之前的发型、衣服、画风及瞳色。
+export const DRAGON_COSPLAYS = Object.freeze([
+  { id: 'off', name: 'dragon-gear.restore', icon: COSPLAY_DIR + 'restore.webp' },
+  {
+    id: 'femme-soule', name: 'dragon-gear.femme-soule', icon: COSPLAY_DIR + 'femme-soule-icon.webp',
+    artwork: COSPLAY_DIR + 'femme-soule.webp',
+    parts: Object.freeze({
+      horns: COSPLAY_DIR + 'horns.webp', eyes: COSPLAY_DIR + 'eyes.webp',
+      hair: COSPLAY_DIR + 'hair.webp', clothes: COSPLAY_DIR + 'clothes.webp',
+    }),
+  },
+].map((choice) => Object.freeze(localizedFields(choice, 'name'))));
+
+// 只允许选择内置套装，旧设置或未知编号一律沿用普通穿搭。
+export function dragonCosplay(id) {
+  return DRAGON_COSPLAYS.find((look) => look.id === id) ?? DRAGON_COSPLAYS[0];
+}
+
+// 全套原画覆盖显示层，不把套装编号写进发型、服饰或画风，也不切换角色资源地址。
+export function dragonLook(settings = {}) {
+  const cosplay = dragonCosplay(settings.characterAsset ? 'off' : settings.dragonCosplayId);
+  const hairstyle = dragonHairstyle(settings.dragonHairstyleId);
+  if (cosplay.artwork) return { hairstyle, outfit: cosplay, tone: null, artStyle: 'original' };
+  return { hairstyle, outfit: dragonOutfit(settings.dragonOutfitId),
+    tone: dragonEyeTone(settings), artStyle: artStyleFor(settings, 'dragon') };
+}
+
 // 按左列到右列的顺序列出装备，画风入口固定用调色盘，选项用同一发型展示不同画风。
 export const DRAGON_GEAR = Object.freeze([
   { id: 'horns', label: 'companion-config.horns', choices: [
@@ -75,6 +103,8 @@ export const DRAGON_GEAR = Object.freeze([
     { id: 'custom', name: 'dragon-gear.custom-eye-color', icon: EYE_ICON },
   ] },
   { id: 'hair', label: 'companion-config.hairstyle', setting: 'dragonHairstyleId', choices: DRAGON_HAIRSTYLES },
+  { id: 'cosplay', label: 'companion-config.cosplay', setting: 'dragonCosplayId',
+    icon: COSPLAY_DIR + 'mask.webp', choices: DRAGON_COSPLAYS },
   { id: 'clothes', label: 'companion-config.outfit', setting: 'dragonOutfitId', choices: DRAGON_OUTFITS },
 ].map((slot) => Object.isFrozen(slot) ? slot : Object.freeze(localizedFields({
   ...slot,

@@ -20,6 +20,9 @@ export async function preferencesCommand(dashboard, command, value) {
           maroOutfitId: current.maroOutfitId,
           dragonHairstyleId: current.dragonHairstyleId,
           dragonOutfitId: current.dragonOutfitId,
+          dragonCosplayId: current.dragonCosplayId,
+          // 旧表单可能在首次穿上之前已打开，不允许缺失的字段抹掉刚初始化的第二套偏好。
+          femmeActions: settings.femmeActions ?? current.femmeActions,
           ...Object.fromEntries(Object.values(ART_STYLE_KEYS).map(key => [key, current[key]])),
           dragonEyeId: current.dragonEyeId,
           dragonEyeColor: current.dragonEyeColor,

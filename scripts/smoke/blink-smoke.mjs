@@ -36,9 +36,8 @@ async function appearance(settings) {
 // 合成原画与眼区后统计紫色虹膜、睫毛，闭合必须真实遮住虹膜并留下可见的眼睑线。
 async function metrics(preview = true) {
   return page.evaluate(({ artwork, preview }) => {
-    const layers = preview ? window.__blinkPreview.patches.map((patch) => patch.canvas)
-      : [...document.querySelectorAll('.eye-layer')];
-    return layers.map((layer, index) => {
+    // 同一对判定标准供预览和自然眨眼使用，不读取或修改动画的内部闭合进度。
+    function measure(layer, index) {
       const eye = artwork.eyes[index], canvas = document.createElement('canvas');
       canvas.width = layer.width; canvas.height = layer.height;
       const context = canvas.getContext('2d', { willReadFrequently: true });
@@ -57,6 +56,32 @@ async function metrics(preview = true) {
         if (r < 45 && g < 45 && b < 100) dark += 1;
       }
       return { purple, dark, hidden: layer.hidden };
+    }
+    if (preview) return window.__blinkPreview.patches.map((patch, index) => measure(patch.canvas, index));
+    // 完全闭眼只停留 25 毫秒。逐帧在渲染页同时读两眼，避免进程通信与定时器错过峰值。
+    return new Promise((resolve, reject) => {
+      let frame, count = 0, best = Infinity;
+      const timeout = setTimeout(() => {
+        cancelAnimationFrame(frame);
+        const reason = count ? '自动眨眼没有真正闭合' : '鼠标静止时没有自动眨眼';
+        reject(new Error(`${reason}，双眼可见帧 ${count}，同帧两眼紫色像素较大值的最小记录 ${best}`));
+      }, 12000);
+      // 两层都出现且同一帧两只眼睛均达标才算闭合，空眼区不算通过。
+      function sample() {
+        const layers = [...document.querySelectorAll('.eye-layer')];
+        if (layers.length === 2 && layers.every(layer => !layer.hidden && layer.width && layer.height)) {
+          const values = layers.map(measure);
+          count++;
+          best = Math.min(best, Math.max(...values.map(eye => eye.purple)));
+          if (values.every(eye => !eye.hidden && eye.purple < 70)) {
+            clearTimeout(timeout);
+            resolve(values);
+            return;
+          }
+        }
+        frame = requestAnimationFrame(sample);
+      }
+      sample();
     });
   }, { artwork: EYE_ARTWORK, preview });
 }
@@ -148,11 +173,10 @@ try {
   await appearance({ blinkEnabled: true, motion: false });
   await until(() => page.locator('.eye-layer').count().then((count) => count === 2), '自动眨眼没有创建眼区');
   await until(() => page.locator('.eye-layer:not([hidden])').count().then((count) => count === 0), '等待眨眼时没有保持睁眼原画');
-  await until(() => page.locator('.eye-layer:not([hidden])').count().then((count) => count === 2), '鼠标静止时没有自动眨眼');
-  const natural = await until(async () => {
-    const values = await metrics(false);
-    return values.every((eye) => !eye.hidden && eye.purple < 70) ? values : false;
-  }, '自动眨眼没有真正闭合');
+  const natural = await metrics(false);
+  assert.equal(natural.length, 2);
+  assert.ok(natural.every(eye => !eye.hidden && eye.purple < 70));
+  console.log('60% 自然眨眼同帧闭合的两眼像素', natural);
   await until(() => page.locator('.eye-layer:not([hidden])').count().then((count) => count === 0), '自动眨眼后没有重新睁开');
   const matrix = await page.evaluate(() => getComputedStyle(document.getElementById('character')).transform);
   assert.equal(matrix, 'matrix(1, 0, 0, 1, 0, 0)', '单独眨眼改变了身体姿态');

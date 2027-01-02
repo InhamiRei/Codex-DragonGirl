@@ -730,7 +730,7 @@ async function verifyApiUsageSources() {
     return !!instance && dashboard.bubbleFor({ instanceId: instance.id }).usage?.relay?.rows.some(({ value }) => value.includes('12.25'));
   }), '气泡未显示中转站余额');
   // 在隔离会话写入真实日志，验证余额结算的等待、完成气泡更新、点击用量和自定义模板。
-  await application.evaluate(async () => {
+  const timestamp = await application.evaluate(async () => {
     const { dashboard, monitor, companion } = globalThis.__dragonGirlApp;
     const relay = globalThis.__apiUsageFixture;
     const instance = dashboard.latest.instances.find(({ apiUsage }) => apiUsage?.type === 'sub2api');
@@ -740,19 +740,32 @@ async function verifyApiUsageSources() {
     companion.show();
     relay.balance = 10.75;
     relay.hold = true;
+    // 采集器只接受已发生的轮次。用执行校验的 Electron 时钟取样，避免跨进程时钟精度差将模拟事件判成未来。
+    return new Date().toISOString();
   });
   const receipt = path.join(homes[0], 'sessions', 'relay-estimate.jsonl');
-  const timestamp = new Date().toISOString();
-  await fs.writeFile(receipt, [
+  // 一次交付完整的四行记录，文件监听和主动核对都不能先读到半个模拟轮次。
+  await fs.writeFile(receipt + '.tmp', [
     ['session_meta', { id: 'relay-estimate' }],
     ['event_msg', { type: 'task_started', turn_id: 'turn' }],
     ['token_usage_record', { thread_id: 'relay-estimate', turn_id: 'turn', response_id: 'fixture-estimate',
       usage: { input_tokens: 300, output_tokens: 200, cached_input_tokens: 100 } }],
     ['event_msg', { type: 'task_complete', turn_id: 'turn' }],
   ].map(([type, payload]) => JSON.stringify({ type, payload, timestamp })).join('\n') + '\n');
+  await fs.rename(receipt + '.tmp',receipt);
   await application.evaluate(() => globalThis.__dragonGirlApp.monitor.reconcileTaskLogs());
   const bubble = application.windows().find((window) => window.url().endsWith('/bubble.html'));
-  await bubble.locator('.relay-metrics').filter({ hasText: /本轮估算.*正在查询/s }).waitFor();
+  try {
+    await bubble.locator('.relay-metrics').filter({ hasText: /本轮估算.*正在查询/s }).waitFor();
+  } catch (error) {
+    // 保留原始超时和断言，仅报告测试任务是否到达和查询是否发出，不记录账号、目录或查询凭据。
+    console.error('隔离结算状态',await application.evaluate(() => {
+      const { monitor,companion } = globalThis.__dragonGirlApp;
+      return { worker:!!monitor.taskWorker, seen:monitor.seenTaskTurns.size,
+        waiting:!!globalThis.__apiUsageFixture.release, visible:companion.bubbleVisible, kind:companion.bubbleKind };
+    }));
+    throw error;
+  }
   assert.match(await bubble.locator('.completion-details').textContent(), /输入300.*输出200/s);
   const showId = await bubble.evaluate(async () => (await window.dragonGirl.bootstrap()).showId);
   await until(() => application.evaluate(() => !!globalThis.__apiUsageFixture.release), '主任务结束未触发中转站自动查询');

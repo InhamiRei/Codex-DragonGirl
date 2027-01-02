@@ -15,6 +15,7 @@ import { CHARACTERS, characterByAsset, characterById, isDragonAsset } from '../s
 import { packOutfit } from '../shared/character-packs.js';
 import { dragonHairstyle } from '../shared/dragon-gear.js';
 import { isWorkAction } from '../shared/work-actions.js';
+import { FEMME, FEMME_MANUAL, isFemme } from '../shared/femme-actions.js';
 import { DRAGON_ACTIONS, isDragonFace } from '../shared/expression.js';
 
 const SHORTCUT = 'CommandOrControl+Shift+Alt+D';
@@ -355,16 +356,25 @@ export class Companion extends CompanionBase {
   showExpression(name, { preview = false } = {}) {
     const window = this.windows.get('character');
     const characterId = characterByAsset(this.appearance.asset)?.id;
+    const exclusive = characterId === 'dragon' && !this.appearance.pack && isFemme(this.appearance.settings);
     // 新的五官贴图只适用于龙娘原画，仍由右键和托盘使用同一预览通道。
     const supported = ['happy', 'sad'].includes(name)
+      || (exclusive && preview && FEMME_MANUAL.includes(name))
       || this.appearance.pack?.portrait.motions?.some(motion => 'pack.' + motion.id === name)
       || (name === 'hair' && characterId === 'maro')
       || (characterId === 'dragon' && !this.appearance.pack && (DRAGON_ACTIONS.some(([, id]) => id === name) || name === 'stopped' || isDragonFace(name)
         || (isWorkAction(name) && (preview || name === 'celebrate'))));
-    if (!supported || this.stopping || this.gesture.active || this.appearance.settings?.expressionsEnabled === false
+    // 按下时结果仍应被接收，只有真正的拖动会阻止新的手动请求。
+    if (!supported || this.stopping || (this.gesture.active && (!exclusive || preview)) || this.appearance.settings?.expressionsEnabled === false
       || !this.ready.has('character') || !window || window.isDestroyed() || !window.isVisible()) return;
     // 先同步当前可见性，再发出表情；正常桌面点击不能因渲染层残留的隐藏状态而被丢弃。
     this.sendCharacterLayout();
+    // 传递当次装扮，换装后迟到的专属手势不能落到另一张脸上。
+    if (exclusive) {
+      const source = preview ? 'preview' : ['celebrate','sad','stopped'].includes(name) ? 'task' : 'dialogue';
+      window.webContents.send('dg:expression', { name, source, outfit: FEMME });
+      return;
+    }
     // 动作菜单的请求统一带预览来源，供渲染器选择手动播放姿态。
     window.webContents.send('dg:expression', preview || name === 'hair' || name === 'celebrate'
       ? { name, source: preview ? 'preview' : name === 'celebrate' ? 'task' : 'idle' } : name);

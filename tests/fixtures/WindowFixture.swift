@@ -96,13 +96,23 @@ func glideHost() {
     let origin = window.frame.origin
     let steps = 72
     var step = 0
+    // 夹具由文件指令驱动，没有真实按键让后台窗口保持交互优先级。仅在这段位移中避免定时器被合并。
+    let process = ProcessInfo.processInfo
+    let activity = process.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                                         reason: "采集连续窗口跟随的真实落点")
+    let started = process.systemUptime
+    var frames = [[Double]]()
+    frames.reserveCapacity(steps)
     let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { timer in
         step += 1
         let distance = CGFloat(min(step, steps - step) * 2)
         window.setFrameOrigin(NSPoint(x: origin.x - distance, y: origin.y))
+        // 只读夹具自己的实际横向位移和单调时钟，在最后一次移动后统一写盘。
+        frames.append([(process.systemUptime - started) * 1000, Double(window.frame.origin.x - origin.x)])
         if step == steps {
             timer.invalidate()
-            try? Data().write(to: directory.appendingPathComponent("glide-complete"), options: .atomic)
+            process.endActivity(activity)
+            try? JSONEncoder().encode(frames).write(to: directory.appendingPathComponent("glide-complete"), options: .atomic)
         }
     }
     RunLoop.main.add(timer, forMode: .common)

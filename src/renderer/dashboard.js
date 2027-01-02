@@ -481,6 +481,13 @@ function updateSelect(selector, values, first) {
 // 外部切换仅更新仍与原保存值一致的角色字段，保留用户显式编辑的草稿。
 function syncCharacterDraft(previous, current) {
   if (!draft || replaceSettings || !previous || !current) return;
+  // 衣装在陪伴配置即时保存，动作页不能等到下一次重新填表才切换。
+  const costume = draft.dragonCosplayId !== current.dragonCosplayId;
+  if (costume) {
+    draft.dragonCosplayId = current.dragonCosplayId;
+    if (current.femmeActions) draft.femmeActions ??= structuredClone(current.femmeActions);
+    syncStatusSettings();
+  }
   if (previous.characterId === current.characterId && previous.characterAsset === current.characterAsset) return;
   const field = $('#character-id');
   if (field.value !== previous.characterId || draft.characterAsset !== previous.characterAsset) return;
@@ -742,6 +749,7 @@ function fillSettings(settings) {
   autoResume.sync(true);
   form.elements.selectedHome.value = draft.selectedHome;
   syncSnowControls(form);
+  syncStatusSettings.drafts.reset();
   syncStatusSettings();
   form.elements.scale.value = appearance?.scale || 1;
   // 以控件填入的值为草稿基线，保存别的设置时不会把旧的桌宠外观写回。
@@ -782,7 +790,7 @@ function readDraft() {
       draft[key] = DEFAULT_BUBBLE_TEMPLATE;
     else draft[key] = field.value;
   }
-  return draft;
+  return syncStatusSettings.drafts.store(draft);
 }
 // 别名和显示隐藏仅属于龙娘，不改变 Cockpit 的实例注册表。
 async function addHome() {
@@ -883,7 +891,10 @@ async function start() {
   autoResume = bindAutoResume(() => state);
   syncStatusSettings = bindStatusSettings($('#settings-form'), () => ({
     ...(replaceSettings && draft ? draft : state.settings),
+    characterId: $('#character-id')?.value || state.settings.characterId,
     characterAsset: draft?.characterAsset ?? state.settings.characterAsset,
+    dragonCosplayId: draft?.dragonCosplayId ?? state.settings.dragonCosplayId,
+    femmeActions: draft?.femmeActions ?? state.settings.femmeActions,
   }));
   // 跟随系统使用界面译文，其余选项保留各自的本地语言名。
   const systemOption = new Option('', SYSTEM_LOCALE);
@@ -960,6 +971,7 @@ async function start() {
       const settings = command
         ? await call(command, selection.itemId)
         : await call('dragon-equipment', { ...selection, characterId });
+      syncCharacterDraft(state.settings, settings);
       state.settings = settings;
       return settings;
     },

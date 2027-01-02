@@ -4,6 +4,7 @@ import { CHARACTERS, characterByAsset } from '../../shared/characters.js';
 import { WORK_ACTIONS, isWorkAction } from '../../shared/work-actions.js';
 import { DRAGON_ACTIONS, DRAGON_FACE_EXPRESSIONS } from '../../shared/expression.js';
 import { pluginText } from '../../shared/plugins.js';
+import { FEMME_DANCES, FEMME_FACES, FEMME_IDLE, FEMME_TASKS, FEMME_RESULTS, isFemme } from '../../shared/femme-actions.js';
 // 动作菜单根据角色已有的表情与动作素材提供预览。
 const TASK_ACTIONS = [['companion.complete', 'happy'], ['companion.failure', 'sad']];
 // 同一菜单收纳手持道具与工作手势，不把手势加入待机循环。
@@ -64,6 +65,23 @@ export function withMenus(Base) {
     buildMenu() {
       const characterId = characterByAsset(this.appearance.asset)?.id;
       const portrait = this.appearance.pack?.portrait;
+      const wearing = characterId === 'dragon' && !this.appearance.pack && isFemme(this.appearance.settings);
+      // 与托盘共用中文目录和各语言的菜单项。日常、任务及结果分组以免菜单高出小屏幕。
+      const manual = name => ({
+        label: t('femme.' + name),
+        click: () => {
+          if (!isFemme(this.appearance.settings)) return;
+          this.show();
+          if (this.bubbleKind === 'prayer' || this.prayerWave) this.hideBubble();
+          this.showExpression(name, { preview:true });
+        },
+      });
+      const exclusive = wearing ? [
+        ...FEMME_IDLE.filter(name => !FEMME_DANCES.includes(name)).map(manual), manual('prayer'),
+        {label:t('femme.dances'),submenu:FEMME_DANCES.map(manual)}, {type:'separator'},
+        {label:t('status.rhythm'),submenu:[...FEMME_TASKS,'idea'].map(manual)},
+        ...FEMME_RESULTS.map(manual),
+      ] : [];
       const actions = portrait ? [
         ...TASK_ACTIONS.filter(([, name]) => portrait[name]),
         ...(portrait.motions ?? []).map(action => [pluginText(action.name), 'pack.' + action.id]),
@@ -80,7 +98,7 @@ export function withMenus(Base) {
         ...(this.delegate?.selectCharacter ? [{ label: t('companion.switch-companion'), submenu: this.characterMenuItems() }] : []),
         // 未提供的插件动作不进入右键或托盘菜单。
         ...(portrait ? [] : [{
-          label: t('companion.prayer-coding'),
+          label: t(wearing ? 'femme.coding' : 'companion.prayer-coding'),
           enabled: characterId === 'dragon',
           click: () => this.prayForCode(),
         }]),
@@ -93,7 +111,7 @@ export function withMenus(Base) {
         ...(portrait && !actions.length ? [] : [{
           label: t(!portrait && characterId === 'dragon' ? 'companion.expressions' : 'companion.actions'),
           enabled: actions.length > 0 && this.appearance.settings?.expressionsEnabled !== false,
-          submenu: actions.map(([label, name]) => ({
+          submenu: wearing ? ['tap',...FEMME_FACES].map(manual) : actions.map(([label, name]) => ({
             label: name.startsWith('pack.') ? label : t(label),
             enabled: this.appearance.settings?.motion !== false
               || (name !== 'hair' && !isWorkAction(name) && !name.startsWith('pack.')),
@@ -107,7 +125,7 @@ export function withMenus(Base) {
         ...(!portrait && characterId === 'dragon' && !this.appearance.pack ? [{
           label: t('companion.actions'),
           enabled: this.appearance.settings?.expressionsEnabled !== false,
-          submenu: DRAGON_MENU.map(([key,name]) => ({
+          submenu: wearing ? exclusive : DRAGON_MENU.map(([key,name]) => ({
             enabled: !isWorkAction(name) || this.appearance.settings?.motion !== false,
             label:t(key),
             click: () => {
@@ -153,7 +171,8 @@ export function withMenus(Base) {
       if (this.stopping || !this.tray || this.tray.isDestroyed()) return;
       // 捋头发、工作状态动作和插件动作随动画反馈开关同步启用。
       const key = JSON.stringify([locale, this.delegate?.characters?.().map(role => [role.id, role.name]), this.appearance.pack?.portrait, this.delegate?.pluginMenuKey?.(), this.instanceName, !!this.delegate, this.visible, this.state.scale,
-        this.shortcutRegistered, this.appearance.asset, this.appearance.settings?.expressionsEnabled, this.appearance.settings?.motion]);
+        this.shortcutRegistered, this.appearance.asset, isFemme(this.appearance.settings),
+        this.appearance.settings?.expressionsEnabled, this.appearance.settings?.motion]);
       if (key === this.menuKey) return;
       this.tray.setContextMenu(this.buildMenu());
       this.menuKey = key;

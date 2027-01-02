@@ -196,19 +196,37 @@ try {
     delete window.__maroEyePreview;
   });
   await appearance({ eyeTracking: false, blinkEnabled: true });
+  // 只在两眼同时绘制时读像素，避免待机期间每 12ms 合成两张原画，挤占短暂的闭眼帧。
   const natural = await page.evaluate(() => new Promise((resolve) => {
     const baseline = window.__maroMetrics().map((eye) => eye.blue);
-    let minimum = [...baseline], reopened = false;
-    const started = performance.now();
-    const timer = setInterval(() => {
-      const eyes = window.__maroMetrics();
-      minimum = minimum.map((value, index) => Math.min(value, eyes[index].blue));
-      reopened = minimum.every((value, index) => value < baseline[index] * 0.15) && eyes.every((eye) => eye.hidden);
-      if (reopened || performance.now() - started > 8500) {
-        clearInterval(timer); resolve({ baseline, minimum, reopened });
+    let frame, samples = 0, closed = null, best = 1;
+    const timeout = setTimeout(() => finish(false), 8500);
+    // 保留失败时的真实采样情况，区分没有画出眼区、没有闭合和没有恢复。
+    function finish(reopened) {
+      clearTimeout(timeout);
+      cancelAnimationFrame(frame);
+      resolve({ baseline, closed, samples, best, reopened });
+    }
+    // 完全闭合只维持 25ms。两眼必须在同一帧降到原蓝色面积的 15% 以下，随后一起回到原画。
+    function sample() {
+      const layers = [...document.querySelectorAll('.maro-eye-layer')];
+      if (layers.length === 2 && layers.every(layer => layer.width && layer.height)) {
+        if (closed && layers.every(layer => layer.hidden)) return finish(true);
+        if (!closed && layers.every(layer => !layer.hidden)) {
+          const blue = window.__maroMetrics().map(eye => eye.blue);
+          const fraction = Math.max(...blue.map((value, index) => value / baseline[index]));
+          samples++;
+          best = Math.min(best, fraction);
+          if (fraction < 0.15) closed = blue;
+        }
       }
-    }, 12);
+      frame = requestAnimationFrame(sample);
+    }
+    sample();
   }));
+  console.log('麻吕自然眨眼实测', natural);
+  assert.equal(natural.baseline.length, 2);
+  assert.ok(natural.baseline.every(value => value > 0), '睁眼原画没有蓝色虹膜');
   assert.ok(natural.reopened, '没有完成一次自然眨眼并恢复');
   await appearance({ eyeTracking: true, blinkEnabled: true });
   await look(8000, 160);

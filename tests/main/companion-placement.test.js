@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { DEFAULT_CHARACTER_ASSET, MARO_ASSET } from '../../src/shared/characters.js';
 import { t as translate } from '../../src/shared/i18n.js';
+import { FEMME, FEMME_MANUAL } from '../../src/shared/femme-actions.js';
+import { normalizeSettings } from '../../src/core/settings.js';
 
 // 模拟系统事件和窗口边界，运行真实的角色跟随逻辑，不打开桌面窗口。
 const electron = 'data:text/javascript,' + encodeURIComponent(`
@@ -36,6 +38,81 @@ let Companion;
 try { ({ Companion } = await import('../../src/main/companion.js')); }
 finally { hook.deregister(); }
 const { screen, powerMonitor, Menu } = await import(electron);
+
+// 使用两个独立挂件和真实手势判定，仅用内存代替原生窗口、托盘与气泡。
+test('酒鬼女神的右键和托盘随套装更新，单击只发一次轻戳，插件、拖动和其它实例不会串用', t => {
+  const menus = [], events = [];
+  Menu.buildFromTemplate = items => items;
+  const normal = normalizeSettings({characterId:'dragon',statusCompact:true,statusTap:true});
+  const dressed = normalizeSettings({...normal,dragonCosplayId:FEMME});
+  // 不启动挂件，不加载真实用户目录。
+  function instance(settings) {
+    const pet = new Companion('femme-input',{appearance:{asset:DEFAULT_CHARACTER_ASSET,settings}});
+    t.after(()=>Companion.registry.delete(pet));
+    pet.state = {scale:.6};
+    pet.character = {width:156,height:139,x:550,y:310};
+    pet.ready.add('character');
+    pet.windows.set('character',{isDestroyed:()=>false,isVisible:()=>true,
+      webContents:{send:(key,message)=>events.push([key,message])}});
+    pet.show = pet.sendCharacterLayout = pet.pollCursor = ()=>{};
+    pet.toggleBubble = t.mock.fn();
+    return pet;
+  }
+  t.after(()=>{ delete Menu.buildFromTemplate; });
+  const pet = instance(normal), second = instance(normal);
+  pet.tray = {isDestroyed:()=>false,setContextMenu:menu=>menus.push(menu)};
+  const box = pet.characterBounds();
+  pet.updateMenu();
+  pet.appearance.settings = dressed;
+  pet.updateMenu();
+  pet.updateMenu();
+  assert.equal(menus.length,2);
+  assert.deepEqual(pet.characterBounds(),box);
+  // 指向菜单和托盘的每个专属入口，确保预览名称与来源都能通过主进程白名单。
+  function manualActions(menu) {
+    const groups = menu.filter(it=>[translate('companion.expressions'),translate('companion.actions')].includes(it.label));
+    return groups.flatMap(it=>it.submenu.flatMap(item=>item.submenu || item)).filter(it=>it.click);
+  }
+  const items = manualActions(menus[1]);
+  assert.deepEqual(items.map(it=>it.label),manualActions(pet.buildMenu()).map(it=>it.label));
+  assert.deepEqual(items.map(it=>it.label).sort(),FEMME_MANUAL.map(name=>translate('femme.'+name)).sort());
+  for (const item of items) item.click();
+  assert.equal(events.length,FEMME_MANUAL.length);
+  assert.ok(events.every(([key,msg])=>key==='dg:expression' && msg.source==='preview' && msg.outfit===FEMME));
+  events.length = 0;
+  const point = {x:565,y:410};
+  // 松手前后都检查执行次数和事件通道。
+  function click(target) {
+    target.gesture.begin(point,target.character);
+    target.endGesture(point);
+  }
+  click(pet);
+  assert.equal(pet.toggleBubble.mock.callCount(),1);
+  assert.deepEqual(events,[['dg:poke',FEMME],['dg:dragging',false]]);
+  events.length = 0;
+  pet.pluginBubbleVisible = true;
+  click(pet);
+  pet.pluginBubbleVisible = false;
+  pet.appearance.settings = {...dressed,femmeActions:{...dressed.femmeActions,statusTap:false}};
+  click(pet);
+  pet.appearance.settings = {...dressed,expressionsEnabled:false};
+  click(pet);
+  assert.ok(events.every(([key])=>key==='dg:dragging'));
+  events.length = 0;
+  click(second);
+  assert.deepEqual(events,[['dg:poke','dragon'],['dg:expression','happy'],['dg:dragging',false]]);
+  pet.appearance.settings = dressed;
+  pet.gesture.begin(point,pet.character);
+  pet.showExpression('celebrate');
+  assert.deepEqual(events.at(-1),['dg:expression',{name:'celebrate',source:'task',outfit:FEMME}]);
+  pet.gesture.cancel();
+  pet.appearance.settings = normal;
+  pet.updateMenu();
+  assert.equal(menus.length,3);
+  const count = events.length;
+  items[0].click();
+  assert.equal(events.length,count,'迟到的旧装扮菜单请求不得播放');
+});
 
 // 只在实际启用状态变化时替换托盘菜单。
 test('Maro 托盘动作随动态效果开关更新，重复快照不重建菜单', (t) => {

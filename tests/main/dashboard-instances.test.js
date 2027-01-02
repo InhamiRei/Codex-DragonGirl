@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { normalizeSettings, SettingsStore } from '../../src/core/settings.js';
+import { dragonLook } from '../../src/shared/dragon-gear.js';
+import { activeActions, femmePreferences, FEMME } from '../../src/shared/femme-actions.js';
 
 // 只替换原生窗口和选目录对话框。保留实际命令、配置写入队列和多实例同步。
 const electron = 'data:text/javascript,' + encodeURIComponent(
@@ -24,6 +26,54 @@ try {
   ({ Companion } = await import('../../src/main/companion.js'));
 } finally { hook.deregister(); }
 const { dialog } = await import(electron);
+
+// 无窗口验证套装单独保存、普通表单并发、换回自选色与非法配置回退。
+test('龙娘 Cosplay 在重启后保留，切回原搭配不会覆盖其它角色或单件偏好', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-cosplay-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const store = new SettingsStore(directory);
+  const original = await store.save({ characterId:'dragon', dragonHairstyleId:'ponytail',
+    dragonOutfitId:'midnight-duffle', dragonEyeId:'custom', dragonEyeColor:'#579acf', whiteArtStyle:'knit' });
+  const monitor = {
+    settings: original,
+    // 测试与正式入口共用排队写入和标准化逻辑。
+    async saveSettings(change) {
+      this.settings = await store.save(change);
+      return this.settings;
+    },
+  };
+  const dashboard = Object.assign(Object.create(Dashboard.prototype), {
+    monitor, plugins: { characters: [] }, updatePets: t.mock.fn(),
+  });
+  // 只提交选择的部件，和配置页一致。
+  const equip = (slotId, itemId, characterId = 'dragon') =>
+    dashboard.command('dragon-equipment', { characterId, slotId, itemId });
+  for (const bad of ['white', 'constructor', '../femme-soule', {}, ['femme-soule'], true])
+    assert.equal(normalizeSettings({ dragonCosplayId: bad }).dragonCosplayId, 'off');
+  await assert.rejects(equip('cosplay','femme-soule','kanna'));
+  await assert.rejects(equip('cosplay','unknown'));
+  await assert.rejects(equip('clothes','femme-soule'));
+  await equip('cosplay', 'femme-soule');
+  await dashboard.command('settings', original);
+  const saved = await new SettingsStore(directory).load();
+  const inherited = femmePreferences(original);
+  assert.deepEqual(saved, { ...original, dragonCosplayId:'femme-soule', femmeActions:inherited });
+  assert.equal(activeActions(saved).actionPreset,FEMME);
+  const look = dragonLook(saved);
+  assert.equal(look.artStyle, 'original');
+  assert.equal(look.tone, null);
+  assert.equal(look.outfit.id, 'femme-soule');
+  assert.equal(dragonLook({ ...saved, characterAsset:'manual.png' }).outfit.id, 'midnight-duffle');
+  await equip('cosplay','off');
+  assert.deepEqual(monitor.settings, { ...original, femmeActions:inherited });
+  assert.equal(dragonLook(monitor.settings).tone, '#579acf');
+  for (const [slot, choice] of [['white-art','wool'],['eyes','purple'],['hair','loose'],['clothes','white']]) {
+    await equip('cosplay', 'femme-soule');
+    await equip(slot, choice);
+    assert.equal(monitor.settings.dragonCosplayId, 'off');
+  }
+  assert.equal(dashboard.updatePets.mock.callCount(), 10);
+});
 
 // 沿用本文件的无窗口宿主，读取真实投稿台词。日常、完成、中止和失败各自循环，不发送通知。
 test('初音未来的四组台词按角色轮换，第 29 次点击从头开始', async () => {

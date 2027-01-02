@@ -76,16 +76,17 @@ test('所有桌面命令和独立 Electron 验收入口都先检查测试环境'
   const targets = new Set(['scripts/smoke/startup-service-smoke.mjs', 'scripts/smoke/native-harness.mjs',
     'scripts/tools/native-preview.mjs']);
   for (const [name, command] of Object.entries(scripts)) {
-    // 插件列表、小屋和消消乐只允许使用静音的无界面内核，不能改成有界面回退或 Electron。
-    if (['test:plugin-list:headless', 'test:room:headless', 'test:match3:headless'].includes(name)) {
-      const file = 'scripts/smoke/' + name.split(':')[1] + '-headless.mjs';
+    // 所有无头命令均明确列出，强制静音且禁止切回有界面内核或 Electron。
+    if (['test:plugin-list:headless', 'test:room:headless', 'test:match3:headless', 'test:cosplay:headless'].includes(name)) {
+      const scene = name === 'test:cosplay:headless' ? 'dragon-cosplay' : name.split(':')[1];
+      const file = 'scripts/smoke/' + scene + '-headless.mjs';
       assert.equal(command, 'node ' + file);
       const source = await fs.readFile(new URL('../../' + file, import.meta.url), 'utf8');
       assert.match(source, /if \(process\.env\.PWDEBUG\)/);
       assert.match(source, /chromium\.launch\(\{\s*headless:\s*true/);
       assert.match(source, /--mute-audio/);
       assert.match(source, /--disable-audio-output/);
-      if (name === 'test:plugin-list:headless') {
+      if (name === 'test:plugin-list:headless' || name === 'test:cosplay:headless') {
         assert.match(source, /offline:\s*true/);
         assert.match(source, /--disable-notifications/);
         assert.doesNotMatch(source, /channel:|executablePath:/);

@@ -40,6 +40,8 @@ async function verify(expected, round) {
       // 老版本从未授予发送权限，首次迁移和重启都不自动选择目标。
       autoResumeEnabled: false, autoResumeLimit: 1, autoResumeDelay: 30, autoResumeMessage: '继续', autoResumeSince: 0,
       statusTap: true, statusSuccess: true, statusFailure: true,
+      // 旧版没有套装选择。升级和重启后都不替用户换装，首次穿上之前也不能生成专属偏好。
+      dragonCosplayId: 'off',
       // 旧用户保持经典触发与场景映射，不随版本升级自动开启新手势。
       actionPreset: 'classic', actionWink: 'wink', actionThink: 'think', actionCommand: 'command',
       actionRead: 'read', actionWrite: 'write', actionCompact: 'compact', actionPaint: 'paint', actionSkill: 'skill',
@@ -51,6 +53,7 @@ async function verify(expected, round) {
       statusSweat: false, statusCircles: false,
       statusSkill: false, statusSearch: true, statusCommand: true, statusComputer: true, statusSummon: false,
     });
+    assert.equal(Object.hasOwn(settings.value,'femmeActions'),false);
     assert.deepEqual(await state.load(), expected.state);
     assert.deepEqual(ledger.db.prepare('SELECT * FROM events').all(), expected.events);
     const drink = plugins.store.items.get(water);

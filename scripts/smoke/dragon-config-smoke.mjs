@@ -606,7 +606,7 @@ async function waitForChooserTheme(page, fill) {
 
 // 以原图坐标检查各条线的起点和终点，窗口缩放后也要指向同一部件。
 async function waitForGearLinks(page, targets = {
-  horns: [385, 235], 'white-art': [278, 554], eyes: [420, 746], hair: [1001, 444], clothes: [780, 1130],
+  horns: [385, 235], 'white-art': [278, 554], eyes: [420, 746], hair: [1001, 444], cosplay: [1120, 620], clothes: [780, 1130],
 }) {
   await page.waitForFunction((anchors) => {
     const preview = document.querySelector('#dragon-config-portrait');
@@ -867,8 +867,19 @@ async function verifyConfiguration() {
   assert.equal(await chooser.getByRole('button', { name: '龙娘', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await dashboard.locator('#dragon-white-art-style').count(), 0);
   assert.deepEqual(await dashboard.locator('#dragon-equipment-left .dragon-slot').allTextContents(), ['龙角', '画风', '瞳孔']);
-  assert.deepEqual(await dashboard.locator('#dragon-equipment-right .dragon-slot').allTextContents(), ['发型', '服饰']);
-  assert.equal(await dashboard.locator('button.dragon-slot').count(), 5);
+  assert.deepEqual(await dashboard.locator('#dragon-equipment-right .dragon-slot').allTextContents(), ['发型', 'Cosplay', '服饰']);
+  assert.equal(await dashboard.locator('button.dragon-slot').count(), 6);
+  // 仅用于隔离桌面，验证原生桌宠换装不会改变所在窗口和角色大小。
+  const dimensions = await pet.locator('#portrait').boundingBox();
+  const looks = await openGearOptions(dashboard, 'cosplay', '恢复装扮', '酒鬼女神');
+  await looks.getByRole('button', { name: '酒鬼女神' }).click();
+  const cosplay = pet.locator('#portrait[data-outfit="femme-soule"]');
+  await cosplay.waitFor({ state: 'visible' });
+  assert.deepEqual(await cosplay.boundingBox(), dimensions);
+  assert.deepEqual(await portraitDigest(dashboard.locator('#dragon-config-portrait[data-outfit="femme-soule"]')),
+    await portraitDigest(cosplay));
+  await looks.getByRole('button', { name: '恢复装扮' }).click();
+  await pet.locator('#portrait[data-tone="#73b29c"][data-outfit="white"]').waitFor({ state: 'visible' });
   await openGearOptions(dashboard, 'hair', ...hairstyleNames);
   await dashboard.waitForFunction(() => [...document.querySelectorAll('#dragon-gear-options img')]
     .every((image) => image.complete && image.naturalWidth === 192 && image.naturalHeight === 192));
@@ -909,10 +920,11 @@ async function verifyConfiguration() {
   await dashboard.waitForFunction(() => innerWidth < 900);
   assert.equal(await dashboard.locator('.dragon-wardrobe').evaluate((wardrobe) => {
     const [left, image, right] = [...wardrobe.children].map((element) => element.getBoundingClientRect());
-    const [topLeft, art, bottomLeft, topRight, bottomRight] = [...wardrobe.querySelectorAll('.dragon-slot')]
+    const [topLeft, art, bottomLeft, topRight, cosplay, bottomRight] = [...wardrobe.querySelectorAll('.dragon-slot')]
       .map((element) => element.getBoundingClientRect());
     return left.right < image.left && image.right < right.left && Math.abs(left.top - right.top) < 1
       && Math.abs(topLeft.top - topRight.top) < 1 && Math.abs(bottomLeft.bottom - bottomRight.bottom) < 1
+      && Math.abs(art.top - cosplay.top) < 1 && Math.abs(art.bottom - cosplay.bottom) < 1
       && topLeft.top < image.top + 24 && bottomLeft.bottom > image.bottom - 24
       && art.top > topLeft.bottom && bottomLeft.top > art.bottom
       && Math.abs((art.top - topLeft.bottom) - (bottomLeft.top - art.bottom)) < 1

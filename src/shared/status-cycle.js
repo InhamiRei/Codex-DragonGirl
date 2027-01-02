@@ -92,6 +92,8 @@ export class StatusCycle {
   // 待机动作占用道具时，只有汗珠需要独立唤醒。没有负载就等新快照。
   nextSweatAt(settings) {
     if (this.busyAt == null) return Infinity;
+    // 静态关键帧仍按每一波的时长唤醒，关闭冷却时不能反复安排已经过期的首滴计时器。
+    if (this.sweat != null && settings.statusCooldown === false) return this.sweat + DURATIONS.sweat;
     return Math.max(this.busyAt + 5000, this.readyAt('sweat',settings));
   }
 

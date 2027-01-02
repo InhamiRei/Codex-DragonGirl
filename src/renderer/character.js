@@ -27,7 +27,7 @@ import { EYE_ARTWORK } from '../shared/gaze.js';
 import { BONK_HIT, HAPPY_DURATION, isDragonFace } from '../shared/expression.js';
 import { isWorkAction } from '../shared/work-actions.js';
 import { workTilt } from './dragon-work.js';
-import { DRAGON_PRAYER_EYES, dragonEyeTone, dragonHairstyle, dragonOutfit } from '../shared/dragon-gear.js';
+import { DRAGON_PRAYER_EYES, dragonHairstyle, dragonLook } from '../shared/dragon-gear.js';
 import { kannaOutfit } from '../shared/kanna-outfits.js';
 import { loadDragonPortrait, tintedDragonPortrait, tintDragonEyes } from './dragon-portrait.js';
 import { artStyleFor } from '../shared/art-styles.js';
@@ -36,6 +36,8 @@ import { loadCompanionPortrait } from './companion-art.js';
 import { loadMaroArt } from './maro-art.js';
 import { createPrayerPortrait } from './white-blink.js';
 import { packPortrait, PackMotion } from './pack-portrait.js';
+import { activeActions, FEMME, isFemme } from '../shared/femme-actions.js';
+import { FemmeStage } from './femme/stage.js';
 
 // 将短过渡计入原来的祈祷时长，中间停留在定稿姿势。
 const PRAYER_DURATION = 2400;
@@ -134,7 +136,7 @@ function buildAlphaMask(image, keepPortrait = false) {
 function isCharacterHit(point) {
   if (!layout || !point) return false;
   const imageLocation = imagePoint(point, layout.rect, renderedPose);
-  return dragonMotion.hit(imageLocation) ?? opaqueAt(mask, imageLocation);
+  return femmeStage.hit(imageLocation) ?? dragonMotion.hit(imageLocation) ?? opaqueAt(mask, imageLocation);
 }
 
 // 使用当前穿搭的透明度避让头饰。数字只在超过两位后压缩，辅助说明始终保留真实计数。
@@ -277,6 +279,8 @@ shade.style.top = SHADE_RECT.y / EYE_ARTWORK.height * 100 + '%';
 shade.style.width = SHADE_RECT.width / EYE_ARTWORK.width * 100 + '%';
 shade.style.height = SHADE_RECT.height / EYE_ARTWORK.height * 100 + '%';
 character.append(shade);
+const femmeStage = new FemmeStage(character, eyes, dragonMotion, shade, updateInteractive);
+let femme = false;
 let shadeExpiry, shadeRelease, lastShade;
 
 // 结束或禁用后归还像素缓冲区，避免每个附属角色常驻上次播放的大画布。
@@ -358,7 +362,7 @@ function syncShade() {
 }
 
 // 停止工作反馈，自动待机时保留负荷计时，隐藏时释放前景资源。
-function stopStatus(automatic = false) {
+function stopStatus(automatic = false, keepTask = false) {
   clearTimeout(statusTimer);
   transientWork = null;
   updateWorkPose(null);
@@ -373,7 +377,8 @@ function stopStatus(automatic = false) {
   statusClosed = statusWink = 0;
   eyes.setBlinkBlocked(props.name === 'sleep' || props.impact || !!props.closure);
   const activity = layout?.statusActivity, now = Date.now();
-  const frame = statusCycle?.interrupt(now,activity?.tool,automatic,layout?.appearance?.settings,activity?.level);
+  // 装扮交接只清空旧画布，保留仍在执行的同一轮任务和已消费的事件编号。
+  const frame = keepTask ? null : statusCycle?.interrupt(now,activity?.tool,automatic,layout?.appearance?.settings,activity?.level);
   // 待机期间由新快照或动作结束唤醒，只有汗珠需要单独定时。
   statusCanvas.hidden = frame?.sweat == null;
   if (!statusCanvas.hidden) drawStatusFrame(frame,now,1);
@@ -440,6 +445,21 @@ function syncStatus() {
   clearTimeout(statusTimer);
   const now = Date.now(), settings = layout?.appearance?.settings;
   const active = layout?.statusActivity;
+  if (femme) {
+    if (layout.visible === false || document.hidden || settings.expressionsEnabled === false) {
+      femmeStage.reset();
+      statusCycle?.interrupt(now, active?.tool);
+      if (!active?.turns) statusCycle = null;
+      return;
+    }
+    // 立绘尚未提交时不把专属动作画在原版龙娘上，也不提前消耗正在到来的工具。
+    if (portraitArtwork?.dataset.outfit !== FEMME || paintedAsset !== layout.asset) return;
+    if (statusCycle && !active?.turns && femmeStage.model?.statusActivity?.turns) statusCycle = null;
+    statusCycle ??= new StatusCycle(now);
+    femmeStage.sync(layout, portraitArtwork, statusCycle);
+    return;
+  }
+  if (assetLoading && portraitArtwork?.dataset.outfit === FEMME) return;
   // 单独显示信封、手动动作和庆祝不依赖常驻任务快照。新任务和待办优先于庆祝。
   const waiting = !!layout?.mail?.count;
   const superseded = transientWork?.automatic && (waiting || active?.turns?.length ||
@@ -632,7 +652,7 @@ async function loadOriginalActions() {
 
 // 只在已解码的内置龙娘可见时播放，按压、换图或关闭动态表情都会结束预览。
 function canPray() {
-  return prayerReady && isDragonAsset(layout?.asset) && paintedAsset === layout.asset
+  return !femme && prayerReady && isDragonAsset(layout?.asset) && paintedAsset === layout.asset
     && layout.visible !== false && !document.hidden && activePointer === null
     && layout.appearance?.settings?.expressionsEnabled !== false;
 }
@@ -754,6 +774,10 @@ function configureDragonMotion(nativeResolution = !dragonFaces.canvas.hidden) {
 // 眼神和收耳在同一帧合成，结束或切换表情时交回待机姿态。
 function paintDragonFace(name, amount, elapsed, frame) {
   followEyelids();
+  if (femme) {
+    femmeStage.refreshEyes();
+    return;
+  }
   if (!name || amount <= 0) {
     if (dragonFaces.canvas.hidden) return;
     dragonMotion.setHeartTuck(0);
@@ -768,6 +792,8 @@ function paintDragonFace(name, amount, elapsed, frame) {
 
 // 康娜用等效的中心升降响应点头和按压，原画比例与笔宽固定。镜像仍共用原来的翻转进度。
 function gesturePose(swayScale = 1) {
+  // 这套动作整场只允许镜像改变总矩阵，按压和切换道具不能让胸针或肩线漂移。
+  if (femme) return { scaleX: flip.value, scaleY: 1, angle: 0, translateX: 0, translateY: 0 };
   const scaleY = pose.scaleY * swayScale;
   if (portraitFace?.artwork.preserveScale) {
     return { ...pose, scaleX: flip.value, scaleY: 1, translateY: layout.rect.height * (1 - scaleY) / 2 };
@@ -816,10 +842,11 @@ function portraitRequest(model) {
   const pack = model.appearance?.pack;
   if (pack) return { pack, key: JSON.stringify([model.asset, pack.layers, pack.portrait]), tone: null };
   const settings = model.appearance?.settings;
-  const outfit = isDragonAsset(model.asset) ? dragonOutfit(settings?.dragonOutfitId) : null;
+  const look = isDragonAsset(model.asset) ? dragonLook(settings) : null;
+  const outfit = look?.outfit;
   const kanna = model.asset === KANNA_ASSET ? kannaOutfit(settings?.kannaOutfitId) : null;
-  const tone = outfit ? dragonEyeTone(settings) : null;
-  const material = artStyleFor(settings, characterByAsset(model.asset)?.id);
+  const tone = look?.tone ?? null;
+  const material = look?.artStyle ?? artStyleFor(settings, characterByAsset(model.asset)?.id);
   // 原版麻吕沿用逐帧衣服，新增画风把穿搭纳入异步解码的请求标识。
   const maro = model.asset === MARO_ASSET && material !== 'original' ? maroOutfit(settings?.maroOutfitId) : null;
   const garment = (outfit ?? kanna ?? maro)?.id ?? '';
@@ -968,12 +995,18 @@ async function loadPortrait(model, request) {
     // 角色刚切换时，手动预览可能先于动作素材到达。只接续本次请求里最后一次有效预览。
     const pending = request.expression;
     const resume = pending && pending.sequence === expressionRequest;
+    const wasFemme = portraitArtwork?.dataset.outfit === FEMME;
     displayPortrait(picture, model, request);
     updateWaitBadge();
     configureEyes();
     paintCharacter();
     routeCursor(lastCursor);
-    if (request.styleChange) {
+    if (femme || wasFemme) {
+      // 只在最新一张立绘真正提交后接续同一任务。快速切回时不用等下一次工作快照。
+      assetLoading = null;
+      syncShade();
+      syncStatus();
+    } else if (request.styleChange) {
       if (props.name === 'omurice' && !dragonFaces.canPlay('omurice')) void dragonFaces.prepare('omurice');
       paintProp();
       syncShade();
@@ -990,6 +1023,25 @@ async function loadPortrait(model, request) {
 // 布局变化不重建元素或手势监听，拖动中的指针捕获不会因此失效。
 function applyLayout(model) {
   const wasPraying = !!layout?.praying;
+  const nextFemme = isDragonAsset(model.asset) && !model.appearance?.pack && isFemme(model.appearance?.settings);
+  if (nextFemme !== femme) {
+    // 动作与衣服同一帧换代。取消旧图层、待机和解码后的回调，不销毁输入桥或重排原生窗口。
+    ++expressionRequest;
+    preparingFace = null;
+    femmeStage.reset();
+    interruptIdleAction();
+    stopProp();
+    stopPrayer();
+    stopStatus(false, true);
+    dragonFaces.reset();
+    eyes.reset();
+    dragonMotion.reset();
+    spring.reset();
+    pose = spring.pose();
+    femme = nextFemme;
+    character.toggleAttribute('data-femme', femme);
+  }
+  if (femme) model = { ...model, appearance: { ...model.appearance, settings: activeActions(model.appearance.settings) } };
   // 桌宠按应用内的各项开关播放动作，系统的减少动态效果偏好只影响界面过渡。
   const motion = model.appearance?.settings?.motion !== false;
   const immediate = !layout || model.visible === false || document.hidden || model.asset !== layout.asset || !motion;
@@ -1059,9 +1111,11 @@ function paintCharacter() {
   // 身体轻摆、脸部图层与透明点击区域共用同一变换。
   const sway = portraitFace?.pose ?? packMotion.pose;
   renderedPose = gesturePose(sway.scaleY);
-  renderedPose.translateX = bodyPose.translateX + sway.translateX;
-  renderedPose.translateY = renderedPose.translateY + bodyPose.translateY + sway.translateY - layout.rect.height * dragonMotion.breath;
-  renderedPose.angle = pose.angle + bodyPose.angle + sway.angle + gestureTilt * flip.value;
+  if (!femme) {
+    renderedPose.translateX = bodyPose.translateX + sway.translateX;
+    renderedPose.translateY = renderedPose.translateY + bodyPose.translateY + sway.translateY - layout.rect.height * dragonMotion.breath;
+    renderedPose.angle = pose.angle + bodyPose.angle + sway.angle + gestureTilt * flip.value;
+  } else femmeStage.refreshEyes();
   const flipping = String(!flip.settled);
   if (character.dataset.flipping !== flipping) character.dataset.flipping = flipping;
   character.style.transform = `translate(${renderedPose.translateX}px, ${renderedPose.translateY}px) rotate(${renderedPose.angle}deg) scale(${renderedPose.scaleX}, ${renderedPose.scaleY})`;
@@ -1125,18 +1179,23 @@ function beginPointer(event) {
     return;
   event.preventDefault();
   expressionRequest += 1;
-  stopStatus();
-  stopProp();
+  if (!femme) {
+    stopStatus();
+    stopProp();
+  }
   activePointer = event.pointerId;
-  syncStatus();
+  // 按下不是工作快照。保留上一帧样本，不能额外把摇壶向前推进一个不足一帧的间隔。
+  if (!femme) syncStatus();
   interruptIdleAction();
   menuPress = isCharacterMenuPoint(layout.asset,
     imagePoint({ x: event.clientX, y: event.clientY }, layout.rect, renderedPose))
     ? screenPoint(event) : null;
   stage.setPointerCapture(event.pointerId);
   stage.dataset.gesture = 'pressed';
-  spring.press(((event.clientX - layout.rect.x) / layout.rect.width) * 2 - 1);
-  wakeSpring();
+  if (!femme) {
+    spring.press(((event.clientX - layout.rect.x) / layout.rect.width) * 2 - 1);
+    wakeSpring();
+  }
   void sound.play('press');
   bridge.beginGesture(screenPoint(event));
   routeCursor({ x: event.clientX, y: event.clientY });
@@ -1189,7 +1248,7 @@ function idleCycleEnabled() {
     && canPreviewDragonFace() && (settings?.idleActionCycle || settings?.idleFaceCycle) && !layout.appearance.pack
     && settings.motion !== false && settings.blinkEnabled !== false
     && stage.dataset.gesture !== 'dragging'
-    && portraitArtwork?.dataset.outfit === dragonOutfit(settings.dragonOutfitId).id;
+    && portraitArtwork?.dataset.outfit === dragonLook(settings).outfit.id;
 }
 
 // 仅清理循环表情。手动表情与手持道具另有独立的生命周期。
@@ -1358,6 +1417,10 @@ async function startIdleProp(name) {
 
 // 按自然眨眼分别推进表情与道具周期，结束停顿后再次检查是否让位。
 function onIdleBlink() {
+  if (femme) {
+    if (activePointer === null && !assetLoading) femmeStage.blink();
+    return;
+  }
   if (actionExit || !idleCycleEnabled() || assetLoading || preparingFace || prayerProgress !== null ||
     eyes.expressionStarted !== null || dragonMotion.pokeStarted !== null || idlePauseTimer) return;
   idleFace = null;
@@ -1396,6 +1459,15 @@ function onIdleBlink() {
 
 // 只处理主任务的自动反馈，菜单预览、循环表情和其他角色继续沿用原逻辑。
 function showExpression(message, fromIdleCycle = false) {
+  if (message?.outfit === FEMME && !femme) return;
+  if (femme) {
+    if (layout.visible === false || document.hidden || layout.appearance.settings.expressionsEnabled === false) return;
+    if (assetLoading && assetLoading.key !== paintedKey) {
+      assetLoading.expression = { message, sequence: ++expressionRequest };
+      return;
+    }
+    return femmeStage.play(message);
+  }
   const celebration = message?.source === 'task' && message.name === 'celebrate';
   if (celebration && (layout?.statusActivity?.turns?.length || layout?.mail?.count)) return;
   if ((celebration || ['happy','sad','stopped'].includes(message)) && canPreviewDragonFace()
@@ -1530,7 +1602,13 @@ async function start() {
   bridge.onLayout(applyLayout);
   bridge.onCursor(routeCursor);
   // 主进程确认是轻戳后才让耳尖和发梢回弹，拖拽不会误触。
-  bridge.onPoke(() => {
+  bridge.onPoke((outfit) => {
+    // 桥接确认轻戳之前没有任何收手或打断。迟到的旧装扮消息直接失效。
+    if (femme) {
+      if (!outfit || outfit === FEMME) femmeStage.poke();
+      return;
+    }
+    if (outfit === FEMME) return;
     stopProp();
     stopStatus();
     if (statusCycle) statusTimer = setTimeout(syncStatus, 250);
@@ -1583,6 +1661,7 @@ async function start() {
   // 窗口隐藏时同步结束翻转，重新显示不从一半继续播放。
   document.addEventListener('visibilitychange', () => applyLayout(layout));
   window.addEventListener('pagehide', () => {
+    femmeStage.reset();
     clearTimeout(shadeExpiry);
     releaseShade();
     stopProp();

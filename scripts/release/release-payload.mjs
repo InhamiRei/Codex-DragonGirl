@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { AUDIO_FILES } from '../../src/shared/audio-library.js';
 import { CHARACTERS } from '../../src/shared/characters.js';
 import { ART_STYLES, artPreviewSheet, artStyleSlot, companionArtFile, dragonArtFile, whiteEyelidBase } from '../../src/shared/art-styles.js';
-import { DRAGON_CROWN_MASK, DRAGON_FOREGROUND, DRAGON_GEAR, DRAGON_HAIRSTYLES, DRAGON_OUTFITS, DRAGON_PRAYER_EYES } from '../../src/shared/dragon-gear.js';
+import { DRAGON_COSPLAYS, DRAGON_CROWN_MASK, DRAGON_FOREGROUND, DRAGON_GEAR, DRAGON_HAIRSTYLES, DRAGON_OUTFITS, DRAGON_PRAYER_EYES } from '../../src/shared/dragon-gear.js';
 import { KANNA_OUTFITS, KANNA_OUTFIT_REGION } from '../../src/shared/kanna-outfits.js';
 import { MARO_OUTFITS, MARO_OUTFIT_OFFSETS, maroOutfitLayer } from '../../src/shared/maro-outfits.js';
 import { fileDigest } from '../../src/core/file-digest.js';
@@ -147,6 +147,11 @@ export async function releaseFiles(root, nativeExtension) {
     DRAGON_CROWN_MASK,
     ...DRAGON_HAIRSTYLES.flatMap(({ image, artwork, temple, bodice }) => [image, artwork, temple, bodice]),
     ...DRAGON_OUTFITS.flatMap(({ overlay, shortHem }) => overlay ? [overlay, shortHem] : []),
+    ...DRAGON_COSPLAYS.flatMap(({ artwork, parts }) => artwork ? [artwork, ...Object.values(parts)] : []),
+    // 专属袖口、手套与道具按动作绘制。缺少任何一个画笔模块也视为角色素材不完整。
+    'src/shared/femme-actions.js', 'src/renderer/dragon-cosplay.js', 'src/renderer/dashboard/action-drafts.js',
+    ...['arms','choreography','drawing','gestures','glass','helpers','paint','paper','portrait','pose','service','stage','timeline']
+      .map(name => 'src/renderer/femme/' + name + '.js'),
     ...DRAGON_GEAR.flatMap(({ icon, choices }) => [icon, ...choices.map((choice) => choice.icon)].filter(Boolean)),
     KANNA_OUTFIT_REGION.mask,
     ...KANNA_OUTFITS.map(({ icon }) => icon),

@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { prayerText } from '../../src/shared/dialogue.js';
 import { verifyOmuriceRender } from './omurice-frames.mjs';
+import { verifyFemmeCollar } from './femme-frames.mjs';
 import { EYE_ARTWORK } from '../../src/shared/gaze.js';
+import { normalizeSettings } from '../../src/core/settings.js';
 
 const root = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'dg-menu-'));
@@ -226,6 +228,101 @@ async function verifyDragonEyeRender(name) {
     const rendered = actual.getContext('2d').getImageData(...region).data;
     return pixels.every((value, index) => value === rendered[index]);
   }, { artwork: EYE_ARTWORK, row: 1 }), '小尺寸表情与原生合成后的缩放画面不一致', 1500);
+}
+
+// 仅独立桌面执行。检验同一位 60% 龙娘切换装扮后的原生菜单、托盘与轻戳事件。
+async function verifyFemmeMenu() {
+  const ordinary = await snapshot();
+  const settings = normalizeSettings({ characterId:'dragon', dragonCosplayId:'femme-soule', motion:true,
+    soundEnabled:false, eyeTracking:false, blinkEnabled:false, statusCompact:false, statusSummon:false,
+    idleActionCycle:false, statusSweat:false });
+  const attached = await application.evaluate((_,settings) => {
+    const c = globalThis.__dragonGirlTest;
+    // 捕获真实托盘收到的菜单。套装不改变立绘地址，不能靠强制清空菜单缓存刷新。
+    const attach = c.tray.setContextMenu;
+    let tray;
+    c.tray.setContextMenu = menu => {
+      tray = menu;
+      return attach.call(c.tray,menu);
+    };
+    try {
+      c.setAppearance({...c.appearance,settings});
+      c.updateMenu();
+    } finally {
+      c.tray.setContextMenu = attach;
+    }
+    globalThis.__menuGeometryCalls = [];
+    const faces = tray.items.find(item=>item.label === '表情').submenu.items;
+    const actions = tray.items.find(item=>item.label === '动作').submenu.items;
+    const dances = actions.find(item=>item.label === '酒馆舞步').submenu.items;
+    // 留下托盘的真实手动入口，稍后确认关闭自动触发也能试演。
+    globalThis.__tryFemmeDance = () => dances[2].click();
+    return { faces:faces.map(item=>item.label), dances:dances.map(item=>item.label) };
+  },settings);
+  assert.equal(attached.faces[0],'微醺歪头');
+  assert.deepEqual(attached.dances,['点头弹耳','单拳打拍','左右甩耳']);
+  await page.locator('#portrait[data-outfit=femme-soule]').waitFor();
+  const current = await snapshot();
+  assert.deepEqual(current.position,ordinary.position);
+  assert.deepEqual(current.bounds,ordinary.bounds);
+  assert.equal(current.state.scale,.6);
+  assert.deepEqual([current.character.width,current.character.height],[156,139]);
+  await openMenu();
+  const menu = await snapshot();
+  assert.deepEqual(menu.expressions,attached.faces);
+  assert.ok(['合掌许愿','笑眼握拳','垂耳冒汗','酒馆舞步'].every(name=>menu.actions.includes(name)));
+  await verifyNativeMenu(menu);
+  const contextDances = await application.evaluate(() => {
+    const c = globalThis.__dragonGirlTest, menu = c.contextMenu;
+    const actions = menu.items.find(it=>it.label==='动作').submenu;
+    const dances = actions.items.find(it=>it.label==='酒馆舞步').submenu.items;
+    const tasks = actions.items.find(it=>it.label==='任务状态').submenu;
+    tasks.items.find(it=>it.label==='双手摇壶').click();
+    menu.closePopup(c.windows.get('character'));
+    return dances.map(item=>item.label);
+  });
+  assert.deepEqual(contextDances,attached.dances);
+  await until(async () => !(await snapshot()).menuOpen,'专属动作菜单没有关闭');
+  if (process.platform === 'darwin') await until(() => nativeMenus().length === 0,'专属菜单仍在屏幕上');
+  await page.locator('#character[data-femme-action=command] #femme-action').waitFor();
+  const point = await page.evaluate(async () => {
+    const {rect} = await window.dragonGirl.bootstrap();
+    return { x:rect.x+rect.width*.5,y:rect.y+rect.height*.69 };
+  });
+  // 与原生右键用例一样，让轮询坐标与该隔离页面的指针保持一致。
+  await application.evaluate(({screen},point) => {
+    const c = globalThis.__dragonGirlTest, bounds = c.windows.get('character').getContentBounds();
+    globalThis.__menuCursor = screen.getCursorScreenPoint;
+    screen.getCursorScreenPoint = () => ({ x:Math.round(bounds.x+point.x),y:Math.round(bounds.y+point.y) });
+    c.pollCursor(true);
+  },point);
+  try {
+    await page.mouse.move(point.x,point.y);
+    await until(async () => (await snapshot()).interactive,'切换装扮后无法点到脸颊');
+    await page.mouse.down();
+    assert.equal(await page.locator('#character').getAttribute('data-femme-action'),'command');
+    await page.mouse.up();
+    await page.locator('#character[data-femme-action=command][data-femme-tap]').waitFor();
+    assert.equal(await page.locator('#character').getAttribute('data-expression'),null);
+    await page.locator('#character[data-femme-action=command]:not([data-femme-tap])').waitFor();
+  } finally {
+    await application.evaluate(({screen}) => {
+      screen.getCursorScreenPoint=globalThis.__menuCursor;
+      delete globalThis.__menuCursor;
+    });
+  }
+  // 不打开自动开关也能播放托盘里的左右甩耳，且不改变原生窗口或坐标。
+  await application.evaluate(() => {
+    globalThis.__tryFemmeDance();
+    delete globalThis.__tryFemmeDance;
+  });
+  await page.locator('#character[data-femme-action=reel] #femme-action').waitFor();
+  const restored = await snapshot();
+  assert.deepEqual(restored.position,ordinary.position);
+  assert.deepEqual(restored.bounds,ordinary.bounds);
+  assert.deepEqual(await application.evaluate(()=>globalThis.__menuGeometryCalls),[]);
+  console.log('专属菜单、托盘、轻戳保留摇壶、原生 60% 坐标通过',restored.position);
+  await verifyFemmeCollar(page);
 }
 
 try {
@@ -573,6 +670,7 @@ try {
     assert.deepEqual((await snapshot()).bounds, positioned.bounds);
     assert.deepEqual(await application.evaluate(() => globalThis.__menuGeometryCalls), [], '角落菜单仍修改了人物原生窗口');
   }
+  await verifyFemmeMenu();
   assert.deepEqual(errors, []);
   await fs.mkdir(path.join(root, '.artifacts'), { recursive: true });
   await fs.writeFile(path.join(root, '.artifacts/menu-report.json'), JSON.stringify({ passed: true, platform: process.platform, before, prayerTypingMs, errors }, null, 2));

@@ -22,12 +22,12 @@ const children = [];
 let application, serial = 0, ids;
 
 // 等待实际窗口与桥接状态，窗口动画和层级同步均不能靠固定延时假定完成。
-async function until(check, message, timeout = 20000) {
+async function until(check, message, timeout = 20000, interval = 80) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const result = await check();
     if (result) return result;
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, interval));
   }
   throw new Error(message);
 }
@@ -78,10 +78,22 @@ async function writeCommand(directory, value) {
 }
 
 // 递增序号使同一个置前命令也能重复执行，不影响旧测试使用的单行指令。
-async function send(target, command) {
+async function send(target, command, interval = 80) {
   const value = `${command}\n${++serial}`;
   await writeCommand(target.directory, value);
-  await until(async () => (await fs.readFile(path.join(target.directory, 'command-complete'), 'utf8').catch(() => '')) === value, `测试窗口未处理 ${command}`);
+  await until(async () => (await fs.readFile(path.join(target.directory, 'command-complete'), 'utf8').catch(() => '')) === value,
+    `测试窗口未处理 ${command}`, 20000, interval);
+}
+
+// 只统计相邻不同的横坐标和最大帧间隔。三个通道各用自己的单调时钟，不跨进程相减。
+function glideStats(frames) {
+  const moved = frames.filter(([, x], index) => !index || x !== frames[index - 1][1]);
+  return {
+    count: moved.length,
+    span: Math.round((moved.at(-1)?.[0] ?? 0) - (moved[0]?.[0] ?? 0)),
+    maxGap: Math.round(Math.max(0, ...moved.slice(1).map(([t], index) => t - moved[index][0]))),
+    left: Math.min(0, ...moved.map(([, x]) => x)),
+  };
 }
 
 // Windows 后台测试进程受前台权限限制；降低另一个自建窗口来改变遮挡顺序，不更改焦点或放宽系统权限。
@@ -597,6 +609,8 @@ try {
     monitor.receiveNative = (state, bridge) => {
       const processes = state.processes.filter((row) => row.pid === pid);
       if (!isMac) return receive({ ...state, processes }, bridge);
+      // 仅在往返移动阶段记下原生桥实际看见的测试宿主，不把宿主样本计入角色帧数。
+      globalThis.__recordHostMove?.(processes[0]?.windows.find(win => String(win.id) === hostId)?.x);
       // 祈祷特效按需创建，每份快照也要纳入新出现的测试窗口。
       const overlays = [...companion.windows.values(), companion.prayerWave?.window, dashboard.window];
       // 宿主的保存面板也要保留在真实层级中，避免因测试过滤掉窗口而误判桌宠已正确避让。
@@ -708,31 +722,56 @@ try {
   if (isMac) {
     for (const [command, offset] of [['glide-left', -12], ['glide-return', 0]]) {
       const start = Date.now();
-      await send(host, command);
+      // 不让两轮 80ms 的命令和落点轮询耗尽原生桥 200ms 的连续跟随期。
+      await send(host, command, 8);
       await until(async () => {
         const point = (await companionState()).character;
         return point.x === glideOrigin.x + offset && point.y === glideOrigin.y;
-      }, '从静止切换到连续移动时角色未贴合宿主', 1000);
+      }, '从静止切换到连续移动时角色未贴合宿主', 1000, 8);
       console.log(command, '宿主与角色对齐用时', Date.now() - start);
     }
   }
   // macOS 读取实际窗口位置并统计往返更新，Windows 继续统计请求的不同位置。
   await application.evaluate((_, isMac) => {
-    const window = globalThis.__dragonGirlApp.companion.windows.get('character');
-    const setBounds = window.setBounds.bind(window);
-    const positions = globalThis.__followMovePositions = [];
-    // 先移动窗口，再去掉连续重复的横坐标。
+    const { companion } = globalThis.__dragonGirlApp;
+    const window = companion.windows.get('character');
+    const setBounds = window.setBounds;
+    const positions = [], host = [], actual = [];
+    const start = performance.now(), origin = window.getBounds(), hostX = companion.followTarget.x;
+    // 只保留本轮宿主相对位移，过滤中途的层级等无关快照。
+    if (isMac) globalThis.__recordHostMove = x => {
+      if (Number.isFinite(x) && host.at(-1)?.[1] !== x - hostX) host.push([performance.now() - start, x - hostX]);
+    };
+    // 先移动窗口，再去掉连续重复的横坐标。macOS 只计入窗口已实际到达的位置。
     window.setBounds = (bounds, animate) => {
-      setBounds(bounds, animate);
-      const x = isMac ? window.getBounds().x : bounds.x;
+      setBounds.call(window, bounds, animate);
+      const measured = isMac ? window.getBounds() : bounds;
+      const x = measured.x;
       if (positions.at(-1) !== x) positions.push(x);
+      if (isMac) actual.push([performance.now() - start, x - origin.x, measured.y - origin.y,
+        measured.width - origin.width, measured.height - origin.height]);
+    };
+    // 恢复原方法，后面的菜单和焦点检查不再采样。
+    globalThis.__finishGlide = () => {
+      window.setBounds = setBounds;
+      delete globalThis.__recordHostMove;
+      delete globalThis.__finishGlide;
+      return { positions: isMac ? positions.length : new Set(positions).size, host, actual };
     };
   }, isMac);
   await send(host, 'glide');
   await until(async () => (await fs.stat(path.join(host.directory, 'glide-complete')).catch(() => null))?.isFile(), '连续移动未完成');
   await until(async () => JSON.stringify((await companionState()).character) === JSON.stringify(glideOrigin), '往返移动后角色未对齐');
-  const positions = await application.evaluate((_, isMac) => isMac
-    ? globalThis.__followMovePositions.length : new Set(globalThis.__followMovePositions).size, isMac);
+  const { positions, host: observed, actual } = await application.evaluate(() => globalThis.__finishGlide());
+  if (isMac) {
+    const frames = JSON.parse(await fs.readFile(path.join(host.directory, 'glide-complete'), 'utf8'));
+    console.log('连续跟随实测', { fixture: glideStats(frames), bridge: glideStats(observed), character: glideStats(actual) });
+    // 保持原来的 72 步和 44 个实测落点门槛，另验宿主轨迹和角色的尺寸、纵坐标、最终位置。
+    assert.equal(frames.length, 72);
+    frames.forEach(([, x], i) => assert.equal(x, Math.abs(i + 1 - 36) * 2 - 72));
+    assert.ok(actual.every(([, , y, w, h]) => y === 0 && w === 0 && h === 0), '水平移动时角色纵坐标或大小发生变化');
+    assert.equal(actual.at(-1)?.[1], 0, '角色实际窗口没有回到原位');
+  }
   // macOS 宿主在约 1.2 秒内移动 72 次，40ms 轮询无法达到这个下限。
   assert.ok(positions >= (isMac ? 44 : 14), `连续移动只更新了 ${positions} 个位置，角色跟随滞后`);
   if (originalOffsets) await application.evaluate((_, offsets) => {

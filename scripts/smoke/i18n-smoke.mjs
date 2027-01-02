@@ -209,6 +209,15 @@ async function checkCompanionCopy(page, messages) {
   await choices.locator('button').first().press('ArrowRight');
   assert.equal(await choices.locator('button:focus').textContent(), messages['white-art.' + ART_STYLES[1]]);
   assert.equal(await choices.locator('[aria-pressed="true"]').textContent(), messages['white-art.original']);
+  // 真实桌面切语言后检查分类、选项和辅助说明。浏览套装不能替用户换装。
+  const cosplay = page.locator('.dragon-slot[data-slot="cosplay"]');
+  assert.equal(await cosplay.textContent(), messages['companion-config.cosplay']);
+  await cosplay.click();
+  assert.equal(await choices.getAttribute('aria-label'),
+    messages['companion-config.choose-part'].replace('{part}', messages['companion-config.cosplay']));
+  assert.deepEqual(await choices.locator('button').allTextContents(),
+    [messages['dragon-gear.restore'], messages['dragon-gear.femme-soule']]);
+  assert.equal(await choices.locator('[aria-pressed="true"]').textContent(), messages['dragon-gear.restore']);
   await assert.rejects(page.evaluate(() => window.dragonGirl.command('dragon-equipment',
     { characterId: 'maro', slotId: 'white-art', itemId: 'wool' })), error => error.message.includes(messages['dashboard.art-style-unavailable']));
 }
@@ -385,7 +394,7 @@ try {
   await chooseLanguage(reopened, SYSTEM_LOCALE, detected);
   assert.equal(JSON.parse(await fs.readFile(preferences, 'utf8')).motion, false);
   assert.deepEqual(errors, []);
-  console.log('跟随系统、语言持久化、时间轴及六种语言的发布历史和重置检测均通过。');
+  console.log('跟随系统、语言持久化、时间轴及六种语言的换装入口、发布历史和重置检测均通过。');
 } finally {
   await application?.close().catch(() => {});
   await fs.rm(directory, { recursive: true, force: true });

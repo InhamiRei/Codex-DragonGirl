@@ -1,4 +1,5 @@
 import { basicExpressionEnabled } from '../../shared/status-expressions.js';
+import { activeActions, FEMME, isFemme } from '../../shared/femme-actions.js';
 import { screen } from 'electron';
 import { characterSize, clamp, constrainCharacter, snapCharacter, capturePlacement, resizeCharacter, containsPoint } from '../../shared/geometry.js';
 import { eyeTrackingEnabled } from '../../shared/gaze.js';
@@ -46,11 +47,17 @@ export function withInteraction(Base) {
         }
       } else {
         this.toggleBubble();
-        // 只有手势状态机判定为轻戳才通知双耳，独立于点击后的气泡和表情。
-        if (characterByAsset(this.appearance.asset)?.id === 'dragon')
-          this.windows.get('character').webContents.send('dg:poke');
-        // 插件给日常语录指定的表情不能被默认点击反馈覆盖。
-        if (!this.pluginBubbleVisible && basicExpressionEnabled(this.appearance.settings, 'tap')) this.showExpression('happy');
+        // 轻戳与任务完成使用不同通道。插件语录拥有表情时让位，拖动和取消均不会进入这里。
+        const settings = activeActions(this.appearance.settings);
+        const tap = !this.pluginBubbleVisible && basicExpressionEnabled(settings, 'tap');
+        const dragon = characterByAsset(this.appearance.asset)?.id === 'dragon';
+        if (dragon && !this.appearance.pack && isFemme(settings)) {
+          if (tap && settings.expressionsEnabled !== false)
+            this.windows.get('character').webContents.send('dg:poke', FEMME);
+        } else {
+          if (dragon) this.windows.get('character').webContents.send('dg:poke', 'dragon');
+          if (tap) this.showExpression('happy');
+        }
       }
       this.windows.get('character').webContents.send('dg:dragging', false);
       this.pollCursor(true);

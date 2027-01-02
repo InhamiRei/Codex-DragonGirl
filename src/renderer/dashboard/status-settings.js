@@ -5,13 +5,19 @@ import { SAD_DURATION } from '../../shared/sad.js';
 import { workTilt } from '../dragon-work.js';
 import { syncSelects } from '../select.js';
 import { EyeTracker } from '../eyes.js';
-import { dragonHairstyle, dragonOutfit, dragonEyeTone } from '../../shared/dragon-gear.js';
+import { dragonLook } from '../../shared/dragon-gear.js';
 import { loadDragonPortrait, tintedDragonPortrait } from '../dragon-portrait.js';
 import { paintStatus, paintCodeRain } from '../status-art.js';
 import { summonArt, paintSummon, SUMMON_TOP, SUMMON_WIDTH } from '../status-summon.js';
 import { prepareReadingFonts } from '../reading-fonts.js';
 import { DURATIONS, canCloseEyes } from '../../shared/status-cycle.js';
 import { t } from '../../shared/i18n.js';
+import { FEMME, FEMME_DANCES, FEMME_FACES, FEMME_IDLE, isFemme } from '../../shared/femme-actions.js';
+import { LEAVE_MS } from '../../shared/work-transition.js';
+import { paintFemme } from '../femme/paint.js';
+import { TIMING } from '../femme/pose.js';
+import { previewPerformance } from '../femme/timeline.js';
+import { ActionDrafts } from './action-drafts.js';
 
 // 为运行时创建的控件保留翻译键，切换语言时与静态表单一起刷新。
 const element = (type, key, className) => {
@@ -39,12 +45,11 @@ function originalActions() {
 
 // 读取当前角色草稿对应的发型、服饰、画风和眼部图集。
 export async function previewArt(settings = {}) {
-  const hair = dragonHairstyle(settings.dragonHairstyleId);
+  const { hairstyle: hair, outfit, tone, artStyle } = dragonLook(settings);
   const asset = new URL('../../../' + hair.image, import.meta.url).href;
-  const tone = dragonEyeTone(settings);
-  const image = await loadDragonPortrait(asset,dragonOutfit(settings.dragonOutfitId),settings.whiteArtStyle,{tone});
+  const image = await loadDragonPortrait(asset, outfit, artStyle, { tone });
   const portrait = tintedDragonPortrait(image,tone);
-  portrait.dataset.outfit = dragonOutfit(settings.dragonOutfitId).id;
+  portrait.dataset.outfit = outfit.id;
   const [eyes, hands, eyeAtlas] = image.actions ? [] : await originalActions();
   return { portrait, asset, closed:image.whiteBlink ?? eyes, clean:image.whiteBlinkClean,
     hands:image.actions?.hands ?? hands, eyeShapes:image.whiteBlinkShape, eyeAtlas,
@@ -90,12 +95,13 @@ function makePreview(panel, getSettings) {
     cancel();
     const request = sequence;
     const settings = getSettings();
-    const key = JSON.stringify([settings.dragonHairstyleId, settings.dragonOutfitId,
+    const exclusive = isFemme(settings) && scene !== 'circles';
+    const key = JSON.stringify([settings.dragonHairstyleId, settings.dragonOutfitId, settings.dragonCosplayId,
       settings.whiteArtStyle, settings.dragonEyeId, settings.dragonEyeColor]);
-    const name = choice === 'random' ? ACTION_CHOICES[scene][1] : choice;
-    title.textContent = actionTitle(name);
+    const name = exclusive ? scene : choice === 'random' ? ACTION_CHOICES[scene][1] : choice;
+    title.textContent = exclusive ? t('femme.' + scene) : actionTitle(name);
     const detail = isWorkAction(name) || name === 'badge' ? 'actions.' + name + '-help' : 'status.' + scene + '-help';
-    description.textContent = t(detail);
+    description.textContent = t(exclusive ? 'femme.' + scene + '-help' : detail);
     panel.querySelector('#action-disabled').hidden = enabled;
     let art, helpers;
     try {
@@ -105,9 +111,11 @@ function makePreview(panel, getSettings) {
       }
       art = await cached;
       if (request !== sequence) return;
-      if (name === 'skill') await prepareReadingFonts();
-      if (name === 'summon') helpers = await summonArt(art.portrait.dataset.artStyle || 'original');
-      if (BASIC_EXPRESSIONS.includes(scene)) await (prepared ??= eyes.prepareSad());
+      if (!exclusive) {
+        if (name === 'skill') await prepareReadingFonts();
+        if (name === 'summon') helpers = await summonArt(art.portrait.dataset.artStyle || 'original');
+        if (BASIC_EXPRESSIONS.includes(scene)) await (prepared ??= eyes.prepareSad());
+      }
     } catch {
       if (request !== sequence) return;
       cached = prepared = null;
@@ -118,10 +126,35 @@ function makePreview(panel, getSettings) {
     if (request !== sequence) return;
     stage.hidden = false;
     // 压缩法阵和分身在头顶留白，切换回普通手势时恢复原始比例。
-    const expanded = helpers || name === 'compact';
+    const expanded = !exclusive && (helpers || name === 'compact');
     stage.classList.toggle('summoning', !!expanded);
-    canvas.width = expanded ? Math.round(SUMMON_WIDTH * .6) : 600;
-    canvas.height = expanded ? Math.round((SUMMON_TOP + 889) * .6) : 533;
+    const width = expanded ? Math.round(SUMMON_WIDTH * .6) : 600;
+    const height = expanded ? Math.round((SUMMON_TOP + 889) * .6) : 533;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    if (exclusive) {
+      // 使用与真实挂件相同的画布和动作，无额外翻转、发光、代码雨或分身留白。
+      const still = settings.motion === false;
+      const span = TIMING[name] + (name === 'think' ? TIMING.idea + LEAVE_MS : 0) + LEAVE_MS;
+      panel.dataset.action = 'femme-' + name;
+      let start = performance.now();
+      // 悬停和键盘预览只推进浏览器自身的表演，不发送任何任务或交互消息。
+      function playFemme() {
+        if (request !== sequence) return;
+        const age = Math.min(performance.now() - start, span);
+        paintFemme(canvas, art.portrait, previewPerformance(name,age,still));
+        if (still) return;
+        if (age < span) frame = requestAnimationFrame(playFemme);
+        else replay = setTimeout(() => {
+          start = performance.now();
+          playFemme();
+        }, 650);
+      }
+      playFemme();
+      return;
+    }
     layer.width = canvas.width;
     layer.height = canvas.height;
     let round = 0;
@@ -202,9 +235,14 @@ function actionLabel(name) {
 
 // 动作页和所有设置共用草稿。预设改变映射，单项变更只影响对应场景。
 export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dragon' })) {
+  const drafts = new ActionDrafts(form);
   const pane = form.querySelector('[data-settings-pane="actions"]');
   const panel = pane.querySelector('#action-preview');
-  const preview = makePreview(panel, () => ({ ...getSettings(), motion: form.elements.motion?.checked ?? true }));
+  const preview = makePreview(panel, () => {
+    const current = getSettings();
+    return { ...current, characterId:form.elements.characterId?.value || current.characterId,
+      motion:form.elements.motion?.checked ?? true };
+  });
   const list = form.querySelector('#status-options'), master = form.elements.expressionsEnabled;
   const circles = form.querySelector('#quota-circles-row'), preset = form.elements.actionPreset;
   const extras = form.querySelector('#status-dragon'), basic = form.querySelector('#status-basic');
@@ -217,8 +255,9 @@ export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dr
     if (!dragon || !active || document.hidden) return;
     const row = pane.querySelector('[data-scene="' + scene + '"]');
     if (!row) return;
-    const choice = choices.get(scene)?.value || scene;
-    const enabled = (scene === 'circles' || master.checked) && (form.elements[statusKey(scene)]?.checked ?? true);
+    const choice = drafts.wearing ? scene : choices.get(scene)?.value || scene;
+    const key = FEMME_IDLE.includes(scene) ? 'idleActionCycle' : FEMME_FACES.includes(scene) ? 'idleFaceCycle' : statusKey(scene);
+    const enabled = (scene === 'circles' || master.checked) && (form.elements[key]?.checked ?? true);
     if (!force && painted === choice && selected === scene && panel.dataset.action) return;
     pane.querySelector('[data-current]')?.removeAttribute('data-current');
     row.setAttribute('data-current', '');
@@ -259,6 +298,7 @@ export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dr
       }
       // 主动选择一个动作时同步启用该项，原来关闭的其它场景不受影响。
       select.addEventListener('change', () => {
+        if (drafts.wearing) return;
         preset.value = 'custom';
         const control = form.elements[statusKey(scene)];
         if (control) control.checked = true;
@@ -269,6 +309,15 @@ export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dr
       choices.set(scene, select);
       label.htmlFor = select.id;
     }
+    // 专属项为固定表演，只显示名称；原有选择控件留在表单内保留未保存的自定义映射。
+    // 点击专属动作名只重播预览。即使自动流汗等分项已关闭，也不用先改变偏好。
+    const fixed = element('button', null, 'femme-name');
+    fixed.type = 'button';
+    fixed.addEventListener('click', () => select(scene,true));
+    fixed.hidden = true;
+    fixed.dataset.i18n = 'femme.' + scene;
+    fixed.id = 'femme-' + scene;
+    row.append(fixed);
     if (scene !== 'waiting') {
       const input = element('input', null, 'switch');
       input.name = input.id = statusKey(scene);
@@ -293,8 +342,45 @@ export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dr
   other.append(extraHeading);
   for (const scene of ['stopped', 'summon', 'sweat']) addScene(other, scene);
 
+  // 普通装扮仍保留原来的信封下拉框。专属装扮多一个可独立关闭的举杯开关。
+  const waitRow = group.querySelector('[data-scene="waiting"]');
+  const waitSwitch = element('input',null,'switch');
+  waitSwitch.name = waitSwitch.id = 'statusWaiting';
+  waitSwitch.type = 'checkbox';
+  waitSwitch.setAttribute('role', 'switch');
+  waitSwitch.setAttribute('aria-labelledby', 'statusWaiting-label');
+  const idleLists = [];
+  // 两种待机选项及舞步在开关外展示，未开启自动播放时仍可试演。
+  for (const [id,names] of [['face', FEMME_FACES],['action', FEMME_IDLE]]) {
+    const strip = element('div', null, 'femme-previews');
+    strip.hidden = true;
+    let dances;
+    for (const name of names) {
+      if (FEMME_DANCES.includes(name) && !dances) {
+        dances = element('div', null, 'femme-dances');
+        const heading = element('span', null, 'femme-dance-title');
+        heading.dataset.i18n = 'femme.dances';
+        dances.append(heading);
+        strip.append(dances);
+      }
+      const button = element('button', null, 'femme-preview');
+      button.type = 'button';
+      button.dataset.i18n = 'femme.' + name;
+      wire(button,name);
+      button.addEventListener('click', () => select(name,true));
+      (FEMME_DANCES.includes(name) ? dances : strip).append(button);
+    }
+    form.querySelector('#idle-' + id + '-cycle').parentElement.after(strip);
+    idleLists.push(strip);
+  }
+
   // 切换到手势预设时一次启用对应的可选动作。经典预设不清空用户原有分项选择。
   preset.addEventListener('change', () => {
+    if (drafts.wearing || preset.value === FEMME) {
+      preset.value = drafts.wearing ? FEMME : getSettings().actionPreset || 'classic';
+      syncSelects(list);
+      return;
+    }
     if (preset.value !== 'custom') {
       const type = preset.value === 'gestures' ? 1 : 0;
       for (const [scene, input] of choices) {
@@ -312,6 +398,29 @@ export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dr
     const settings = getSettings();
     const role = form.elements.characterId?.value || settings.characterId;
     dragon = role === 'dragon' && !settings.characterAsset;
+    const wearing = isFemme({ ...settings, characterId: role });
+    if (wearing && !waitSwitch.isConnected) waitRow.append(waitSwitch);
+    drafts.switchTo(wearing, settings);
+    if (!wearing) waitSwitch.remove();
+    for (const option of preset.options) option.disabled = (option.value === FEMME) !== wearing;
+    for (const [name, input] of choices) {
+      const row = input.closest('[data-scene]');
+      row.querySelector('.action-choice').hidden = input.disabled = wearing || !dragon;
+      row.querySelector('label').htmlFor = wearing || !dragon ? statusKey(name) : input.id;
+    }
+    for (const title of list.querySelectorAll('.femme-name')) {
+      title.hidden = !wearing;
+      const input = title.closest('[data-scene]').querySelector('.switch');
+      if (input && wearing) input.setAttribute('aria-describedby', title.id);
+      else input?.removeAttribute('aria-describedby');
+    }
+    for (const strip of idleLists) strip.hidden = !wearing;
+    for (const id of ['face','action']) {
+      const copy = form.querySelector('#idle-' + id + '-cycle-help');
+      copy.dataset.i18n = (wearing ? 'femme.' : 'ui.') + 'idle-' + id + '-cycle-help';
+      copy.textContent = t(copy.dataset.i18n);
+    }
+    if (!wearing && (FEMME_IDLE.includes(selected) || FEMME_FACES.includes(selected))) selected = 'wink';
     const supported = supportsBasicSettings(role, settings.characterAsset);
     list.hidden = !supported;
     list.disabled = !master.checked;
@@ -319,10 +428,9 @@ export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dr
     form.querySelector('#action-type').hidden = preset.disabled = !dragon;
     group.hidden = group.disabled = extras.hidden = extras.disabled = !dragon;
     circles.hidden = form.elements.statusCircles.disabled = panel.hidden = !dragon;
-    basic.querySelector('.action-choice').hidden = choices.get('success').disabled = !dragon;
-    basic.querySelector('label').htmlFor = dragon ? 'actionSuccess' : 'statusSuccess';
+    syncSelects(list);
     const help = form.querySelector('#status-help');
-    help.dataset.i18n = dragon ? 'status.help' : 'status.basic-help';
+    help.dataset.i18n = wearing ? 'femme.help' : dragon ? 'status.help' : 'status.basic-help';
     help.textContent = t(help.dataset.i18n);
     help.hidden = !supported;
     form.querySelector('#idle-face-options').hidden = !form.elements.idleFaceCycle.checked;
@@ -334,6 +442,7 @@ export function bindStatusSettings(form, getSettings = () => ({ characterId: 'dr
     else select(selected, true);
   }
   // 离开动作页时撤销正在解码的请求、眨眼、手势循环和定时器。
+  sync.drafts = drafts;
   sync.setActive = visible => {
     // 只有打开动作页时才监听窗口可见性，离开后不再重建预览或响应后台事件。
     if (!!visible !== active) {

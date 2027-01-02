@@ -12,6 +12,37 @@ jobs:
   # 将桌面工作流作为同一次候选的必要条件，各系统只运行一次相同输入的基础测试和升级。
   desktop:
     uses: ./.github/workflows/desktop-tests.yml
+  # 逐帧、草稿和六语窄窗只在一个离线无头浏览器中检查。桌面组仍负责真实原生菜单与跟随。
+  cosplay:
+    name: 换装、六语预览与动作逐帧验收
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: 准备锁定版本的无头内核和中日韩字体
+        run: |
+          npm ci --ignore-scripts
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          ./node_modules/.bin/playwright install --only-shell chromium
+      - name: 验证换装、动作、六语与各档缩放
+        env:
+          DG_COSPLAY_SHOTS: ${{ runner.temp }}/cosplay
+        run: timeout --kill-after=5s 240s npm run test:cosplay:headless
+      # 仅归档使用内存设置生成的示例，供核对长译文、袖口与领口。不得附加到公开安装包中。
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cosplay-preview
+          path: ${{ runner.temp }}/cosplay/*.png
+          if-no-files-found: error
+          retention-days: 14
   # 所有平台使用已签署的正式目录，构建机仅保存公钥和可公开下载的文件。
   plugins:
     name: 校验线上插件与生产签名
@@ -60,7 +91,7 @@ jobs:
       shared_checks: true
   assemble:
     name: 核对并汇总六个安装包
-    needs: [desktop, windows, linux, macos]
+    needs: [desktop, cosplay, windows, linux, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

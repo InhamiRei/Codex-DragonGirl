@@ -13,6 +13,16 @@ New installations use [classic actions by astray02](https://github.com/InhamiRei
 - Choose **Gestures** to enable the reactions contributed by [wymdxiao in #50](https://github.com/InhamiRei/Codex-DragonGirl/pull/50). DragonGirl rests her chin on her hand when starting a task, types when using tools, holds up a letter while waiting for input and raises both hands when the last main task finishes successfully. The star envelope stays clickable. The original loose-hair portrait in white uses separate left and right arm artwork.
 - **Custom** lets you mix actions. For example, choose typing for commands and a magnifier for web searches. Changing any action selects Custom automatically. Thinking, commands and completion also offer **Random**. Extending the same action keeps the original pick. Turning off expressions leaves bubbles, sounds and notifications intact.
 
+### Femme Soule
+
+Open **Companion Setup → Cosplay → Femme Soule** to use her dedicated actions. The action type stays locked while she wears this look. **Restore look** brings back your everyday preset and custom choices. The two looks share the master switch, size, gaze tracking and natural blinks. Each remembers its own scene switches and idle cycles, starting with the preferences you already had.
+
+She shakes a cocktail shaker for commands, lifts a little gold magnifier for searches, reads a drink menu for files and raises a glass while waiting. Her ears droop when she gets busy. If her hands are full, a single bead of sweat appears. Tap her and she pauses with her props in hand, tilts her head, then goes back to work. When the task ends, she puts them down and gives a little cheer, tears up or raises a palm to stop. The envelope stays clickable even with the glass turned off.
+
+Click an action name in **System Settings → Actions** to preview it. Try **Ear bounce**, **One-fist bop** and **Tipsy swing** under **Actions → Tavern dances** in the context or tray menu. You can preview dances and sweat even with their automatic triggers off. Enable animation feedback, natural blinking and **Cycle actions** to include dances in the idle cycle. They never start automatically during work or while a request is waiting for you.
+
+This unofficial DragonGirl cosplay draws inspiration from [PUKEY GODDESS SHOT TRICK](https://store.steampowered.com/app/4150720/PUKEY_GODDESS_SHOT_TRICK/).
+
 ### Tasks and tools
 
 | Event | Classic action |

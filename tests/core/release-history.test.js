@@ -29,6 +29,14 @@ test('语言目录自动列出已安装语言并覆盖离线发布历史', () =>
     for (const [locale, label] of titles) {
       useLanguage(languageFor(locale));
       assert.equal(t('changelog.title'), label);
+      // 离线更新说明必须用该语言的真实入口名，便于用户按说明穿上、预览和恢复装扮。
+      const cosplay = languageFor(locale).catalog.releases['1.11.3'];
+      assert.deepEqual(releaseTranslation('1.11.3'), cosplay);
+      const details = cosplay.slice(1).join(' ');
+      for (const key of ['ui.companion-setup', 'companion-config.cosplay', 'dragon-gear.femme-soule',
+        'actions.tab', 'femme.dances', 'dragon-gear.restore']) {
+        assert.ok(details.includes(t(key)), locale + ' 缺少真实入口 ' + key);
+      }
       // 六语分别包含卡片、同频轮播和独立发布的小屋，保留上一版的动作设置与角色记录。
       const cycleNotes = languageFor(locale).catalog.releases['1.11.2'];
       assert.equal(cycleNotes.length, 4, locale);
@@ -50,12 +58,16 @@ test('语言目录自动列出已安装语言并覆盖离线发布历史', () =>
       for (const [version] of RELEASE_DATES) assert.ok(releaseTranslation(version).length > 1, version);
     }
     // 离线历史收录上一版的实际发布时间，当前版本由应用提供，不能提前编造日期。
-    assert.deepEqual(RELEASE_DATES[0], ['1.11.0', '2026-12-31T03:14:43Z']);
+    assert.deepEqual(RELEASE_DATES.slice(0, 6), [
+      ['1.11.2', '2026-12-31T09:03:14Z'],
+      ['1.11.1', '2026-12-31T08:47:46Z'],
+      ['1.11.0', '2026-12-31T03:14:43Z'],
+      ['1.10.7', '2026-12-28T08:27:17Z'],
+      ['1.10.6', '2026-12-27T06:42:35Z'],
+      ['1.10.5', '2026-12-25T08:12:33Z'],
+    ]);
     assert.equal(RELEASE_DATES.some(([version]) => version === '1.10.8'), false);
-    assert.equal(RELEASE_DATES.some(([version]) => version === '1.11.1'), false);
-    assert.deepEqual(RELEASE_DATES[1], ['1.10.7', '2026-12-28T08:27:17Z']);
-    assert.deepEqual(RELEASE_DATES[2], ['1.10.6', '2026-12-27T06:42:35Z']);
-    assert.deepEqual(RELEASE_DATES[3], ['1.10.5', '2026-12-25T08:12:33Z']);
+    assert.equal(RELEASE_DATES.some(([version]) => version === '1.11.3'), false);
   } finally {
     useLanguage(languageFor('zh-CN'));
   }

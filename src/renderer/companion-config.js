@@ -2,7 +2,7 @@ import { localizedFields, t } from '../shared/i18n.js';
 import { CHARACTERS } from '../shared/characters.js';
 import { packOutfit } from '../shared/character-packs.js';
 import { packPortrait } from './pack-portrait.js';
-import { DRAGON_GEAR, dragonEyeTone, dragonHairstyle, dragonOutfit } from '../shared/dragon-gear.js';
+import { DRAGON_GEAR, dragonLook, dragonOutfit } from '../shared/dragon-gear.js';
 import { artPreviewSheet, artStyleFor, artStyleSlot } from '../shared/art-styles.js';
 import { KANNA_OUTFITS, kannaOutfit } from '../shared/kanna-outfits.js';
 import { loadDragonPortrait, paintDragonPortrait } from './dragon-portrait.js';
@@ -28,6 +28,7 @@ const GEAR_TARGETS = {
   'white-art': [278, 554],
   eyes: [420, 746],
   hair: [1001, 444],
+  cosplay: [1120, 620],
   clothes: [780, 1130],
 };
 
@@ -266,7 +267,7 @@ export class CompanionConfigView {
         this.showSlot(this.activeSlotId === id ? null : id);
         this.updateGear();
         // 先标出当前画风，再计算滚动范围，避免初次展开时选中底色短暂闪烁。
-        if (isStyleSlot(this.activeSlot))
+        if (isStyleSlot(this.activeSlot) || this.activeSlot?.setting === 'dragonCosplayId')
           this.picker.scrollIntoView({ block: 'nearest', container: 'nearest', behavior: 'instant' });
       });
       // 龙娘的瞳孔附加自选色标记，各款发型和服饰直接显示对应缩略图。
@@ -514,27 +515,30 @@ export class CompanionConfigView {
       this.queuePreview({ image: portrait.idle, pack: { portrait, layers }, artStyle: this.packKey });
       return;
     }
-    const artStyle = artStyleFor(this.settings, id);
+    const look = id === 'dragon' ? dragonLook(this.settings) : null;
+    const artStyle = look?.artStyle ?? artStyleFor(this.settings, id);
     const artTile = this.slots.get('white-art').tile;
     // 导入自定义图时关闭内置角色正在展开的画风卡。
     const hidden = Boolean(this.settings.characterAsset);
+    const cosplayTile = id === 'dragon' ? this.slots.get('cosplay').tile : null;
     if (artTile.hidden !== hidden) {
       // 隐藏按钮后浏览器会清空当前焦点，须在隐藏前记住它是否位于画风分类或其选项。
       const active = this.root.ownerDocument.activeElement;
-      const styleOpen = this.activeSlot?.id === 'white-art';
-      const lostStyle = hidden && (artTile === active || (styleOpen && this.options.contains(active)));
+      const styleOpen = this.activeSlot?.id === 'white-art' || this.activeSlot?.setting === 'dragonCosplayId';
+      const lostStyle = hidden && (artTile === active || cosplayTile === active || (styleOpen && this.options.contains(active)));
       artTile.hidden = hidden;
+      if (cosplayTile) cosplayTile.hidden = hidden;
       if (hidden && styleOpen) this.showSlot(null);
       if (lostStyle) this.restoreFocus();
       this.updateGearLinks();
     }
     const name = t('white-art.' + artStyle);
     if (artTile.title !== name) artTile.title = name;
-    this.updateSelection('white-art', artStyle);
-    if (id === 'dragon') {
-      this.updateDragonGear(artStyle);
+    if (look) {
+      this.updateDragonGear(look);
       return;
     }
+    this.updateSelection('white-art', artStyle);
     let outfit;
     if (id === 'kanna') outfit = kannaOutfit(this.settings.kannaOutfitId);
     if (id === 'maro') outfit = maroOutfit(this.settings.maroOutfitId);
@@ -563,13 +567,26 @@ export class CompanionConfigView {
   }
 
   // 独立读取发型、服饰和瞳色，让换装与调色共用同一张试穿预览。
-  updateDragonGear(artStyle = artStyleFor(this.settings, 'dragon')) {
+  updateDragonGear(look = dragonLook(this.settings)) {
     const settings = this.settings;
-    const hairstyle = dragonHairstyle(settings.dragonHairstyleId);
-    const outfit = dragonOutfit(settings.dragonOutfitId);
-    this.updateChoice('hair', hairstyle);
-    this.updateChoice('clothes', outfit);
-    const savedTone = dragonEyeTone(settings);
+    const { hairstyle, outfit, artStyle } = look;
+    const parts = outfit.parts;
+    this.updateSelection('cosplay', parts ? outfit.id : 'off');
+    // 选普通部件时允许点回之前的款式，此时不把被整套覆盖的选项标为已穿戴。
+    this.updateSelection('white-art', parts ? null : artStyle);
+    this.updateChoice('hair', parts ? { icon: parts.hair } : hairstyle);
+    this.updateChoice('clothes', parts ? { icon: parts.clothes } : outfit);
+    for (const id of ['eyes', 'horns']) {
+      const card = this.slots.get(id);
+      const icon = ASSET_ORIGIN + (parts?.[id] ?? card.slot.choices[0].icon);
+      if (card.image.src !== icon) card.image.src = icon;
+      if (id === 'horns' && this.activeSlotId === id) {
+        const option = this.options.querySelector('img');
+        if (option.src !== icon) option.src = icon;
+        this.options.querySelector('.dragon-gear-name').textContent = parts ? outfit.name : card.slot.choices[0].name;
+      }
+    }
+    const savedTone = look.tone;
     if (this.eyeTone !== savedTone) {
       this.eyeTone = savedTone;
       this.eyeSwatch.hidden = savedTone === null;
@@ -584,20 +601,24 @@ export class CompanionConfigView {
         if (input.value !== value) input.value = value;
         chip.style.backgroundColor = value;
       }
-      if (this.color.tone !== tone) {
+      if (this.color.tone !== tone || this.color.cosplay !== Boolean(parts)) {
+        this.color.cosplay = Boolean(parts);
         this.color.tone = tone;
-        preset.toggleAttribute('data-selected', tone === null);
-        preset.setAttribute('aria-pressed', String(tone === null));
+        preset.toggleAttribute('data-selected', !parts && tone === null);
+        preset.setAttribute('aria-pressed', String(!parts && tone === null));
         picker.toggleAttribute('data-selected', tone !== null);
       }
     }
-    this.queuePreview({ image: hairstyle.image, hairstyle, outfit, tone, artStyle });
+    // 自选色草稿与画风小样都针对选定新部件后恢复的日常穿搭。
+    const preview = this.draftColor ? dragonLook({ ...settings, dragonCosplayId: 'off' }) : look;
+    this.queuePreview({ ...preview, image: hairstyle.image, tone });
   }
 
   // 展开画风后，小图同步当前发型和服装。各张卡只展示图集里对应的一格。
   updateStyleSamples({ hairstyle, outfit }) {
     if (this.activeSlot?.id !== 'white-art') return;
-    const sheet = artPreviewSheet(this.character.id, hairstyle, outfit);
+    const sheet = artPreviewSheet(this.character.id, hairstyle,
+      outfit?.parts ? dragonOutfit(this.settings.dragonOutfitId) : outfit);
     if (sheet === this.previewSheet) return;
     this.previewSheet = sheet;
     const { choices } = this.activeSlot;

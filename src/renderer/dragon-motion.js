@@ -11,6 +11,13 @@ const PATCHES = [
   { x: 0, y: 858, width: 148, height: 182, drive: 2, weight: lockWeight, left: true, pivot: [105, 914] },
   { x: 1218, y: 934, width: 112, height: 162, drive: 3, weight: lockWeight, left: false, pivot: [1254, 1002] },
 ];
+// 粉发的长垂耳比尖耳低，耳尖和发梢分区取样，避免眨眼、轻戳时拉长缺口或擦到眉毛。
+const PENDANT_PATCHES = [
+  { x: 0, y: 496, width: 272, height: 490, vertical: true, drive: 0, weight: pendantEar, left: true },
+  { x: 1058, y: 496, width: 272, height: 490, vertical: true, drive: 0, weight: pendantEar, left: false },
+  { x: 54, y: 986, width: 246, height: 190, drive: 2, weight: pinkLock, left: true, pivot: [220, 1014] },
+  { x: 1030, y: 986, width: 246, height: 190, drive: 3, weight: pinkLock, left: false, pivot: [1110, 1014] },
+];
 // 左右发尖分别受力，向外张开的方向相反，右边稍晚一点落回。
 const LOCKS = [
   { angle: 0.24, side: -1, frequency: 10.2, damping: 0.78, delay: 20, idle: 0.43, phase: -0.4 },
@@ -32,6 +39,19 @@ const SHIFT_MINIMUMS = [0.01, 0.01, 0.00015, 0.00015];
 function smooth(value) {
   const t = Math.max(0, Math.min(1, value));
   return t * t * (3 - 2 * t);
+}
+
+// 耳根固定在两侧鬓发内，缺口和黑扣随耳尖一起移动，垂耳末端给爱心收耳留出余量。
+function pendantEar(x, y, left) {
+  const inset = left ? x : EYE_ARTWORK.width - x;
+  const falloff = 986 - Math.max(0, inset - 70) * .72;
+  return .65 * smooth((270 - inset) / 190) * smooth((y - 498) / 130) * smooth((falloff - y) / 80);
+}
+
+// 短卷发只转动外侧发尖，肩膀和领结固定在原位。
+function pinkLock(x, y, left) {
+  const inset = left ? x : EYE_ARTWORK.width - x;
+  return .6 * smooth((296 - inset) / 145) * smooth((y - 988) / 80) * smooth((1172 - y) / 59);
 }
 
 // 一次轻戳只播放两轮抬起再落下；每轮首尾速度归零，第二轮稍轻。
@@ -232,7 +252,8 @@ export class DragonMotion {
     if (image !== this.image || width !== this.width || height !== this.height) {
       this.image = image;
       // 呆毛收进帽子后，视线转向只带动露在外面的耳朵和发梢。
-      this.cowlickCovered = Boolean(dragonOutfit(image.dataset?.outfit).hat);
+      this.regions = image.dataset?.outfit === 'femme-soule' ? PENDANT_PATCHES : PATCHES;
+      this.cowlickCovered = this.regions === PENDANT_PATCHES || Boolean(dragonOutfit(image.dataset?.outfit).hat);
       this.width = width;
       this.height = height;
       if (!this.canvas.hidden) this.paint(this.shifts);
@@ -366,7 +387,7 @@ export class DragonMotion {
     canvas.height = height;
     context.imageSmoothingQuality = 'high';
     context.drawImage(image, 0, 0, width, height);
-    this.patches = PATCHES.map((region) => preparePatch(context, region));
+    this.patches = this.regions.map((region) => preparePatch(context, region));
     this.surfaceImage = image;
     return true;
   }

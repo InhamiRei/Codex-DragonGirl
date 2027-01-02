@@ -1,4 +1,5 @@
 import { petStatus } from '../core/status-activity.js';
+import { activeActions } from '../shared/femme-actions.js';
 import { activityMode, shadeEnabled } from '../shared/status-expressions.js';
 import { PluginManager } from './plugins.js';
 import { PluginViews, validatePortrait } from './plugin-views.js';
@@ -255,10 +256,11 @@ export class Dashboard {
   // 只在可见状态数据变化时更新角色，不经过管理页或账本。
   syncStatus(pet) {
     const instance = this.latest?.instances.find(i => i.id === pet.instanceId);
-    const tracking = activityMode(this.monitor.settings);
-    const circles = shadeEnabled(this.monitor.settings);
+    const settings = activeActions(this.monitor.settings);
+    const tracking = activityMode(settings);
+    const circles = shadeEnabled(settings);
     const status = tracking || circles
-      ? petStatus(tracking ? this.statusActivity : null, instance, this.separatePets, Date.now(), this.monitor.settings) : null;
+      ? petStatus(tracking ? this.statusActivity : null, instance, this.separatePets, Date.now(), settings) : null;
     if (status && !circles) status.quota = null;
     if (!status && !pet.statusActivity) return;
     if (JSON.stringify(status) === JSON.stringify(pet.statusActivity)) return;
@@ -638,6 +640,8 @@ export class Dashboard {
     if (!slot?.setting || !item || (style ? !Object.hasOwn(ART_STYLE_KEYS, characterId) : characterId !== 'dragon'))
       throw new Error(t(style ? 'dashboard.art-style-unavailable' : 'dashboard.dragongirl-accessory-not-found'));
     const change = { [style ? ART_STYLE_KEYS[characterId] : slot.setting]: item.id };
+    // 单独选定龙娘部件时，在同一笔保存里解除整套覆盖，不影响其它角色的画风。
+    if (characterId === 'dragon' && slotId !== 'cosplay') change.dragonCosplayId = 'off';
     if (slotId === 'eyes' && itemId === 'custom') {
       const picked = parseDragonEyeColor(color);
       if (!picked) throw new Error(t('dashboard.enter-a-six-digit-hexadecimal-eye-color'));
@@ -645,7 +649,7 @@ export class Dashboard {
     }
     const settings = await this.monitor.saveSettings((current) => {
       // 以实际写入时的角色为准，拒绝切换角色或导入自定义图后迟到的画风请求。
-      if (style && (current.characterId !== characterId || current.characterAsset))
+      if ((style || slotId === 'cosplay') && (current.characterId !== characterId || current.characterAsset))
         throw new Error(t('dashboard.art-style-unavailable'));
       return { ...current, ...change };
     }, { refreshUsage: false });

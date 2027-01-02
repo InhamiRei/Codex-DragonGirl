@@ -16,6 +16,7 @@ import { CLI_UNAVAILABLE, CLI_UNAVAILABLE_MESSAGE, GENERIC_RPC_ERROR, readAccoun
 import { AccountSessions } from '../core/quota-session.js';
 import { AutoResume } from '../core/auto-resume.js';
 import { chooseAction } from '../shared/work-actions.js';
+import { activeActions } from '../shared/femme-actions.js';
 import { withResumeClient } from '../core/resume-rpc.js';
 import { normalizeDailyActivity } from '../core/account-activity.js';
 import { normalizeQuota, AlertTracker } from '../core/quota.js';
@@ -383,8 +384,9 @@ export class Monitor extends EventEmitter {
   }
   // 只把目录、间隔和所需的采集范围交给任务线程，子代理提醒仍在派送端过滤。
   configureTaskWorker() {
-    this.taskWorker?.postMessage({ type: 'configure', status: activityMode(this.settings), interval: this.settings.taskCheckSeconds * 1000,
-      toolActions: enabledToolActions(this.settings),
+    const settings = activeActions(this.settings);
+    this.taskWorker?.postMessage({ type: 'configure', status: activityMode(settings), interval: settings.taskCheckSeconds * 1000,
+      toolActions: enabledToolActions(settings),
       instances: this.instances.map(({ id, home }) => ({ id, home })) });
     this.syncTaskWaits();
   }
@@ -787,7 +789,7 @@ export class Monitor extends EventEmitter {
 
   // 重新开启状态采集时同步已有提问和审批的标识，不下发标题、问题或回答。
   syncTaskWaits() {
-    const tracking = activityMode(this.settings);
+    const tracking = activityMode(activeActions(this.settings));
     const waits = [...this.pendingWaits.values()].filter(wait => tracking || wait.event === 'approval')
       .map(({ home, thread, turn, request, event, time }) => ({ home, thread, turn, request, event, time }));
     this.taskWorker?.postMessage({ type: 'task-waits', waits });
@@ -883,9 +885,10 @@ export class Monitor extends EventEmitter {
   }
   // 经典星光仍逐次反馈。举手庆祝只播放在已观测到的最后一次成功，不改变通知与气泡。
   successExpression(task) {
-    if (!basicExpressionEnabled(this.settings, 'success')) return null;
-    if (this.settings.characterId !== 'dragon' || this.settings.characterAsset) return 'happy';
-    if (chooseAction('success', this.settings) !== 'celebrate') return 'happy';
+    const settings = activeActions(this.settings);
+    if (!basicExpressionEnabled(settings, 'success')) return null;
+    if (settings.characterId !== 'dragon' || settings.characterAsset) return 'happy';
+    if (chooseAction('success', settings) !== 'celebrate') return 'happy';
     return task.workComplete ? 'celebrate' : null;
   }
 
@@ -918,12 +921,14 @@ export class Monitor extends EventEmitter {
         this.emit('wait-sound', task.home, task.event);
         continue;
       }
+      // 以派送时穿着的装扮为准，不能读取另一套的失败与中止开关。
+      const actions = activeActions(this.settings);
       this.notify(instance, main ? {
         dialogueKind: task.status === 'complete' ? 'complete' : task.status === 'cancelled' ? 'cancelled' : 'error',
         event: task.status === 'error' ? 'error' : 'complete',
         expression: task.status === 'complete' ? this.successExpression(task)
-          : task.status === 'error' ? (basicExpressionEnabled(this.settings, 'failure') ? 'sad' : null)
-          : task.interrupted && statusEnabled(this.settings) && this.settings.statusStopped ? 'stopped' : null,
+          : task.status === 'error' ? (basicExpressionEnabled(actions, 'failure') ? 'sad' : null)
+          : task.interrupted && statusEnabled(actions) && actions.statusStopped ? 'stopped' : null,
         turnUsage: task.status === 'complete' ? task.turnUsage : null,
         ...(task.status === 'complete' && task.relay ? { relay: task.relay } : {}),
       } : { event: 'complete', text: t('monitor.subagent-completed') });
@@ -1040,8 +1045,9 @@ export class Monitor extends EventEmitter {
     // 语言保存后立即通知界面，避免原生菜单等待限频的采集快照。
     if (saved.locale !== previous.locale) this.emit('locale', saved.locale);
     // 单独开关某个工具时，采集模式可能不变，但预判和补播必须使用新选择。
-    if (saved.taskCheckSeconds !== previous.taskCheckSeconds || activityMode(saved) !== activityMode(previous)
-      || !isDeepStrictEqual(enabledToolActions(saved), enabledToolActions(previous))) this.configureTaskWorker();
+    const before = activeActions(previous), after = activeActions(saved);
+    if (saved.taskCheckSeconds !== previous.taskCheckSeconds || activityMode(after) !== activityMode(before)
+      || !isDeepStrictEqual(enabledToolActions(after), enabledToolActions(before))) this.configureTaskWorker();
     if (!saved.subagentNotifications) this.subagentTaskNotices.length = 0;
     // 只有扫描周期变动时才重置计时器，换装和调整显示偏好都不打断扫描。
     if (refreshUsage && saved.scanSeconds !== previous.scanSeconds) {

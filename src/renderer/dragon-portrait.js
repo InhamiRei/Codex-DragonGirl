@@ -6,6 +6,7 @@ import {
 import { tintIris } from '../shared/dragon-iris.js';
 import { normalizeArtStyle } from '../shared/art-styles.js';
 import { loadLayer, loadWhiteEyelids, loadWhitePlate, prepareIrisMask, tintWhiteArtEyes } from './white-art.js';
+import { cosplayEyelids } from './dragon-cosplay.js';
 
 // 分层原画与眼区、表情和命中判定共用一套原生坐标。
 const root = new URL('../../', import.meta.url);
@@ -48,7 +49,7 @@ function sharedForeground() {
 export async function loadDragonPortrait(asset, outfit = dragonOutfit(), requestedStyle = 'original', { preview = false, tone = null } = {}) {
   const hair = hairstyles.get(asset);
   if (!hair) throw new Error('未知的龙娘发型地址');
-  const material = normalizeArtStyle(requestedStyle);
+  const material = outfit.artwork ? 'original' : normalizeArtStyle(requestedStyle);
   if (material === 'original') return cachedPortrait(hair, outfit, material, preview);
   try {
     const [portrait] = await Promise.all([
@@ -63,7 +64,7 @@ export async function loadDragonPortrait(asset, outfit = dragonOutfit(), request
 
 // 正在解码的请求单独去重，只有成功的画布才进入最近三套缓存。
 function cachedPortrait(hair, outfit, material, preview) {
-  const key = [hair.id, outfit.id, material, preview].join('|');
+  const key = [outfit.artwork ? 'cosplay' : hair.id, outfit.id, material, preview].join('|');
   const cached = portraits.get(key);
   if (cached) {
     portraits.delete(key);
@@ -84,6 +85,14 @@ function cachedPortrait(hair, outfit, material, preview) {
 
 // 原版衣帽按龙角、前发和下巴开好遮挡，静态配置页无需加载眨眼贴图。
 function loadOriginalPortrait(style, outfit, preview) {
+  // 套装本身已按原版画布、眼区和下巴位置标定，禁止裁掉透明留白后再次放大。
+  if (outfit.artwork) return loadLayer(new URL(outfit.artwork, root).href).then(image => {
+    const canvas = portraitCanvas();
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    canvas.dataset.outfit = outfit.id;
+    if (!preview) Object.assign(canvas, cosplayEyelids());
+    return canvas;
+  });
   const artwork = loadLayer(new URL(style.artwork, root).href);
   const [left, top, patchWidth, patchHeight] = DRAGON_TEMPLE_RECT;
   const [shoulderX, shoulderY, shoulderWidth, shoulderHeight] = DRAGON_BODICE_RECT;
