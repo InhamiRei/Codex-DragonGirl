@@ -21,21 +21,33 @@ let app, page, session;
 function observeSnow() {
   const data = window.snowAudit = { frames: 0, workMs: 0, timers: 0, peakTimers: 0, mounts: 0, observers: 0, listeners: 0 };
   const active = new Set();
-  const start = window.setInterval.bind(window), stop = window.clearInterval.bind(window);
-  window.setInterval = (fn, ms, ...args) => {
-    if (ms !== 50 || fn.name !== 'tick') return start(fn, ms, ...args);
-    const id = start(() => {
+  // 刷新回调可能只检查时钟。必须实际重绘侧栏画布才算一帧，空回调不能抬高帧率。
+  const context = CanvasRenderingContext2D.prototype, clear = context.clearRect;
+  let sampling = false, painted = false;
+  context.clearRect = function (...args) {
+    if (sampling && this.canvas.classList.contains('sidebar-snow')) painted = true;
+    return clear.apply(this, args);
+  };
+  const start = window.requestAnimationFrame.bind(window), stop = window.cancelAnimationFrame.bind(window);
+  window.requestAnimationFrame = fn => {
+    if (fn.name !== 'tickSnow') return start(fn);
+    const id = start(time => {
+      // 先从预约集合移除当前回调，再允许它申请下一帧，以便发现重复运行的动画。
+      active.delete(id);
+      data.timers = active.size;
       const before = performance.now();
-      fn();
-      data.frames++;
+      sampling = true;
+      painted = false;
+      try { fn(time); } finally { sampling = false; }
+      if (painted) data.frames++;
       data.workMs += performance.now() - before;
-    }, ms);
+    });
     active.add(id);
     data.timers = active.size;
     data.peakTimers = Math.max(data.peakTimers, data.timers);
     return id;
   };
-  window.clearInterval = id => {
+  window.cancelAnimationFrame = id => {
     active.delete(id);
     data.timers = active.size;
     stop(id);
@@ -214,25 +226,35 @@ async function verifyFallSpeed() {
   });
 }
 
-// 只接管当前一轮飘雪的定时器。全页推进六分钟会额外调度所有管理页轮询和动画。
-function captureSnowTimer() {
-  const start = window.setInterval;
-  window.setInterval = function (callback, interval, ...args) {
-    if (callback.name !== 'tick' || interval !== 50) return start.call(window, callback, interval, ...args);
-    window.setInterval = start;
+// 仅在两分钟积雪厚度的模拟阶段接管飘雪回调。上方实际一分钟帧率测试不使用模拟时间。
+function captureSnowFrames() {
+  const start = window.requestAnimationFrame;
+  window.requestAnimationFrame = function (callback) {
+    if (callback.name !== 'tickSnow') return start.call(window, callback);
+    window.requestAnimationFrame = start;
     const began = performance.now();
-    // 仍由原生清理逻辑持有可取消的计时器，模拟阶段的绘制统一由下方逐帧推进。
-    const timer = start.call(window, () => {}, interval);
+    // 保留一个可取消的浏览器帧编号，不让页面上其他组件跟着加速。
+    const timer = start.call(window, () => {});
     window.advanceSnow = () => {
       const previous = Object.getOwnPropertyDescriptor(performance, 'now');
-      let now = began;
+      let now = began, pending = callback;
       try {
         Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
+        // 逐次消费应用请求的下一帧。若应用漏调或重复请求，立即报告。
+        window.requestAnimationFrame = next => {
+          if (next.name !== 'tickSnow') return start.call(window, next);
+          if (pending) throw Error('飘雪重复申请下一帧');
+          pending = next;
+          return timer;
+        };
         for (let frame = 0; frame < 2400; frame++) {
-          now += interval;
-          callback(...args);
+          now += 50;
+          const next = pending;
+          pending = null;
+          next(now);
         }
       } finally {
+        window.requestAnimationFrame = start;
         if (previous) Object.defineProperty(performance, 'now', previous);
         else delete performance.now;
         delete window.advanceSnow;
@@ -245,7 +267,7 @@ function captureSnowTimer() {
 // 同一实际窗口分别按三档速度运行相同的模拟时长，从画布像素读取积雪厚度。
 async function accumulatedDepth(speed) {
   await save(false);
-  await page.evaluate(captureSnowTimer);
+  await page.evaluate(captureSnowFrames);
   await save(true, speed, 'dots');
   return page.locator('.sidebar-snow').evaluate(canvas => {
     window.advanceSnow();
@@ -376,6 +398,8 @@ try {
   reference.ticks = ticks;
   report.load = { seconds: elapsed, frames, meanFrameMs: workMs / frames, rendererBusyPercent: 100 * busy / elapsed, reference };
   assert.ok(frames > elapsed * 12, JSON.stringify(report.load));
+  // 每段的首尾各允许一次取整误差，高刷屏不得让实际绘制频率突破 20 帧预算。
+  assert.ok(frames <= elapsed * 20 + 8, JSON.stringify(report.load));
   assert.ok(report.runningMemory.at(-1).heap - report.runningMemory[0].heap < 1024 * 1024, JSON.stringify(report.runningMemory));
   console.log('快速档六角雪花持续运行', JSON.stringify(report.load));
 

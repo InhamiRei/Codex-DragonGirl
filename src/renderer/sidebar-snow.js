@@ -2,6 +2,8 @@ import { DASHBOARD_THEME_CHANGE } from './dashboard-theme.js';
 
 // 三档速度共用同一批雪花，只改变动画时间的推进倍率。
 const speedRates = { slow: 0.5, normal: 1, fast: 2 };
+// 与显示器刷新对齐，但高刷屏也只按每秒 20 帧的预算重绘。
+const frameInterval = 50;
 
 // 六条带侧枝的晶臂只构建一次，所有雪花、所有帧共用同一条矢量路径。
 function makeCrystal() {
@@ -36,7 +38,8 @@ export function bindSidebarSnow(canvas) {
   ];
   let buildup = 0.06;
   let elapsed = 0;
-  let width, height, timer, lastFrame, rate, style, windowVisible, snowColor;
+  let width, height, lastFrame, nextFrame, rate, style, windowVisible, snowColor;
+  let frameId = null;
   let disposed = false;
 
   // 用相邻采样点间的平滑曲线勾出雪面，只填充一次，整片积雪颜色一致。
@@ -96,11 +99,23 @@ export function bindSidebarSnow(canvas) {
     drawBank();
   }
 
-  // 每秒绘制二十次即可表现细雪，避免在高刷新率屏幕上增加无效绘制。
-  function tick() {
+  // 使用原时间轴安排下一个落点，避免定时器合并造成不均匀的跳步。
+  // 遇到卡顿只绘制当前帧，不追补过期画面，雪花移动距离仍由真实间隔决定。
+  function tickSnow() {
+    if (disposed || frameId === null) return;
     const now = performance.now();
-    paint(Math.min((now - lastFrame) / 1000, 0.15) * rate);
-    lastFrame = now;
+    if (now >= nextFrame) {
+      nextFrame += (1 + Math.floor((now - nextFrame) / frameInterval)) * frameInterval;
+      paint(Math.min((now - lastFrame) / 1000, 0.15) * rate);
+      lastFrame = now;
+    }
+    frameId = requestAnimationFrame(tickSnow);
+  }
+
+  // 隐藏、最小化、停用和销毁共用同一个取消入口，再次显示时从当前时间开始。
+  function stopSnow() {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = null;
   }
 
   // 隐藏窗口时停止计时，减少动态效果时保留静态积雪。
@@ -109,10 +124,7 @@ export function bindSidebarSnow(canvas) {
     width = canvas.clientWidth;
     height = canvas.clientHeight;
     const visible = windowVisible && !document.hidden && width > 0 && height > 0;
-    if (!visible || reducedMotion.matches) {
-      clearInterval(timer);
-      timer = null;
-    }
+    if (!visible || reducedMotion.matches) stopSnow();
     if (!visible) return;
     const scale = window.devicePixelRatio;
     const pixelWidth = Math.round(width * scale), pixelHeight = Math.round(height * scale);
@@ -132,9 +144,10 @@ export function bindSidebarSnow(canvas) {
       });
     }
     paint(0);
-    if (!reducedMotion.matches && timer == null) {
+    if (!reducedMotion.matches && frameId === null) {
       lastFrame = performance.now();
-      timer = setInterval(tick, 50);
+      nextFrame = lastFrame + frameInterval;
+      frameId = requestAnimationFrame(tickSnow);
     }
   }
 
@@ -157,7 +170,7 @@ export function bindSidebarSnow(canvas) {
   // 关闭动效或窗口时移除全部订阅，释放粒子及高分屏画布的像素缓冲。
   function destroy() {
     disposed = true;
-    clearInterval(timer);
+    stopSnow();
     observer.disconnect();
     document.removeEventListener('visibilitychange', sync);
     document.removeEventListener(DASHBOARD_THEME_CHANGE, refreshPalette);
