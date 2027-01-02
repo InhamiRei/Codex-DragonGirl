@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pluginZip } from '../../tests/fixtures/plugin-zip.js';
+import { verifyOptionPages } from './gear-pages.mjs';
+import { pagedCharacter } from '../../tests/fixtures/character-pagination.js';
 import { readPluginFolder } from '../../src/core/plugin-package.js';
 
 // 只在临时数据目录运行独立的 Electron 测试实例，不访问实际账户或偏好。
@@ -50,6 +52,66 @@ async function install(page, files) {
   await page.locator('.plug-character-preview').waitFor();
   await page.locator('.plug-accept').click();
   await page.locator('.plug-preview').waitFor({ state: 'detached' });
+}
+
+// 通过真实导入入口验证通用卡片。浏览、键盘移动和提交分别核对。
+async function verifyOptionPaging(page, sample) {
+  await install(page, pagedCharacter(sample));
+  await page.locator('[data-tab=dragon-config]').click();
+  const chooser = page.getByRole('button', { name: '分页示例', exact: true });
+  await chooser.click();
+  await page.locator('.dragon-slot[data-slot="preset"]').click();
+  const row = page.locator('#dragon-gear-options');
+  const options = row.getByRole('button');
+  const next = page.getByRole('button', { name: '下一页选项' });
+  const win = await application.browserWindow(page);
+  const names = Array.from({ length: 15 }, (_, index) => '选项 ' + (index + 1));
+  const presets = names.slice(0, 7);
+  // 窗口边框和滚动条在各平台占用的宽度不同，按实际内容区等待布局。
+  await win.evaluate(window => {
+    window.setSize(1160, 820);
+    window.webContents.setZoomFactor(0.75);
+  });
+  await page.waitForFunction(() => innerWidth > 1400);
+  await verifyOptionPages(row, presets, 7);
+  await win.evaluate(window => {
+    window.webContents.setZoomFactor(1);
+    window.setSize(880, 660);
+  });
+  await page.waitForFunction(() => innerWidth < 900 && innerHeight < 680);
+  await verifyOptionPages(row, presets, 4);
+  await next.waitFor();
+  assert.equal(await options.count(), 7);
+  assert.ok(await page.getByRole('button', { name: '上一页选项' }).isDisabled());
+  const original = await page.evaluate(async () => (await window.dragonGirl.command('snapshot')).settings.packGear);
+  await next.click();
+  assert.ok(await next.isDisabled());
+  assert.equal(await options.first().getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await page.evaluate(async () => (await window.dragonGirl.command('snapshot')).settings.packGear), original);
+  await options.first().focus();
+  await page.keyboard.press('End');
+  assert.equal(await row.locator(':focus').textContent(), '选项 7');
+  assert.ok(await row.evaluate(el => el.scrollLeft > 0 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 1));
+  await page.keyboard.press('Enter');
+  await row.locator('[aria-pressed=true]').filter({ hasText: '选项 7' }).waitFor();
+  assert.equal(await page.locator('.dragon-slot[data-slot="preset"]').getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.evaluate(async () =>
+    (await window.dragonGirl.command('snapshot')).settings.packGear['example.paged'].preset), 'series6');
+  await page.locator('.dragon-slot[data-slot="style"]').click();
+  assert.deepEqual(await options.allTextContents(), ['原版']);
+  assert.equal(await next.isVisible(), false);
+  await page.locator('.dragon-slot[data-slot="preset"]').click();
+  await options.first().click();
+  await row.locator('[aria-pressed=true]').filter({ hasText: '选项 1' }).waitFor();
+  await page.locator('.dragon-slot[data-slot="style"]').click();
+  await verifyOptionPages(row, names, 4);
+  assert.equal(await options.count(), 15);
+  await next.click();
+  assert.ok(await row.evaluate(el => el.scrollLeft > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth));
+  await page.locator('.dragon-slot[data-slot="hair"]').click();
+  assert.equal(await row.evaluate(el => el.scrollLeft), 0);
+  await page.locator('#companion-chooser button').first().click();
+  await page.locator('.dragon-gear-picker').waitFor({ state: 'hidden' });
 }
 
 // 原生菜单的回调会异步保存设置。明确等待主进程和桌宠两端都返回已应用的状态，再核对菜单。
@@ -193,6 +255,7 @@ try {
   await third.page.locator('#companion-chooser button').first().click();
   await third.page.locator('#companion-chooser button[aria-pressed=true]').first().waitFor();
   assert.equal(await third.page.locator('.dragon-gear-picker').isVisible(), false, '切换角色应收起上一角色的选项');
+  await verifyOptionPaging(third.page, example);
   assert.deepEqual(errors, []);
   console.log('角色包单图导入、身体跟随、切换、更新、五组换装、重启恢复与停用通过');
 } finally {

@@ -113,12 +113,12 @@ export class CompanionConfigView {
     this.options = root.querySelector('#dragon-gear-options');
     this.previousPage = this.picker.querySelector('[data-page="previous"]');
     this.nextPage = this.picker.querySelector('[data-page="next"]');
-    // 翻页和触控板滚动只浏览卡片，服饰选择继续由卡片本身提交。
-    this.previousPage.addEventListener('click', () => this.pageOutfits(-1));
-    this.nextPage.addEventListener('click', () => this.pageOutfits(1));
-    this.options.addEventListener('scroll', () => this.updateOutfitPages(), { passive: true });
+    // 翻页和触控板滚动只浏览卡片，只有点击选项才提交选择。
+    this.previousPage.addEventListener('click', () => this.pageOptions(-1));
+    this.nextPage.addEventListener('click', () => this.pageOptions(1));
+    this.options.addEventListener('scroll', () => this.updateOptionPages(), { passive: true });
     this.options.addEventListener('keydown', (event) => this.focusChoice(event));
-    new ResizeObserver(() => this.updateOutfitPages()).observe(this.picker);
+    new ResizeObserver(() => this.updateOptionPages()).observe(this.picker);
     this.portrait = root.querySelector('#dragon-config-portrait');
     this.slots = new Map();
     this.characterButtons = new Map();
@@ -332,14 +332,19 @@ export class CompanionConfigView {
     const colorFocused = focused && this.color?.input === active;
     const { scrollLeft, scrollTop } = this.options;
     this.picker.hidden = !slot;
-    this.picker.toggleAttribute('data-outfits', slot?.setting === 'dragonOutfitId');
-    this.picker.toggleAttribute('data-art-styles', isStyleSlot(slot));
+    this.picker.toggleAttribute('data-art-styles', slot?.id === 'white-art');
     this.picker.removeAttribute('data-paged');
     this.options.replaceChildren();
     this.previewSheet = undefined;
     this.color = null;
     this.choiceOptions = null;
-    if (!slot) return;
+    // 同一组重建时，保留浏览位置。只有实际穿戴发生变化才重新定位。
+    if (!refresh) this.selectedChoice = null;
+    this.pageWidth = 0;
+    if (!slot) {
+      this.picker.removeAttribute('data-choices');
+      return;
+    }
     this.slots.get(slot.id).tile.setAttribute('aria-expanded', 'true');
     if (slot.setting === 'dragonEyeId') {
       this.showEyeOptions(slot);
@@ -350,32 +355,41 @@ export class CompanionConfigView {
       tile.dataset.selected = '';
       this.options.append(tile);
     }
+    this.picker.toggleAttribute('data-choices', Boolean(this.choiceOptions));
     this.translateOptions(slot);
     if (this.pending) this.setOptionsDisabled(true);
-    if (slot.setting === 'dragonOutfitId') {
+    if (this.choiceOptions) {
       this.options.scrollTo({ left: 0, behavior: 'instant' });
-      this.updateOutfitPages();
+      this.updateOptionPages();
     }
     if (refresh) {
       const target = colorFocused ? this.color?.input : this.choiceOptions?.get(focusId);
       if (focused) this.restoreFocus(target ?? this.slots.get(slot.id).tile);
       this.options.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'instant' });
-      this.updateOutfitPages();
+      if (focused && target && !colorFocused) this.revealOption(target);
+      this.updateOptionPages();
     }
   }
 
   // 按整行可用宽度判断是否需要箭头，按钮出现后再用实际视口计算两个端点。
-  updateOutfitPages() {
-    if (this.activeSlot?.setting !== 'dragonOutfitId' || !this.picker.clientWidth) return;
+  updateOptionPages() {
+    if (!this.choiceOptions || !this.picker.clientWidth) return;
     const row = this.options;
     const paged = row.scrollWidth > this.picker.clientWidth + 1;
-    const wasPaged = this.picker.hasAttribute('data-paged');
     this.picker.toggleAttribute('data-paged', paged);
-    if (!paged) return;
-    // 宽窗口原本能展示全部服饰，缩窄后让正在穿的那套继续可见。
-    if (!wasPaged) {
-      const selected = row.querySelector('[aria-pressed="true"]');
-      if (selected) this.revealOutfit(selected);
+    if (!paged) {
+      // 箭头在宽窗口中消失时，键盘焦点回到当前选项。
+      if (this.root.ownerDocument.activeElement === this.previousPage ||
+        this.root.ownerDocument.activeElement === this.nextPage)
+        this.restoreFocus(this.choiceOptions.get(this.selectedChoice));
+      this.pageWidth = 0;
+      return;
+    }
+    // 只有视口宽度改变时才校正位置。浏览其他页时，滚动事件不能把选中项拉回首页。
+    if (this.pageWidth !== row.clientWidth) {
+      this.pageWidth = row.clientWidth;
+      const target = row.querySelector(':focus') ?? row.querySelector('[aria-pressed="true"]');
+      if (target) this.revealOption(target);
     }
     const atStart = String(row.scrollLeft <= 1);
     const atEnd = String(row.scrollLeft + row.clientWidth >= row.scrollWidth - 1);
@@ -384,7 +398,7 @@ export class CompanionConfigView {
   }
 
   // 翻到相邻的一屏，最后一屏未排满时向左仍回到上一屏的起点。
-  pageOutfits(direction) {
+  pageOptions(direction) {
     const button = direction < 0 ? this.previousPage : this.nextPage;
     if (button.ariaDisabled === 'true') return;
     const row = this.options;
@@ -392,11 +406,11 @@ export class CompanionConfigView {
       ? Math.ceil((row.scrollLeft - 1) / row.clientWidth) - 1
       : Math.floor((row.scrollLeft + 1) / row.clientWidth) + 1;
     row.scrollTo({ left: page * row.clientWidth, behavior: 'instant' });
-    this.updateOutfitPages();
+    this.updateOptionPages();
   }
 
   // 仅在卡片越过可见边缘时横向滚动，保持预览在页面上的位置。
-  revealOutfit(tile) {
+  revealOption(tile) {
     const box = tile.getBoundingClientRect(), viewport = this.options.getBoundingClientRect();
     if (box.left < viewport.left || box.right > viewport.right)
       tile.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest', behavior: 'instant' });
@@ -413,9 +427,8 @@ export class CompanionConfigView {
     event.preventDefault();
     const next = neighbors[event.key];
     if (next) {
-      const paged = this.activeSlot.setting === 'dragonOutfitId';
-      next.focus({ preventScroll: paged });
-      if (paged) this.revealOutfit(next);
+      next.focus({ preventScroll: true });
+      this.revealOption(next);
     }
   }
 
@@ -562,8 +575,9 @@ export class CompanionConfigView {
       if (tile.getAttribute('aria-pressed') === String(selected)) continue;
       tile.toggleAttribute('data-selected', selected);
       tile.setAttribute('aria-pressed', String(selected));
-      if (selected && this.activeSlot.setting === 'dragonOutfitId') this.revealOutfit(tile);
+      if (selected && this.selectedChoice !== id) this.revealOption(tile);
     }
+    this.selectedChoice = selectedId;
   }
 
   // 独立读取发型、服饰和瞳色，让换装与调色共用同一张试穿预览。

@@ -181,8 +181,13 @@
 .dragon-gear-picker[data-art-styles] {
   scroll-margin-bottom: 12px;
 }
-.dragon-gear-picker[data-art-styles] .dragon-gear-option {
+/* 画风图集可缩至 88px。分页时使用相同的最小宽度，避免箭头反复出现。 */
+.dragon-gear-picker[data-art-styles][data-paged] {
+  --gear-option-width: 88px;
+}
+.dragon-gear-picker[data-art-styles]:not([data-paged]) .dragon-gear-option {
   flex: 1 1 88px;
+  min-width: 88px;
   max-width: var(--gear-option-width);
 }
 .dragon-gear-picker[data-art-styles] .dragon-gear-visual {
@@ -192,16 +197,18 @@
 .dragon-gear-visual img.art-preview-sheet {
   object-fit: cover;
 }
-.dragon-gear-picker[data-outfits] {
-  --outfit-page-size: 36px;
-  --outfit-step: calc(var(--gear-option-width) + var(--gear-option-gap));
-  --outfit-room: calc(100% - 2 * (var(--outfit-page-size) + var(--gear-option-gap)));
+.dragon-gear-picker[data-choices] {
+  /* 留出焦点轮廓的空间，分页判断始终使用不含箭头的可用宽度。 */
+  margin-inline: calc(var(--gear-option-gap) / 2);
+  --gear-page-size: 36px;
+  --gear-step: calc(var(--gear-option-width) + var(--gear-option-gap));
+  --gear-room: calc(100% - 2 * (var(--gear-page-size) + var(--gear-option-gap)));
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--gear-option-gap);
 }
-.dragon-gear-picker[data-outfits] .dragon-gear-options {
+.dragon-gear-picker[data-choices] .dragon-gear-options {
   flex: 0 1 auto;
   flex-wrap: nowrap;
   justify-content: safe center;
@@ -217,18 +224,18 @@
   scroll-padding-inline: calc(var(--gear-option-gap) / 2);
 }
 .dragon-gear-picker[data-paged] .dragon-gear-options {
-  width: var(--outfit-room);
-  width: max(var(--outfit-step), round(down, var(--outfit-room), var(--outfit-step)));
+  width: var(--gear-room);
+  width: max(var(--gear-step), round(down, var(--gear-room), var(--gear-step)));
 }
-.dragon-gear-picker[data-outfits] .dragon-gear-option {
+.dragon-gear-picker[data-choices] .dragon-gear-option {
   flex: none;
   scroll-snap-align: start;
 }
-.dragon-outfit-page {
+.dragon-gear-page {
   display: none;
-  flex: 0 0 var(--outfit-page-size);
-  width: var(--outfit-page-size);
-  height: var(--outfit-page-size);
+  flex: 0 0 var(--gear-page-size);
+  width: var(--gear-page-size);
+  height: var(--gear-page-size);
   min-height: 0;
   padding: 0;
   color: var(--gear-page-text);
@@ -236,15 +243,15 @@
   border-color: var(--gear-slot-border);
   border-radius: 50%;
 }
-.dragon-gear-picker[data-paged] .dragon-outfit-page {
+.dragon-gear-picker[data-paged] .dragon-gear-page {
   display: inline-flex;
 }
-.dragon-outfit-page[aria-disabled='false']:hover {
+.dragon-gear-page[aria-disabled='false']:hover {
   color: var(--gear-page-hover-text);
   background: var(--gear-page-hover-fill);
   border-color: var(--gear-page-hover-border);
 }
-.dragon-outfit-page[aria-disabled='true'] {
+.dragon-gear-page[aria-disabled='true'] {
   opacity: 0.45;
   cursor: default;
 }
