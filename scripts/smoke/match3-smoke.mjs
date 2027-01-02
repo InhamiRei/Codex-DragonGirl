@@ -40,6 +40,17 @@ async function openPlugins(window = page) {
 
 // 用官方卡片打开棋盘，核对安装实例存档和从应用协议加载的图片。
 async function openGame(card) {
+  // 隔离 Mac 重开管理页后可能只恢复可见性。确认原生窗口获得焦点，再开始棋盘交互和逐帧采样。
+  if (process.platform === 'darwin') {
+    await application.evaluate(({ app }) => {
+      const win = globalThis.__dragonGirlApp.dashboard.window;
+      if (!win.isFocused()) {
+        app.focus({ steal: true });
+        win.focus();
+      }
+    });
+    await page.waitForFunction(() => document.hasFocus() && !document.hidden);
+  }
   await card.locator('.plug-play').click();
   await ready();
   assert.equal(await page.locator('#title').textContent(), '龙娘消消乐');

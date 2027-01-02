@@ -341,11 +341,23 @@ try {
   await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
   await verifyVisibility(false);
   await verifyVisibility(true);
+  // macOS 的 restore 可能先恢复可见性、后恢复焦点。先在真实前台确认仍在绘制，
+  // 避免把后台暂停误判成减少动效；停帧时不依赖下一次屏幕刷新来读取断言。
+  if (process.platform === 'darwin') {
+    await app.evaluate(({ app }) => {
+      app.focus({ steal: true });
+      globalThis.__dragonGirlApp.dashboard.window.focus();
+    });
+    const previous = await page.evaluate(() => window.snowAudit.frames);
+    await page.waitForFunction(n => document.hasFocus() && !document.hidden &&
+      window.snowAudit.frames > n, previous, { timeout: 5000 });
+  }
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForFunction(() => window.snowAudit.timers === 0);
+  await page.waitForFunction(() => !document.hidden && matchMedia('(prefers-reduced-motion: reduce)').matches &&
+    window.snowAudit.timers === 0, null, { polling: 50 });
   await assertStopped();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.waitForFunction(() => window.snowAudit.timers === 1);
+  await page.waitForFunction(() => !matchMedia('(prefers-reduced-motion: reduce)').matches && window.snowAudit.timers === 1);
   await page.locator('[data-tab="overview"]').click();
   await app.evaluate(({ app }) => {
     const win = globalThis.__dragonGirlApp.dashboard.window;
